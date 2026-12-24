@@ -4,7 +4,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 
 const root = new URL("../", import.meta.url);
-const read = file => readFileSync(new URL(file, root), "utf8");
+const read = file => readFileSync(new URL(file, root), "utf8").replace(/\r\n/g, "\n");
 const { version } = JSON.parse(read("package.json"));
 if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`Invalid release version ${version}`);
 const check = process.argv.includes("--check");
