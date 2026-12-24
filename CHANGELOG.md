@@ -25,6 +25,9 @@ Initial Bloodroot release, built from Petal 0.7.0 and Leech for Windows.
 - Blood visual language theme: near-black default dark theme with crimson
   accents, monospace Cascadia Mono/Consolas typography and restrained warm
   chart inks, plus a matching light paper theme.
+- Second Blood design pass: official `ui.tokens` status hues, tighter
+  `ui.kit`-style radii and hairline borders, tinted accent badges, red ink
+  heading markers and a start-page underline.
 - Bloodroot-specific crimson sunburst app icon and a Windows screenshot.
 
 ### Changed
@@ -34,6 +37,7 @@ Initial Bloodroot release, built from Petal 0.7.0 and Leech for Windows.
 - Hard links are detected with `Stat.nlink` and the complete Windows file
   identity from `Stat.file_id()`.
 - Live progress now counts folders below `LIVE_DEPTH` once instead of twice.
+- Singular wording for a one-project `node_modules` or Cargo finding.
 - Replaced AppKit, Objective-C, Darwin and APFS platform modules with Windows
   filesystem, Recycle Bin and PowerShell-backed desktop adapter implementations.
 - Recycle Bin moves use Windows PowerShell's Microsoft.VisualBasic file-system

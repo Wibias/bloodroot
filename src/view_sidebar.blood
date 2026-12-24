@@ -106,7 +106,10 @@ priv fn nav_item(mut v: ui.View<UiMsg>, key: str, y: f32, w: f32, name: str, ico
             caption(mut v, "name", 40.0, 0.0, width - 40.0 - badge, NAV_ROW, name, 14.0, selected || current, ink, .Left)
             if count > 0 {
                 let label = if count > 99 { "99+" } else { "$count" }
-                box_at(mut v, "pill", width - 38.0, 10.0, 30.0, 18.0, fill(mut v, if selected { p.base } else { p.line }, 6.0))
+                v.stack("pill", point_box(width - 38.0, 10.0, 30.0, 18.0)) { mut v =>
+                    let pill = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(if selected { p.accent } else { p.control }, if selected { 0.18 } else { 1.0 })), radius: 4.0 })
+                    v.rect("fill", ui.Box { w: .Fixed(30.0), h: .Fixed(18.0), style: pill })
+                }
                 caption(mut v, "badge", width - 38.0, 10.0, 30.0, 18.0, label, 11.5, true, if selected { p.accent } else { p.dim }, .Center)
             } else if current {
                 box_at(mut v, "pin", width - 15.0, 17.0, 5.0, 5.0, fill(mut v, p.accent, 2.5))

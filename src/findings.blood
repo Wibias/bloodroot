@@ -355,7 +355,7 @@ priv fn project_finding(tree: Tree, move nodes: Vec<u64>, cargo: bool, min_size:
     let blurb = if cargo {
         "In $count Rust $noun; `cargo build` rebuilds them, or run `cargo clean`"
     } else {
-        "In $count projects; reinstall with your package manager"
+        "In $count $noun; reinstall with your package manager"
     }
     found.push(Finding {
         title: if cargo { "Cargo build files" } else { "node_modules" }, blurb, safety: .Safe,

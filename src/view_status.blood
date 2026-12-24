@@ -3,7 +3,7 @@ namespace bloodroot
 priv fn disk_card(mut v: ui.View<UiMsg>, disk: Volume, i: u64, w: f32, p: Palette) {
     let used = disk.total.saturating_sub(disk.free)
     let share = used.to_f32() / std.num.max(disk.total, 1).to_f32()
-    let style = v.style(ui.Style { bg: .Some(ui_rgb(p.panel)), radius: 14.0, border_w: 1.0, border: .Some(ui_rgb(p.line)) })
+    let style = v.style(ui.Style { bg: .Some(ui_rgb(p.panel)), radius: 10.0, border_w: 1.0, border: .Some(ui_rgb(p.line)) })
     v.stack("volume-$i", ui.Box { w: .Fixed(w), h: .Fixed(112.0), style }) { mut v =>
         meter(mut v, 92.0, 83.0, w - 212.0, share, p)
         v.stack("gauge", point_box(23.0, 33.0, 46.0, 46.0)) { mut v => gauge(mut v, share, p) }
@@ -32,6 +32,7 @@ pub fn Bloodroot.start_page(a: Bloodroot, mut v: ui.View<UiMsg>) {
             v.stack("title", ui.Box.fixed(w, 84.0)) { mut v =>
                 caption(mut v, "intro", 0.0, 0.0, w, 40.0, "Explore your storage", 28.0, true, p.text, .Center)
                 caption(mut v, "prompt", 0.0, 44.0, w, 24.0, "Choose a disk or folder to see where the space goes.", 15.0, false, p.dim, .Center)
+                mark(mut v, w * 0.5 - 26.0, 78.0, 52.0, 3.0, p.accent, 1.5)
             }
             for i in 0..a.disks.len() { disk_card(mut v, a.disks[i], i, w, p) }
             v.stack("actions", ui.Box.fixed(w, 62.0)) { mut v =>

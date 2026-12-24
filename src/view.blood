@@ -14,16 +14,16 @@ pub struct Palette {
     control: u32 = 0xebe8e3, hover: u32 = 0xe5e1db, line: u32 = 0xdfdbd4,
     text: u32 = 0x1a1918, second: u32 = 0x3b3835, dim: u32 = 0x6e6a65, muted: u32 = 0xa39e97,
     accent: u32 = 0xc52b30, selected: u32 = 0xf6dfe1, button: u32 = 0xb8232c,
-    safe: u32 = 0x1f7a44, warn: u32 = 0x8a5a00, red: u32 = 0xb8232c, track: u32 = 0xded9d2,
+    safe: u32 = 0x206b38, warn: u32 = 0x7e4f04, red: u32 = 0xb8232c, track: u32 = 0xded9d2,
 }
 
 pub fn Bloodroot.ink(a: Bloodroot) -> Palette {
     if !a.nav.dark { return Palette {} }
     Palette {
-        dark: true, base: 0x0a0a0a, side: 0x101010, panel: 0x141413, control: 0x1d1c1b,
-        hover: 0x2a2725, line: 0x2f2c29, text: 0xf2f2f2, second: 0xcfcfcf, dim: 0x9a9a9a, muted: 0x686868,
+        dark: true, base: 0x0a0a0a, side: 0x0e0e0d, panel: 0x131211, control: 0x1b1a18,
+        hover: 0x2a2725, line: 0x2d2a27, text: 0xf2f2f2, second: 0xcfcfcf, dim: 0xa2a2a2, muted: 0x6e6e6e,
         accent: 0xff4258, selected: 0x2e1318, button: 0xdc1f3a, safe: 0x7ccd8e,
-        warn: 0xe0ae57, red: 0xdc1f3a, track: 0x2c2926,
+        warn: 0xe0ae57, red: 0xdc1f3a, track: 0x2a2725,
     }
 }
 
@@ -147,7 +147,7 @@ priv fn item_symbol(n: Node) -> str {
 }
 
 priv fn hot_area(mut v: ui.View<UiMsg>, key: str, x: f32, y: f32, w: f32, h: f32, bg: u32, hover: u32, action: UiMsg) {
-    let style = v.style(ui.Style { bg: .Some(ui_rgb(bg)), hover_bg: .Some(ui_rgb(hover)), radius: 8.0 })
+    let style = v.style(ui.Style { bg: .Some(ui_rgb(bg)), hover_bg: .Some(ui_rgb(hover)), radius: 6.0 })
     v.stack(key, point_box(x, y, w, h)) { mut v =>
         v.rect("hit", ui.Box { w: .Fixed(w), h: .Fixed(h), style })
         v.on_click(action.clone())
@@ -179,7 +179,7 @@ priv fn icon_button(mut v: ui.View<UiMsg>, key: str, x: f32, y: f32, symbol: str
     p: Palette, bg: u32, color: u32, hint: Tooltip) {
     v.stack(key, point_box(x, y, 32.0, 32.0)) { mut v =>
         if action != .Idle {
-            let style = v.style(ui.Style { bg: .Some(ui_rgb(bg)), hover_bg: .Some(ui_rgb(p.hover)), radius: 8.0 })
+            let style = v.style(ui.Style { bg: .Some(ui_rgb(bg)), hover_bg: .Some(ui_rgb(p.hover)), radius: 6.0 })
             v.rect("hit", ui.Box { w: .Fixed(32.0), h: .Fixed(32.0), style })
             v.on_click(action.clone())
             v.describe(0u8, tip_text(hint))
@@ -195,7 +195,7 @@ priv fn button(mut v: ui.View<UiMsg>, key: str, x: f32, y: f32, width: f32, heig
     let disabled = action == .Idle
     let ink = if disabled { p.dim } else if outline { p.text } else { 0xffffff }
     let style = v.style(ui.Style {
-        bg: .Some(ui_rgb(if disabled { p.control } else { bg })), color: .Some(ui_rgb(ink)), radius: 8.0,
+        bg: .Some(ui_rgb(if disabled { p.control } else { bg })), color: .Some(ui_rgb(ink)), radius: 6.0,
         hover_bg: .Some(if disabled { ui_rgb(p.control) } else if outline { ui_rgb(p.hover) } else { ui_rgb(bg).mix_srgb(ui_rgb(0x000000), 0.09) }),
         font: font(13.5, true), pad: ui.Insets.zero(), text_trim: .Cap, text_align: .Some(.Center),
         border_w: if outline { 1.0 } else { 0.0 }, border: .Some(ui_rgb(p.track))
@@ -209,8 +209,8 @@ priv fn button(mut v: ui.View<UiMsg>, key: str, x: f32, y: f32, width: f32, heig
 }
 
 priv fn meter(mut v: ui.View<UiMsg>, x: f32, y: f32, w: f32, fraction: f32, p: Palette) {
-    mark(mut v, x, y, w, 5.0, p.track, 2.5)
-    mark(mut v, x, y, w * std.num.clamp(fraction, 0.0, 1.0), 5.0, if fraction > 0.9 { p.red } else { p.accent }, 2.5)
+    mark(mut v, x, y, w, 6.0, p.track, 3.0)
+    mark(mut v, x, y, w * std.num.clamp(fraction, 0.0, 1.0), 6.0, if fraction > 0.9 { p.red } else { p.accent }, 3.0)
 }
 
 // While scanning, keep the changing filename visible at the end of the path.

@@ -29,14 +29,27 @@ Darwin-backed layer.
 
 Transferred or adapted in Bloodroot 0.1.0:
 
-- Project build-cache classification for web, Flutter, Java, Python, CMake,
-  CocoaPods and Terraform folders, plus additional package-cache locations.
+- Project build-cache classification from Leech's `bloat.blood` rules:
+  `node_modules` beside `package.json`, Rust `target` trees, web build caches
+  (`.next`, `.nuxt`, `.turbo`, `.svelte-kit`, `.parcel-cache`, `.angular`),
+  Flutter builds and `.dart_tool`, Java/Gradle/Maven outputs, Python virtual
+  environments and caches, CMake build trees, CocoaPods `Pods` beside a
+  `Podfile`, and Terraform providers.
+- Leech's manifest markers (`.git`, `Cargo.toml`, `package.json`,
+  `pyvenv.cfg`, `CACHEDIR.TAG`, `pubspec.yaml`, `build.gradle(.kts)`,
+  `pom.xml`, `Podfile`, `CMakeCache.txt`) and its rule that hidden folders,
+  `Library` and app bundles are never treated as projects.
 - Read-only Git worktree review rules (local status, lock/in-progress markers,
   upstream/ahead checks, optional GitHub branch and PR verification).
 - Linked-worktree marker recognition and conservative keep/review verdicts.
 - Git commands keep Leech's safeguards: no optional locks, no lazy fetches,
   no fsmonitor, no hooks, bounded command timeouts and literal GitHub slug
   validation.
+
+Leech's remaining `Kind` locations (Xcode DerivedData/archives/simulators,
+AI model folders, Go build/module caches, app caches, Trash and unpacked Git
+objects) are covered by Bloodroot's Petal-derived location catalog or the
+`node_modules`/`Cargo` passes in `src/findings.blood`.
 
 Not transferred in this initial slice:
 

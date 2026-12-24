@@ -8,12 +8,24 @@ Bloodroot is a native Windows disk-space explorer written in [Blood](https://git
 
 Bloodroot reads file metadata while scanning. Nothing is deleted automatically: select what you want, review the estimate, and use the Recycle Bin confirmation.
 
+## Simple overview
+
+**NATIVE NO-BLOAT UI. Small. Only needed when someone asks for it.**
+
+Bloodroot answers one question: where did the space go, and what is safe to clear? It is a single native Windows executable written in Blood, with no web view, bundled runtime or telemetry. For a quick text overview, skip the window:
+
+```powershell
+.\dist\bloodroot.exe scan "$env:USERPROFILE\Downloads"
+```
+
+That prints the folder total and its largest items, largest first. Open the native window by running `bloodroot PATH` or choosing a folder in the app; add `--json` to `scan`, `findings` or `worktrees` for scripts.
+
 ## What works on Windows
 
 - **Native Windows interface.** Built with Blood's `ui` package (DirectComposition/D3D12), with Orbit, Split and Outline layouts, sunburst/icicle/treemap projections, sidebar navigation, search and scan details.
-- **Blood visual language.** A near-black dark theme with crimson accents and monospace typography is the default; a warm paper light theme stays one click away in the toolbar.
+- **Blood visual language.** A near-black dark theme with crimson accents and monospace typography is the default; a warm paper light theme stays one click away in the toolbar. Surfaces, tinted badges, underline tabs and red ink markers follow Blood's site and `ui.kit` design language.
 - **Live recursive scan.** Open a folder from the command line, choose **Open folder…**, or start from your home folder. The map fills in as the worker scans. Hard-linked files share one copy of their bytes and are counted once.
-- **Cleanup findings.** Leech-derived project detectors find rebuildable artifacts inside normal project folders: web build caches, Flutter builds, Java/Gradle/Maven outputs, Python virtual environments and caches, CMake build trees, CocoaPods dependencies and Terraform providers. Package caches include Go, Cargo, npm, pnpm, Gradle, Maven, Bun and Dart.
+- **Cleanup findings.** Leech-derived project detectors find rebuildable artifacts inside normal project folders: `node_modules`, Rust `target` trees, web build caches, Flutter builds, Java/Gradle/Maven outputs, Python virtual environments and caches, CMake build trees, CocoaPods dependencies and Terraform providers. Package caches include Go, Cargo, npm, pnpm, Gradle, Maven, Bun and Dart, alongside AI model folders, app caches, Claude Code/Codex histories and unpacked Git objects.
 - **Collector and Recycle Bin.** Stage paths in the Collector and move the selection to the Windows Recycle Bin after confirmation. Restoring a mistaken item stays a Windows Recycle Bin operation.
 - **Read-only Git worktree review.** Inspect linked worktrees without fetching, pushing or deleting anything. Local Git checks run with hooks, fsmonitor and optional locks disabled. `--online` optionally asks GitHub for branch and pull-request state through an authenticated `gh`.
 - **Local CLI and JSON.** `scan`, `findings` and `worktrees` work without opening a window.

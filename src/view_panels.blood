@@ -155,7 +155,7 @@ pub fn Bloodroot.panel(a: Bloodroot, mut v: ui.View<UiMsg>) {
     v.on_click(.Panel(.Closed))
     v.decorative()
     v.stack("panel-at", point_box(x, y, w, h)) { mut v =>
-        let style = v.style(ui.Style { bg: .Some(ui_rgb(p.base)), radius: 16.0, border_w: 1.0,
+        let style = v.style(ui.Style { bg: .Some(ui_rgb(p.base)), radius: 10.0, border_w: 1.0,
             border: .Some(ui_rgb(p.line)), shadow_alpha: 0.18, shadow_blur: 22.0, blocks_input: true })
         v.stack("sheet", ui.Box { w: .Fixed(w), h: .Fixed(h), style }) { mut v =>
             v.describe_dialog()

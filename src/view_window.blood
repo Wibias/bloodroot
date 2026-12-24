@@ -125,7 +125,7 @@ priv fn segment(mut v: ui.View<UiMsg>, key: str, x: f32, y: f32, width: f32, tex
     action: UiMsg, chosen: bool, p: Palette) {
     let ink = if chosen { p.accent } else { p.dim }
     v.stack(key, point_box(x, y, width, 32.0)) { mut v =>
-        let style = v.style(ui.Style { radius: 7.0, bg: .Some(ui_rgb(if chosen { p.base } else { p.control })),
+        let style = v.style(ui.Style { radius: 6.0, bg: .Some(ui_rgb(if chosen { p.base } else { p.control })),
             hover_bg: .Some(ui_rgb(if chosen { p.base } else { p.hover })), shadow_blur: if chosen { 3.0 } else { 0.0 },
             shadow_alpha: if chosen { 0.12 } else { 0.0 }, border_w: if chosen { 0.7 } else { 0.0 }, border: .Some(ui_rgb(p.line)) })
         v.rect("switch", ui.Box { w: .Fixed(width), h: .Fixed(32.0), style })
@@ -149,8 +149,9 @@ pub fn Bloodroot.heading(a: Bloodroot, mut v: ui.View<UiMsg>, title: str, detail
     let p = a.ink()
     let w = a.content_width()
     mark(mut v, 0.0, HEADER - 1.0, w, 1.0, p.line, 0.0)
-    caption(mut v, "title", 28.0, 16.0, w - 58.0 - space, 35.0, title, 27.0, true, p.text, .Left)
-    caption(mut v, "subtitle", 29.0, 51.0, w - 58.0 - space, 24.0, detail, 14.0, false, p.dim, .Left)
+    mark(mut v, 26.0, 20.0, 4.0, 28.0, p.accent, 2.0)
+    caption(mut v, "title", 40.0, 16.0, w - 70.0 - space, 35.0, title, 27.0, true, p.text, .Left)
+    caption(mut v, "subtitle", 41.0, 51.0, w - 70.0 - space, 24.0, detail, 14.0, false, p.dim, .Left)
 }
 
 priv fn Bloodroot.explorer_heading(a: Bloodroot, mut v: ui.View<UiMsg>) {
@@ -228,7 +229,7 @@ priv fn overlay_label(mut v: ui.View<UiMsg>, key: str, x: f32, y: f32, w: f32, l
     let fitted = fit_text(mut v, label, font(13.0, true), w - 24.0)
     v.stack(key, point_box(x, y, w, 32.0)) { mut v =>
         let style = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ui_rgb(if error { 0xc2202b } else { 0x1e1c1a })),
-            shadow_blur: 8.0, shadow_alpha: 0.18, radius: 9.0,
+            shadow_blur: 10.0, shadow_dy: 2.0, shadow_alpha: 0.22, radius: 6.0,
             border_w: 0.7, border: .Some(ui_rgb(if error { 0xe8556a } else { 0x3a3632 })),
             color: .Some(ui_rgb(0xffffff)), font: font(13.0, true), text_align: .Some(.Center), text_trim: .Cap, pad: ui.Insets.zero() })
         if action == .Idle {
