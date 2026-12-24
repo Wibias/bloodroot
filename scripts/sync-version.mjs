@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Keep the Blood manifest, source version constant and package metadata in step.
+// Keep the Blood manifests (app and index extension), source version constant
+// and package metadata in step.
 import { readFileSync, writeFileSync } from "node:fs";
 
 const root = new URL("../", import.meta.url);
@@ -17,6 +18,7 @@ function update(file, pattern, replacement) {
 // Validate all inputs before rewriting any file.
 const updates = new Map();
 update("package.blood", /^(\s*version: )"[^"]+"/m, `$1"${version}"`);
+update("extensions/index/package.blood", /^(\s*version: )"[^"]+"/m, `$1"${version}"`);
 update("src/version.blood", /^(pub const BLOODROOT_VERSION: str = )"[^"]+"/m, `$1"${version}"`);
 
 for (const [file, text] of updates) {

@@ -2,7 +2,7 @@
 /// It stands on its own (depends only on std) and builds as bloodroot-index.exe.
 Package {
     name: "bloodroot_index"
-    version: "0.2.0"
+    version: "0.3.0"
     src: "src"
     entry: "bloodroot_index.main"
     toolchain: "0.0.22"
