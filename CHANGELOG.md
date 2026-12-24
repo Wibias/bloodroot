@@ -32,8 +32,11 @@ Initial Bloodroot release, built from Petal 0.7.0 and Leech for Windows.
 
 ### Changed
 
-- Root package now targets Windows x64 with Blood 0.0.22; macOS/Petal sources,
-  packaging scripts and tests are preserved under `legacy/macos/`.
+- Root package now targets Windows x64 with Blood 0.0.22; the macOS/Petal
+  sources, packaging scripts and tests are not included in this repository.
+- Removed the legacy macOS source tree, Petal screenshots/video, historical
+  Petal benchmark notes, the macOS APFS check and the `.icns` icon. Upstream
+  attribution stays in `LICENSE` and `docs/UPSTREAM.md`.
 - Hard links are detected with `Stat.nlink` and the complete Windows file
   identity from `Stat.file_id()`.
 - Live progress now counts folders below `LIVE_DEPTH` once instead of twice.

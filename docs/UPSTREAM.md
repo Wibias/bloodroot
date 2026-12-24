@@ -14,12 +14,11 @@ Petal supplies the application structure and visual language: Orbit/Split/Outlin
 sunburst/icicle/treemap projections, Collector and cleanup workflow, findings
 model, path classifier, CLI JSON conventions and the Blood UI architecture.
 
-For this Windows-first release, the macOS-specific Petal modules (AppKit/Objective-C
-menus, Darwin/APFS scanning, snapshot and administrator helper code, macOS
-packaging and tests) were moved unchanged into `legacy/macos/`. That directory is
-reference material and is not compiled by the root package. The Windows scanner
-in `src/win_scan.blood` and platform services in `src/platform.blood` replace the
-Darwin-backed layer.
+The macOS-specific Petal modules (AppKit/Objective-C menus, Darwin/APFS scanning,
+snapshot and administrator helper code, macOS packaging and tests) are not
+included in this repository; Petal remains available at the linked repository
+under its MIT license. The Windows scanner in `src/win_scan.blood` and platform
+services in `src/platform.blood` replace the Darwin-backed layer.
 
 ## Leech — transferred capabilities
 
@@ -60,7 +59,7 @@ Not transferred in this initial slice:
 
 ## Asset and benchmark note
 
-The app icon is a Bloodroot-specific crimson sunburst. `docs/bloodroot-windows.png`
-is a Windows capture of the current port. The other screenshots/video under
-`docs/` are retained from Petal for provenance. `docs/PERFORMANCE.md` records
-historical Petal scanner benchmarks and does not measure Bloodroot 0.1.0.
+The app icon is a Bloodroot-specific crimson sunburst (`packaging/AppIcon.png`).
+`docs/bloodroot-windows.png` is a Windows capture of the current port. Upstream
+screenshots, videos and scanner benchmarks remain available in the linked Petal
+repository.

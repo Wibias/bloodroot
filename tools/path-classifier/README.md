@@ -7,7 +7,7 @@ blood run --release bloodroot.trainer.main -- classify ~/Downloads ~/Library/Cac
 blood run --release bloodroot.trainer.main -- classify --file ~/Downloads/installer.dmg
 blood run --release bloodroot.trainer.main -- eval
 blood run --release bloodroot.trainer.main -- train
-blood test src/classify_tests.blood tools/path-classifier
+blood test tools/path-classifier
 ```
 
 `classify` scores the supplied path strings using the embedded model. It never opens those paths. The categories control the chart palette. The separate findings catalog and project checks determine deletion guidance.
