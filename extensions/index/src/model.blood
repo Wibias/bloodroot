@@ -1,0 +1,207 @@
+namespace bloodroot_index
+
+// In-memory index model: compact entries sorted by MFT record number, a UTF-8
+// name arena, path resolution through parent references and name search.
+// One record may own several entries (hard links); link == 0 is the primary
+// name counted in files/dirs/bytes, link == 1 entries are extra names.
+
+pub const INDEX_RECORD_MASK: u64 = 0x0000FFFFFFFFFFFFu64
+pub const INDEX_ROOT_RECORD: u64 = 5u64
+pub const INDEX_MFT_HEADER: u64 = 40u64
+pub const INDEX_USN_HEADER: u64 = 32u64
+pub const INDEX_BATCH: u64 = 262144u64
+pub const INDEX_RECORD_BUF: u64 = 16384u64
+priv const INDEX_UNKNOWN: u32 = 0xFFFFFFFFu32
+
+@derive(Copy)
+pub struct IndexEntry {
+    file_ref: u64
+    parent_ref: u64
+    size: u64
+    attrs: u32
+    name_off: u32
+    name_len: u16
+    kind: u8
+    link: u8 = 0u8
+}
+
+pub struct NtfsIndex {
+    root: str = ""
+    names: Vec<u8> = []
+    entries: Vec<IndexEntry> = []
+    journal_id: u64 = 0u64
+    next_usn: u64 = 0u64
+    built_at: u64 = 0u64
+    files: u64 = 0u64
+    dirs: u64 = 0u64
+    links: u64 = 0u64
+    bytes: u64 = 0u64
+    source: u8 = 0u8
+}
+
+pub struct IndexHit {
+    path: str
+    size: u64
+    is_dir: bool
+}
+
+@derive(Copy, Eq)
+pub enum IndexFilter { All, Dirs, Files }
+
+@derive(Copy)
+pub struct TopTotal {
+    record: u64
+    files: u64
+    bytes: u64
+}
+
+pub fn IndexEntry.record_of(e: IndexEntry) -> u64 { e.file_ref & INDEX_RECORD_MASK }
+
+pub fn NtfsIndex.find(idx: NtfsIndex, record: u64) -> Option<u64> {
+    let lo: u64 = 0u64
+    let hi = idx.entries.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2u64
+        let rec = idx.entries[mid].record_of()
+        if rec == record { return .Some(mid) }
+        if rec < record { lo = mid + 1u64 } else { hi = mid }
+    }
+    .None
+}
+
+pub fn index_name(idx: NtfsIndex, e: IndexEntry) -> str {
+    let arena: [u8] = idx.names.view_of()
+    let start = e.name_off.to_u64()
+    std.text.from_utf8_lossy(arena[start..start + e.name_len.to_u64()])
+}
+
+pub fn NtfsIndex.path_of(idx: NtfsIndex, ix: u64) -> str {
+    let parts: Vec<str> = []
+    let at = ix
+    let guard: u64 = 0u64
+    loop {
+        if at >= idx.entries.len() || guard >= 256u64 { break }
+        let e = idx.entries[at]
+        if e.record_of() == INDEX_ROOT_RECORD { break }
+        parts.push(index_name(idx, e))
+        guard += 1u64
+        let parent_rec = e.parent_ref & INDEX_RECORD_MASK
+        if parent_rec == INDEX_ROOT_RECORD || parent_rec == e.record_of() { break }
+        let .Some(parent) = idx.find(parent_rec) else { break }
+        if parent == at { break }
+        at = parent
+    }
+    let out = "${idx.root}/"
+    let i = parts.len()
+    while i > 0u64 {
+        i -= 1u64
+        out.push(parts[i])
+        if i > 0u64 { out.push("/") }
+    }
+    out
+}
+
+priv fn ascii_lower(c: u8) -> u8 {
+    if c >= 'A' && c <= 'Z' { c + 32u8 } else { c }
+}
+
+priv fn contains_folded(hay: [u8], needle: [u8]) -> bool {
+    if needle.len == 0u64 { return true }
+    if needle.len > hay.len { return false }
+    let limit = hay.len - needle.len
+    let i: u64 = 0u64
+    while i <= limit {
+        let j: u64 = 0u64
+        while j < needle.len {
+            if ascii_lower(hay[i + j]) != ascii_lower(needle[j]) { break }
+            j += 1u64
+        }
+        if j == needle.len { return true }
+        i += 1u64
+    }
+    false
+}
+
+pub fn NtfsIndex.search(idx: NtfsIndex, query: str, filter: IndexFilter, limit: u64) -> Vec<IndexHit> {
+    let hits: Vec<IndexHit> = []
+    let needle: [u8] = query.trim()
+    if needle.len == 0u64 || limit == 0u64 { return hits }
+    let arena: [u8] = idx.names.view_of()
+    for i in 0..idx.entries.len() {
+        if hits.len() >= limit { break }
+        let e = idx.entries[i]
+        if e.record_of() == INDEX_ROOT_RECORD { continue }
+        let is_dir = e.kind == 1u8
+        if filter == .Dirs && !is_dir { continue }
+        if filter == .Files && is_dir { continue }
+        let start = e.name_off.to_u64()
+        if start + e.name_len.to_u64() > arena.len { continue }
+        let name = arena[start..start + e.name_len.to_u64()]
+        if !contains_folded(name, needle) { continue }
+        hits.push(IndexHit { path: idx.path_of(i), size: e.size, is_dir })
+    }
+    hits.sort_by { a, b => a.path.cmp(b.path) }
+    hits
+}
+
+pub fn count_primary(mut idx: NtfsIndex, entry: IndexEntry) {
+    if entry.link != 0u8 { idx.links += 1u64; return }
+    if entry.kind == 1u8 { idx.dirs += 1u64 } else { idx.files += 1u64; idx.bytes += entry.size }
+}
+
+/// Groups primary entries by their top-level ancestor (a child of the drive
+/// root) so verification can compare index totals with a directory walk per
+/// top-level folder.
+pub fn NtfsIndex.top_totals(idx: NtfsIndex) -> Vec<TopTotal> {
+    let n = idx.entries.len()
+    let top: Vec<u32> = Vec.filled(n, INDEX_UNKNOWN)
+    for i in 0..n {
+        if top[i] != INDEX_UNKNOWN { continue }
+        let chain: Vec<u64> = []
+        let at = i
+        let guard: u64 = 0u64
+        let result: u32 = INDEX_UNKNOWN
+        loop {
+            if at >= n || guard >= 256u64 { break }
+            if top[at] != INDEX_UNKNOWN { result = top[at]; break }
+            let e = idx.entries[at]
+            let rec = e.record_of()
+            if rec == INDEX_ROOT_RECORD { result = INDEX_ROOT_RECORD.to_u32(); break }
+            chain.push(at)
+            let parent_rec = e.parent_ref & INDEX_RECORD_MASK
+            if parent_rec == rec || parent_rec == INDEX_ROOT_RECORD { result = rec.to_u32(); break }
+            let .Some(parent) = idx.find(parent_rec) else { result = rec.to_u32(); break }
+            if chain.contains(parent) { result = rec.to_u32(); break }
+            at = parent
+        }
+        let final = if result == INDEX_UNKNOWN { idx.entries[i].record_of().to_u32() } else { result }
+        for c in chain { top[c] = final }
+    }
+    let totals: Vec<TopTotal> = []
+    for i in 0..n {
+        let e = idx.entries[i]
+        if e.link != 0u8 || e.record_of() == INDEX_ROOT_RECORD { continue }
+        let rec = top[i].to_u64()
+        let pos: u64 = 0u64
+        let found = for t in 0..totals.len() {
+            if totals[t].record == rec { pos = t; break true }
+        } else { false }
+        if !found {
+            totals.push(TopTotal { record: rec, files: 0u64, bytes: 0u64 })
+            pos = totals.len() - 1u64
+        }
+        if e.kind != 1u8 { totals[pos].files += 1u64; totals[pos].bytes += e.size }
+    }
+    totals
+}
+
+pub fn NtfsIndex.source_label(idx: NtfsIndex) -> str {
+    if idx.source == 0u8 { "NTFS MFT (read-only)" } else { "directory walk (fallback)" }
+}
+
+pub fn NtfsIndex.summary(idx: NtfsIndex) -> str {
+    let mem = idx.entries.len() * 36u64 + idx.names.len()
+    let links_text = if idx.links > 0u64 { ", ${format_count(idx.links)} hard-link names" } else { "" }
+    "${idx.root}  ${format_count(idx.files)} files, ${format_count(idx.dirs)} folders$links_text, ${format_size(idx.bytes)} · ${idx.source_label()} · index ${format_size(mem)}"
+}
+

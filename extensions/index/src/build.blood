@@ -1,0 +1,124 @@
+namespace bloodroot_index
+
+// Builders for the index: the read-only MFT path (elevated NTFS) and the
+// directory-walk fallback that needs no privileges.
+
+priv fn parse_mft_into(buf: [u8], at: u64, mut idx: NtfsIndex) -> u64 {
+    let kind = buf[at + 4u64]
+    let link = buf[at + 5u64]
+    let file_ref = std.bytes.load_u64_le(buf, at + 8u64)
+    let parent_ref = std.bytes.load_u64_le(buf, at + 16u64)
+    let size = std.bytes.load_u64_le(buf, at + 24u64)
+    let attrs = std.bytes.load_u32_le(buf, at + 32u64)
+    let name_len = std.bytes.load_u16_le(buf, at + 36u64).to_u64()
+    let name_off = idx.names.len().to_u32()
+    idx.names.push_bytes(buf[at + INDEX_MFT_HEADER..at + INDEX_MFT_HEADER + name_len])
+    let entry = IndexEntry {
+        file_ref, parent_ref, size, attrs, name_off, name_len: name_len.to_u16(), kind, link,
+    }
+    idx.entries.push(entry)
+    count_primary(mut idx, entry)
+    INDEX_MFT_HEADER + name_len
+}
+
+/// Builds the index straight from the NTFS Master File Table (read-only,
+/// requires an elevated process). Returns the Win32 error code when the
+/// volume cannot be opened or is not NTFS.
+pub fn build_mft_index(root: str) -> Result<NtfsIndex, u32> needs { NtfsSys, std.sys.Clock } {
+    let wide = std.utf16.utf8_to_utf16(root)
+    let units: [u16] = wide.view_of()
+    let err = 0i32
+    let h = NtfsSys.open_volume(units, mut err)
+    if h == 0u64 { return .Err(if err > 0 { err.to_u32() } else { 1u32 }) }
+    defer NtfsSys.close_volume(h)
+    let idx = NtfsIndex { root: root.clone(), built_at: now_ms() }
+    let st = UsnState { journal_id: 0u64, next_usn: 0u64 }
+    if NtfsSys.usn_state(h, mut st) == 0 {
+        idx.journal_id = st.journal_id
+        idx.next_usn = st.next_usn
+    }
+    let buf: Vec<u8> = Vec.filled(INDEX_BATCH, 0u8)
+    loop {
+        let e = 0i32
+        let dst: [u8] = buf.slice_mut(0u64, INDEX_BATCH)
+        let r = NtfsSys.mft_next(h, mut dst, mut e)
+        if r == -1i64 { return .Err(3u32) }
+        if r < 0i64 { return .Err(if e > 0 { e.to_u32() } else { 2u32 }) }
+        if r == 0i64 { break }
+        let used = r.to_u64()
+        let at: u64 = 0u64
+        while at + INDEX_MFT_HEADER <= used {
+            let name_len = std.bytes.load_u16_le(dst, at + 36u64).to_u64()
+            if at + INDEX_MFT_HEADER + name_len > used { break }
+            let step = parse_mft_into(dst, at, mut idx)
+            if step == 0u64 { break }
+            at += step
+        }
+    }
+    if idx.entries.is_empty() { return .Err(4u32) }
+    .Ok(move idx)
+}
+
+@derive(Copy)
+priv struct WalkState {
+    next_record: u64 = 6u64
+    depth_limit: u64 = 256u64
+}
+
+priv fn walk_into(path: str, parent_record: u64, depth: u64, mut state: WalkState, mut scratch: Vec<u8>, mut seen: Set<u64>, mut idx: NtfsIndex) needs { WinListSys } {
+    if depth > state.depth_limit { return }
+    let entries = match list_dir(path, mut scratch) {
+        .Ok(listed) => move listed,
+        .Err(_) => return,
+    }
+    for entry in entries {
+        let record = state.next_record
+        state.next_record += 1u64
+        let is_dir = entry.kind is .Dir
+        let name = entry.name.clone()
+        let name_off = idx.names.len().to_u32()
+        let name_bytes: [u8] = name
+        idx.names.push_bytes(name_bytes)
+        // Hard links share one file id; the first name is primary, the rest
+        // are kept as searchable link entries without counting bytes twice.
+        let link: u8 = if !is_dir && entry.file_id != 0u64 && !seen.insert(entry.file_id) { 1u8 } else { 0u8 }
+        let item = IndexEntry {
+            file_ref: record, parent_ref: parent_record, size: if is_dir { 0u64 } else { entry.size },
+            attrs: 0u32, name_off, name_len: name.len().to_u16(), kind: if is_dir { 1u8 } else { 0u8 }, link,
+        }
+        idx.entries.push(item)
+        count_primary(mut idx, item)
+        if is_dir { walk_into(child_path(path, name), record, depth + 1u64, mut state, mut scratch, mut seen, mut idx) }
+    }
+}
+
+/// Safe fallback used without elevation or on non-NTFS volumes: walks the
+/// directory tree with the bulk lister and fills the same index structure.
+pub fn build_dir_index(root: str) -> NtfsIndex needs { std.sys.Clock, WinListSys } {
+    let base = if root.ends_with("/") { root.clone() } else { "${root}/" }
+    let idx = NtfsIndex { root: root.clone(), built_at: now_ms(), source: 1u8 }
+    let name_off = idx.names.len().to_u32()
+    idx.names.push_bytes(b".")
+    idx.entries.push(IndexEntry {
+        file_ref: INDEX_ROOT_RECORD, parent_ref: INDEX_ROOT_RECORD, size: 0u64,
+        attrs: 0u32, name_off, name_len: 1u16, kind: 1u8,
+    })
+    idx.dirs = 1u64
+    let state = WalkState {}
+    let scratch: Vec<u8> = Vec.new()
+    let seen: Set<u64> = Set.new()
+    walk_into(base, INDEX_ROOT_RECORD, 0u64, mut state, mut scratch, mut seen, mut idx)
+    idx
+}
+
+/// Builds the index from the MFT, or from a directory walk when walk_only is
+/// requested (works without elevation, slower).
+pub fn build_index(root: str, walk_only: bool) -> Result<NtfsIndex, u32> needs { std.sys.Clock, WinListSys, NtfsSys } {
+    if walk_only {
+        let idx = build_dir_index(root)
+        if idx.entries.len() <= 1u64 { return .Err(6u32) }
+        return .Ok(move idx)
+    }
+    build_mft_index(root)
+}
+

@@ -1,0 +1,280 @@
+namespace bloodroot_index
+
+// Tests for the Bloodroot Index extension: the MFT record parser is
+// exercised on synthetic records (no elevation needed) and the index
+// structure is exercised through the directory-walk builder and update merge.
+
+priv fn t_wr16(mut s: [u8], at: u64, v: u16) {
+    s[at] = (v & 255u16).to_u8()
+    s[at + 1u64] = ((v >> 8u16) & 255u16).to_u8()
+}
+
+priv fn t_wr32(mut s: [u8], at: u64, v: u32) {
+    for i in 0..4u64 { s[at + i] = ((v >> (i * 8u64).to_u32()) & 255u32).to_u8() }
+}
+
+priv fn t_wr64(mut s: [u8], at: u64, v: u64) {
+    for i in 0..8u64 { s[at + i] = ((v >> (i * 8u64).to_u32()) & 255u64).to_u8() }
+}
+
+priv fn t_name_utf16(mut s: [u8], at: u64, name: str) {
+    for i in 0..name.len() { t_wr16(mut s, at + i * 2u64, name.byte(i).to_u16()) }
+}
+
+// Builds a 1024-byte FILE record with a $FILE_NAME attribute and optionally a
+// resident unnamed $DATA attribute. Returns the used size.
+priv fn t_make_record(mut raw: Vec<u8>, name: str, link_name: str, parent_ref: u64, fn_size: u64, attrs: u32, data_len: u64) -> u64 {
+    let s: [u8] = raw.slice_mut(0u64, 1024u64)
+    for i in 0..1024u64 { s[i] = 0u8 }
+    s[0u64] = 'F'; s[1u64] = 'I'; s[2u64] = 'L'; s[3u64] = 'E'
+    t_wr16(mut s, 4u64, 0x30u16)
+    t_wr16(mut s, 6u64, 3u16)
+    t_wr16(mut s, 0x14u64, 0x60u16)
+    t_wr16(mut s, 0x16u64, 1u16)
+    t_wr64(mut s, 0x20u64, 0u64)
+    // update sequence array: values are zero so the fixup is a no-op
+    t_wr16(mut s, 0x30u64, 0xAAAAu16)
+    t_wr16(mut s, 0x32u64, 0u16)
+    t_wr16(mut s, 0x34u64, 0u16)
+    let nlen = name.len()
+    let fn_value: u64 = 0x42u64 + nlen * 2u64
+    let fn_alen: u64 = ((24u64 + fn_value + 7u64) / 8u64) * 8u64
+    let a0: u64 = 0x60u64
+    let v0: u64 = a0 + 24u64
+    t_wr32(mut s, a0, 0x30u32)
+    t_wr32(mut s, a0 + 4u64, fn_alen.to_u32())
+    s[a0 + 8u64] = 0u8
+    t_wr16(mut s, a0 + 16u64, fn_value.to_u32().to_u16())
+    t_wr16(mut s, a0 + 20u64, 24u16)
+    t_wr64(mut s, v0, parent_ref)
+    t_wr64(mut s, v0 + 0x28u64, ((fn_size + 4095u64) / 4096u64) * 4096u64)
+    t_wr64(mut s, v0 + 0x30u64, fn_size)
+    t_wr32(mut s, v0 + 0x38u64, attrs)
+    s[v0 + 0x40u64] = nlen.to_u8()
+    s[v0 + 0x41u64] = 1u8
+    t_name_utf16(mut s, v0 + 0x42u64, name)
+    let used: u64 = a0 + fn_alen
+    let used = if link_name.is_empty() { used } else {
+        let llen = link_name.len()
+        let lv: u64 = 0x42u64 + llen * 2u64
+        let lalen: u64 = ((24u64 + lv + 7u64) / 8u64) * 8u64
+        t_wr32(mut s, used, 0x30u32)
+        t_wr32(mut s, used + 4u64, lalen.to_u32())
+        t_wr16(mut s, used + 16u64, lv.to_u32().to_u16())
+        t_wr16(mut s, used + 20u64, 24u16)
+        let lv0 = used + 24u64
+        t_wr64(mut s, lv0, parent_ref)
+        t_wr64(mut s, lv0 + 0x28u64, ((fn_size + 4095u64) / 4096u64) * 4096u64)
+        t_wr64(mut s, lv0 + 0x30u64, fn_size)
+        t_wr32(mut s, lv0 + 0x38u64, attrs)
+        s[lv0 + 0x40u64] = llen.to_u8()
+        s[lv0 + 0x41u64] = 1u8
+        t_name_utf16(mut s, lv0 + 0x42u64, link_name)
+        used + lalen
+    }
+    if data_len == 0u64 { return used }
+    let dlen: u64 = ((24u64 + data_len + 7u64) / 8u64) * 8u64
+    t_wr32(mut s, used, 0x80u32)
+    t_wr32(mut s, used + 4u64, dlen.to_u32())
+    t_wr32(mut s, used + 16u64, data_len.to_u32())
+    t_wr16(mut s, used + 20u64, 24u16)
+    t_wr32(mut s, used + dlen - 8u64, 0xFFFFFFFFu32)
+    used + dlen + 8u64
+}
+
+test "MFT record parser reads name, parent, size and kind" {
+    provide { NtfsSys } {
+        let raw: Vec<u8> = Vec.filled(1024u64, 0u8)
+        let used = t_make_record(mut raw, "hello.txt", "", 0x0005000000000005u64, 12345u64, 0x20u32, 7u64)
+        let out: Vec<u8> = Vec.filled(256u64, 0u8)
+        let dst: [u8] = out.slice_mut(0u64, 256u64)
+        let n = NtfsSys.parse_record(raw.view_of(), 42u32, mut dst)
+        assert n == 49i64
+        assert std.bytes.load_u32_le(dst, 0u64) == 42u32
+        assert dst[4u64] == 0u8
+        assert std.bytes.load_u64_le(dst, 8u64) == 42u64
+        assert std.bytes.load_u64_le(dst, 16u64) == 0x0005000000000005u64
+        assert std.bytes.load_u64_le(dst, 24u64) == 7u64
+        let name = std.text.from_utf8_lossy(dst[40u64..49u64])
+        assert name == "hello.txt"
+        // A directory record reports kind 1 and size 0.
+        let dir_raw: Vec<u8> = Vec.filled(1024u64, 0u8)
+        let dir_used = t_make_record(mut dir_raw, "docs", "", 0x0005000000000005u64, 0u64, 0x10u32, 0u64)
+        assert dir_used > 0u64
+        let dir_out: Vec<u8> = Vec.filled(256u64, 0u8)
+        let dir_dst: [u8] = dir_out.slice_mut(0u64, 256u64)
+        let dn = NtfsSys.parse_record(dir_raw.view_of(), 43u32, mut dir_dst)
+        assert dn == 44i64
+        assert dir_dst[4u64] == 1u8
+        assert std.bytes.load_u64_le(dir_dst, 24u64) == 0u64
+        // Garbage is skipped, never parsed.
+        let junk: Vec<u8> = Vec.filled(1024u64, 0u8)
+        let junk_dst: [u8] = dir_out.slice_mut(0u64, 256u64)
+        assert NtfsSys.parse_record(junk.view_of(), 44u32, mut junk_dst) == 0i64
+        // A second $FILE_NAME attribute is emitted as a hard-link entry: the
+        // first entry stays primary (link 0), the second carries link 1.
+        let link_raw: Vec<u8> = Vec.filled(1024u64, 0u8)
+        let link_used = t_make_record(mut link_raw, "hello.txt", "alias.txt", 0x0005000000000005u64, 12345u64, 0x20u32, 7u64)
+        assert link_used > 0u64
+        let link_out: Vec<u8> = Vec.filled(256u64, 0u8)
+        let link_dst: [u8] = link_out.slice_mut(0u64, 256u64)
+        let ln = NtfsSys.parse_record(link_raw.view_of(), 45u32, mut link_dst)
+        assert ln == 98i64
+        assert link_dst[5u64] == 0u8
+        assert link_dst[49u64 + 5u64] == 1u8
+        let link_name = std.text.from_utf8_lossy(link_dst[49u64 + 40u64..98u64])
+        assert link_name == "alias.txt"
+        assert std.bytes.load_u64_le(link_dst, 49u64 + 24u64) == 7u64
+        let _ = used
+    }
+}
+
+test "directory-walk index searches names and applies updates" {
+    provide { std.sys.Host, std.os.Libc, WinListSys, NtfsSys } {
+        let temp = std.r#test.TempDir.with_prefix("bloodroot-index")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = normalize_path(temp.path())
+        std.sys.write_text("$root/report.txt", "12345")?
+        std.sys.Fs.make_dir_all("$root/docs")?
+        std.sys.write_text("$root/docs/notes.md", "1234567")?
+        let idx = build_dir_index(root)
+        assert idx.entries.len() >= 4u64
+        let hits = idx.search("REPORT", .All, 10u64)
+        assert hits.len() == 1u64
+        assert hits[0].path == "$root/report.txt"
+        assert hits[0].size == 5u64
+        assert !hits[0].is_dir
+        let dirs = idx.search("docs", .Dirs, 10u64)
+        assert dirs.len() == 1u64 && dirs[0].is_dir
+        let files_only = idx.search("docs", .Files, 10u64)
+        assert files_only.len() == 0u64
+        let report_rec: u64 = 0u64
+        let notes_rec: u64 = 0u64
+        let arena: [u8] = idx.names.view_of()
+        for i in 0..idx.entries.len() {
+            let e = idx.entries[i]
+            let start = e.name_off.to_u64()
+            let nm = std.text.from_utf8_lossy(arena[start..start + e.name_len.to_u64()])
+            if nm == "report.txt" { report_rec = e.file_ref }
+            if nm == "notes.md" { notes_rec = e.file_ref }
+        }
+        assert report_rec != 0u64 && notes_rec != 0u64
+        let name_off = idx.names.len().to_u32()
+        idx.names.push_bytes(b"summary.txt")
+        let changed: Vec<IndexEntry> = [IndexEntry {
+            file_ref: report_rec, parent_ref: INDEX_ROOT_RECORD, size: 9u64, attrs: 0u32,
+            name_off, name_len: 11u16, kind: 0u8,
+        }]
+        let deleted: Vec<u64> = [notes_rec]
+        apply_updates(mut idx, mut changed, mut deleted)
+        let after = idx.search("summary", .All, 10u64)
+        assert after.len() == 1u64 && after[0].size == 9u64
+        assert after[0].path == "$root/summary.txt"
+        assert idx.search("report", .All, 10u64).len() == 0u64
+        assert idx.search("notes", .All, 10u64).len() == 0u64
+        assert idx.files == 1u64
+    }
+}
+
+test "index file names are per drive" {
+    assert index_file_name("C:") == "c.bri"
+    assert index_file_name("E:/") == "e.bri"
+    assert index_file_name("d") == "d.bri"
+}
+
+test "updates replace all hard-link names and compaction shrinks the arena" {
+    provide { std.sys.Host, std.os.Libc, WinListSys, NtfsSys } {
+        let temp = std.r#test.TempDir.with_prefix("bloodroot-links-update")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = normalize_path(temp.path())
+        std.sys.write_text("$root/report.txt", "12345")?
+        let idx = build_dir_index(root)
+        let rec: u64 = 0u64
+        let arena: [u8] = idx.names.view_of()
+        for i in 0..idx.entries.len() {
+            let e = idx.entries[i]
+            let nm = std.text.from_utf8_lossy(arena[e.name_off.to_u64()..e.name_off.to_u64() + e.name_len.to_u64()])
+            if nm == "report.txt" { rec = e.file_ref }
+        }
+        assert rec != 0u64
+        // A refreshed record with two names replaces the old single name and
+        // counts as one file plus one hard-link name.
+        let off1 = idx.names.len().to_u32()
+        idx.names.push_bytes(b"summary.txt")
+        let off2 = idx.names.len().to_u32()
+        idx.names.push_bytes(b"alias.txt")
+        let changed: Vec<IndexEntry> = [
+            IndexEntry { file_ref: rec, parent_ref: INDEX_ROOT_RECORD, size: 9u64, attrs: 0u32, name_off: off1, name_len: 11u16, kind: 0u8, link: 0u8 },
+            IndexEntry { file_ref: rec, parent_ref: INDEX_ROOT_RECORD, size: 9u64, attrs: 0u32, name_off: off2, name_len: 9u16, kind: 0u8, link: 1u8 },
+        ]
+        let none: Vec<u64> = []
+        apply_updates(mut idx, mut changed, mut none)
+        assert idx.files == 1u64 && idx.links == 1u64 && idx.bytes == 9u64
+        assert idx.search("alias", .All, 10u64).len() == 1u64
+        assert idx.search("report", .All, 10u64).len() == 0u64
+        // A later refresh with one name drops the extra link again.
+        let off3 = idx.names.len().to_u32()
+        idx.names.push_bytes(b"final.txt")
+        let changed2: Vec<IndexEntry> = [
+            IndexEntry { file_ref: rec, parent_ref: INDEX_ROOT_RECORD, size: 4u64, attrs: 0u32, name_off: off3, name_len: 9u16, kind: 0u8, link: 0u8 },
+        ]
+        let none2: Vec<u64> = []
+        apply_updates(mut idx, mut changed2, mut none2)
+        assert idx.files == 1u64 && idx.links == 0u64 && idx.bytes == 4u64
+        assert idx.search("alias", .All, 10u64).len() == 0u64
+        assert idx.search("final", .All, 10u64).len() == 1u64
+        // Repeated renames grow the arena; compaction drops the dead names
+        // while keeping every live entry searchable.
+        let filler: Vec<u8> = Vec.filled(30000u64, 120u8)
+        for _ in 0..5u64 {
+            let off = idx.names.len().to_u32()
+            idx.names.push_bytes(filler.view_of())
+            let c: Vec<IndexEntry> = [
+                IndexEntry { file_ref: rec, parent_ref: INDEX_ROOT_RECORD, size: 1u64, attrs: 0u32, name_off: off, name_len: 30000u16, kind: 0u8, link: 0u8 },
+            ]
+            let d: Vec<u64> = []
+            apply_updates(mut idx, mut c, mut d)
+        }
+        let before = idx.names.len()
+        compact_names(mut idx)
+        assert idx.names.len() < before
+        assert idx.names.len() == 30001u64
+        assert idx.search("xxxx", .All, 10u64).len() == 1u64
+        assert idx.search("final", .All, 10u64).len() == 0u64
+    }
+}
+
+test "top totals group files under their top-level folder" {
+    provide { std.sys.Host, std.os.Libc, WinListSys, NtfsSys } {
+        let temp = std.r#test.TempDir.with_prefix("bloodroot-totals")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = normalize_path(temp.path())
+        std.sys.Fs.make_dir_all("$root/a/b")?
+        std.sys.write_text("$root/a/one.bin", "12345")?
+        std.sys.write_text("$root/a/b/two.bin", "1234567")?
+        std.sys.write_text("$root/top.bin", "123")?
+        let idx = build_dir_index(root)
+        let a_rec: u64 = 0u64
+        let arena: [u8] = idx.names.view_of()
+        for i in 0..idx.entries.len() {
+            let e = idx.entries[i]
+            let nm = std.text.from_utf8_lossy(arena[e.name_off.to_u64()..e.name_off.to_u64() + e.name_len.to_u64()])
+            if nm == "a" { a_rec = e.file_ref }
+        }
+        assert a_rec != 0u64
+        let totals = idx.top_totals()
+        let folder: u64 = 0u64
+        let loose: u64 = 0u64
+        for t in totals {
+            if t.record == a_rec {
+                assert t.files == 2u64 && t.bytes == 12u64
+                folder += 1u64
+            } else {
+                assert t.files == 1u64 && t.bytes == 3u64
+                loose += 1u64
+            }
+        }
+        assert folder == 1u64 && loose == 1u64
+    }
+}
+

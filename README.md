@@ -31,7 +31,8 @@ That prints the folder total and its largest items, largest first. Open the nati
 - **Cleanup findings.** Leech-derived project detectors find rebuildable artifacts inside normal project folders: `node_modules`, Rust `target` trees, web build caches, Flutter builds, Java/Gradle/Maven outputs, Python virtual environments and caches, CMake build trees, CocoaPods dependencies and Terraform providers. Package caches include Go, Cargo, npm, pnpm, Gradle, Maven, Bun and Dart, alongside AI model folders, app caches, Claude Code/Codex histories and unpacked Git objects.
 - **Collector and Recycle Bin.** Stage paths in the Collector and move the selection to the Windows Recycle Bin after confirmation. Restoring a mistaken item stays a Windows Recycle Bin operation.
 - **Read-only Git worktree review.** Inspect linked worktrees without fetching, pushing or deleting anything. Local Git checks run with hooks, fsmonitor and optional locks disabled, ignore user and system Git config, and read attributes from the empty tree so a repository's `.gitattributes` filters cannot run. Run Git checks only on repositories you trust. `--online` optionally asks GitHub for branch and pull-request state through an authenticated `gh`.
-- **Local CLI and JSON.** `scan`, `findings` and `worktrees` work without opening a window.
+- **Local CLI and JSON.** `scan`, `findings`, `worktrees` and `search` work without opening a window.
+- **Bloodroot Index (optional extension).** A separate console app, `bloodroot-index.exe`, builds a read-only NTFS index straight from the Master File Table and keeps it fresh from the USN journal, so whole-drive name search is instant. `bloodroot-index build C:` needs an elevated prompt and never writes to the volume; `--walk` builds the same index through the directory lister without elevation. `search`, `update`, `watch`, `info` and `verify` work on the saved index. The extension is its own Blood project in `extensions/index` (own `package.blood`, `src/`, `native/` and tests, depending only on std), so the repository is a small monorepo of two separate projects. The MFT parser is bounds-checked and any failure falls back to the normal scanner.
 
 ## Requirements
 
@@ -52,6 +53,10 @@ blood lint src
 blood test
 blood build bloodroot.main -o dist/bloodroot.exe
 python scripts/postbuild.py dist/bloodroot.exe
+Push-Location extensions/index
+blood test
+blood build bloodroot_index.main -o ..\..\dist\bloodroot-index.exe
+Pop-Location
 .\dist\bloodroot.exe "$env:USERPROFILE"
 ```
 
@@ -59,7 +64,7 @@ python scripts/postbuild.py dist/bloodroot.exe
 
 If Visual Studio is not already initialized in your shell, call its `VsDevCmd.bat -arch=x64` before running Blood. The CI workflow shows the complete environment setup.
 
-GitHub Actions builds and publishes the executable: the **Build and release** workflow runs on pull requests and pushes, uploads the raw, unzipped `dist/bloodroot.exe` as the `bloodroot-windows-x64` artifact, and, when the version in `package.blood` changes on `main`, creates the matching `v<version>` tag and a GitHub Release with `bloodroot.exe` attached directly for download (no ZIP archive). CodeQL analysis and Dependabot version updates run alongside it.
+GitHub Actions builds and publishes the executable: the **Build and release** workflow runs on pull requests and pushes, uploads the raw, unzipped `dist/bloodroot.exe` (`bloodroot-windows-x64`) and `dist/bloodroot-index.exe` (`bloodroot-index-windows-x64`) artifacts, and, when the version in `package.blood` changes on `main`, creates the matching `v<version>` tag and a GitHub Release with both executables attached directly for download (no ZIP archive). CodeQL analysis and Dependabot version updates run alongside it.
 
 ## Command line
 
@@ -87,9 +92,36 @@ Bloodroot is a GUI-subsystem executable so the window opens without a console. I
 
 JSON documents use `schema_version: 1` and `bloodroot_version`. The `worktrees` action is `worktree_list`; its commands only list worktrees and its `frees_bytes` is always null.
 
+## Bloodroot Index extension
+
+`bloodroot-index.exe` is an optional console extension that gives Bloodroot Everything-style instant file search without walking every folder:
+
+```powershell
+# elevated terminal: read-only MFT build (fastest)
+.\dist\bloodroot-index.exe build C:
+# without elevation: same index from the directory lister (slower)
+.\dist\bloodroot-index.exe build C: --walk
+.\dist\bloodroot-index.exe search C: report --limit 20
+.\dist\bloodroot-index.exe update C:
+.\dist\bloodroot-index.exe watch C: --interval 2000
+.\dist\bloodroot-index.exe info C:
+.\dist\bloodroot-index.exe verify C:
+```
+
+The extension lives in its own project folder, `extensions/index`, with its own `package.blood`, `src/`, `native/` and tests; run `blood check`, `blood lint`, `blood test` and `blood build bloodroot_index.main` from that folder. It depends only on std and can be built, tested and released on its own.
+
+- **Read-only by construction.** The volume is opened with `GENERIC_READ` only; nothing is written to the disk. The index lives in `%LOCALAPPDATA%\Bloodroot\index\<drive>.bri` and is written atomically.
+- **Bounded parsing.** Every NTFS record, attribute, data run and USN entry is length-checked before it is read; malformed data fails the call and the directory lister remains the fallback. The MFT/USN path requires NTFS and an elevated terminal; without elevation `build` explains the requirement and `--walk` builds the same index from directories.
+- **Updates and heartbeat.** `update` reads the USN journal from the stored USN and refreshes changed records from the MFT; a stale journal or a transient read error triggers an automatic MFT rebuild instead of stopping, and the name arena is compacted after updates. `watch` repeats that on an interval; only access-denied or walk-built indexes stop it.
+- **Hard links are recorded by name.** Every non-DOS `$FILE_NAME` of a record is indexed: the primary name counts its bytes once (files, folders, bytes stats) and extra names stay searchable link entries carrying the real size, so any hard-link path finds the file without double-counting space.
+- **Verification.** `bloodroot-index verify C:` compares the index totals of every top-level folder with a real directory scan and reports any file-count or byte mismatch or missing path.
+- **Index layout.** Entries are sorted by MFT record number, names live in a UTF-8 arena, and path resolution follows parent references with a 256-step cycle guard. A walk-built index reports its source as "directory walk (fallback)" and cannot be USN-updated.
+- **Tests.** `extensions/index/src/tests.blood` covers the MFT record parser on synthetic records (name, parent, size, kind, hard-link names, garbage), directory-walk indexing, search filters, the update merge (rename, delete, hard links), name compaction and top-level totals. The app keeps its own scanner and bulk-listing tests in `src/windows_tests.blood`.
+
 ## Windows details and current limits
 
 - Windows sizes are **logical file sizes**, not NTFS cluster allocation or deduplicated clone accounting. Deletion estimates count the files under the selected paths and are approximate.
+- The Bloodroot Index MFT/USN path needs NTFS and an elevated terminal; non-NTFS volumes or unelevated runs use `--walk` (directory lister). The index is a search aid: file sizes come from the MFT `$DATA` attribute (or the `$FILE_NAME` size when an attribute list holds the data), matching logical file sizes.
 - Background file-watch events do not currently rewrite the live tree on Windows; use **Rescan** or restart to pick up external changes.
 - Administrator helper, Full Disk Access prompts and APFS snapshot controls are macOS-only features and are disabled in the Windows build.
 - The Leech animated 3D layered path cutaway and its age/category range filter panel are not merged yet.

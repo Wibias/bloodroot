@@ -47,113 +47,6 @@ priv fn tip_text(id: Tooltip) -> str {
     }
 }
 
-priv fn Bloodroot.breadcrumbs(a: Bloodroot, mut v: ui.View<UiMsg>, start: f32, end: f32) {
-    let s = a.session
-    let p = a.ink()
-    let mid = TOOLBAR / 2.0
-    if !a.results() {
-        let title = if s.root.is_empty() { "All disks" } else { display_name(s.root) }
-        glyph(mut v, "root-icon", start, mid - 10.0, 20.0, if s.root.is_empty() { "externaldrive" } else { "folder" }, 14.0, p.dim)
-        caption(mut v, "root", start + 26.0, 0.0, end - start - 26.0, TOOLBAR, title, 14.0, true, p.text, .Left)
-        return
-    }
-    let chain = s.tree.ancestry(s.focus)
-    let has_disk = !a.disks.is_empty() && s.root != "/"
-    let space = end - start
-    let x = start
-    if has_disk && space >= 300.0 && chain.len() < 3 {
-        let disk = a.disks[a.volume_index()]
-        let dw = std.num.min(146.0, v.measure_text(disk.name, font(14.0, false)) + 34.0)
-        hot_area(mut v, "disks", x, mid - 15.0, dw, 30.0, p.base, p.hover, .Disks)
-        glyph(mut v, "disk", x + 3.0, mid - 10.0, 20.0, "internaldrive", 13.0, p.dim)
-        caption(mut v, "volume", x + 27.0, 0.0, dw - 28.0, TOOLBAR, disk.name, 14.0, false, p.dim, .Left)
-        x += dw + 15.0
-        glyph(mut v, "divider", x - 16.0, mid - 7.0, 14.0, "chevron.right", 9.0, p.muted)
-    }
-    let count = std.num.max(1, std.num.min(4, ((end - x) / 130.0).to_u64()))
-    let first = chain.len().saturating_sub(count)
-    if first > 0 {
-        icon_button(mut v, "more", x, mid - 16.0, "ellipsis", .Panel(.Path), p, p.base, p.dim, .Up)
-        x += 36.0
-    }
-    for i in first..chain.len() {
-        let ix = chain[i]
-        let current = ix == s.focus
-        let name = s.tree.nodes[ix].name
-        let width = std.num.min((end - x) / (chain.len() - i).to_f32(), v.measure_text(name, font(14.0, current)) + 52.0)
-        let ink = if current { p.text } else { p.dim }
-        hot_area(mut v, "crumb-$i", x, mid - 16.0, width - 2.0, 32.0, p.base, p.hover, if current { .Panel(.Path) } else { .Crumb(ix) })
-        let icon = if s.shown_path(ix) == a.home { "house" } else if ix == 0 && s.root == "/" { "internaldrive" } else { "folder" }
-        glyph(mut v, "icon-$i", x + 3.0, mid - 10.0, 20.0, icon, 13.0, ink)
-        caption(mut v, "path-$i", x + 26.0, 0.0, width - 45.0, TOOLBAR, name, 14.0, current, ink, .Left)
-        glyph(mut v, "arrow-$i", x + width - 17.0, mid - 7.0, 14.0, if current { "chevron.down" } else { "chevron.right" }, 9.0, p.muted)
-        x += width + 2.0
-    }
-}
-
-priv fn Bloodroot.toolbar(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32) {
-    let p = a.ink()
-    let y = (TOOLBAR - 32.0) / 2.0
-    let ready = a.results()
-    let start: f32 = if a.nav.collapsed { 125.0 } else { 18.0 }
-    let back: UiMsg = if ready && (a.nav.page != .Explore || !a.nav.back.is_empty()) { .Back }
-        else if a.up().is_some() { .Up } else { .Idle }
-    let forward: UiMsg = if ready && !a.nav.forward.is_empty() { .Forward } else { .Idle }
-    v.stack("toolbar", ui.Box { h: .Fixed(TOOLBAR) }) { mut v =>
-        mark(mut v, 0.0, TOOLBAR - 1.0, w, 1.0, p.line, 0.0)
-        mark(mut v, start + 71.0, y + 8.0, 1.0, 16.0, p.line, 0.0)
-        if a.nav.collapsed {
-            icon_button(mut v, "show", 82.0, y, "sidebar.left", .ToggleSidebar, p, p.base, p.dim, .Sidebar)
-        }
-        icon_button(mut v, "back", start, y, "chevron.left", back, p, p.base, p.second, .Back)
-        icon_button(mut v, "forward", start + 31.0, y, "chevron.right", forward, p, p.base, p.second, .Forward)
-        a.breadcrumbs(mut v, start + 83.0, w - 174.0)
-        if ready {
-            let attention = a.access_card() || a.admin_card() || a.session.out_of_date
-            icon_button(mut v, "info", w - 162.0, y, if attention { "exclamationmark.circle" } else { "info.circle" },
-                .Panel(.ScanInfo), p, p.base, if attention { p.warn } else { p.second }, .Info)
-            icon_button(mut v, "rescan", w - 126.0, y, "arrow.clockwise", .Rescan, p, p.base, p.second, .Rescan)
-            icon_button(mut v, "search", w - 90.0, y, "magnifyingglass", .Panel(.Search), p, p.base, p.second, .Search)
-        } else {
-            icon_button(mut v, "open", w - 90.0, y, "folder.badge.plus", .Open, p, p.base, p.second, .Picker)
-        }
-        icon_button(mut v, "theme", w - 54.0, y, if a.nav.dark { "sun.max" } else { "moon" }, .Theme, p, p.base, p.second, .Theme)
-    }
-}
-
-priv fn segment(mut v: ui.View<UiMsg>, key: str, x: f32, y: f32, width: f32, text: str, icon: str,
-    action: UiMsg, chosen: bool, p: Palette) {
-    let ink = if chosen { p.accent } else { p.dim }
-    v.stack(key, point_box(x, y, width, 32.0)) { mut v =>
-        let style = v.style(ui.Style { radius: 6.0, bg: .Some(ui_rgb(if chosen { p.base } else { p.control })),
-            hover_bg: .Some(ui_rgb(if chosen { p.base } else { p.hover })), shadow_blur: if chosen { 3.0 } else { 0.0 },
-            shadow_alpha: if chosen { 0.12 } else { 0.0 }, border_w: if chosen { 0.7 } else { 0.0 }, border: .Some(ui_rgb(p.line)) })
-        v.rect("switch", ui.Box { w: .Fixed(width), h: .Fixed(32.0), style })
-        if chosen { mark(mut v, (width - 24.0) * 0.5, 28.5, 24.0, 2.0, p.accent, 1.0) }
-        v.on_click(action.clone())
-        v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, text)
-        if action is .Layout(layout) {
-            tip(mut v, match layout { .Orbit => .Orbit, .Split => .Split, .Outline => .Outline })
-        }
-        if icon.is_empty() {
-            caption(mut v, "label", 0.0, 0.0, width, 32.0, text, 13.5, true, ink, .Center)
-        } else {
-            let left = (width - 23.0 - v.measure_text(text, font(13.5, true))) / 2.0
-            glyph(mut v, "icon", left, 7.0, 18.0, icon, 13.0, ink)
-            caption(mut v, "label", left + 23.0, 0.0, width - 23.0 - left, 32.0, text, 13.5, true, ink, .Left)
-        }
-    }
-}
-
-pub fn Bloodroot.heading(a: Bloodroot, mut v: ui.View<UiMsg>, title: str, detail: str, space: f32) {
-    let p = a.ink()
-    let w = a.content_width()
-    mark(mut v, 0.0, HEADER - 1.0, w, 1.0, p.line, 0.0)
-    mark(mut v, 26.0, 20.0, 4.0, 28.0, p.accent, 2.0)
-    caption(mut v, "title", 40.0, 16.0, w - 70.0 - space, 35.0, title, 27.0, true, p.text, .Left)
-    caption(mut v, "subtitle", 41.0, 51.0, w - 70.0 - space, 24.0, detail, 14.0, false, p.dim, .Left)
-}
-
 priv fn Bloodroot.explorer_heading(a: Bloodroot, mut v: ui.View<UiMsg>) {
     let s = a.session
     let p = a.ink()
@@ -269,7 +162,7 @@ pub fn Bloodroot.draw_window(a: Bloodroot, mut v: ui.View<UiMsg>) {
         v.row("workspace", ui.Box.fill()) { mut v =>
             a.sidebar(mut v)
             v.col("main", ui.Box.fill()) { mut v =>
-                a.toolbar(mut v, a.content_width())
+                a.top_bar(mut v, a.content_width())
                 if a.session.root.is_empty() { a.start_page(mut v) }
                 else if !a.results() { a.scanning(mut v) }
                 else {
@@ -303,5 +196,35 @@ pub fn Bloodroot.draw_window(a: Bloodroot, mut v: ui.View<UiMsg>) {
             let width = v.measure_text(label, font(13.0, true)) + 28.0
             overlay_label(mut v, "tooltip", std.num.min(x + 10.0, w - width - 8.0), std.num.min(y + 18.0, h - 36.0), width, label, .Idle)
         } else { a.map_hint(mut v) }
+    }
+}
+
+priv fn Bloodroot.top_bar(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32) {
+    let p = a.ink()
+    let y = (TOOLBAR - 32.0) / 2.0
+    let ready = a.results()
+    let start: f32 = if a.nav.collapsed { 125.0 } else { 18.0 }
+    let back: UiMsg = if ready && (a.nav.page != .Explore || !a.nav.back.is_empty()) { .Back }
+        else if a.up().is_some() { .Up } else { .Idle }
+    let forward: UiMsg = if ready && !a.nav.forward.is_empty() { .Forward } else { .Idle }
+    v.stack("toolbar", ui.Box { h: .Fixed(TOOLBAR) }) { mut v =>
+        mark(mut v, 0.0, TOOLBAR - 1.0, w, 1.0, p.line, 0.0)
+        mark(mut v, start + 71.0, y + 8.0, 1.0, 16.0, p.line, 0.0)
+        if a.nav.collapsed {
+            icon_button(mut v, "show", 82.0, y, "sidebar.left", .ToggleSidebar, p, p.base, p.dim, .Sidebar)
+        }
+        icon_button(mut v, "back", start, y, "chevron.left", back, p, p.base, p.second, .Back)
+        icon_button(mut v, "forward", start + 31.0, y, "chevron.right", forward, p, p.base, p.second, .Forward)
+        a.breadcrumbs(mut v, start + 83.0, w - 174.0)
+        if ready {
+            let attention = a.access_card() || a.admin_card() || a.session.out_of_date
+            icon_button(mut v, "info", w - 162.0, y, if attention { "exclamationmark.circle" } else { "info.circle" },
+                .Panel(.ScanInfo), p, p.base, if attention { p.warn } else { p.second }, .Info)
+            icon_button(mut v, "rescan", w - 126.0, y, "arrow.clockwise", .Rescan, p, p.base, p.second, .Rescan)
+            icon_button(mut v, "search", w - 90.0, y, "magnifyingglass", .Panel(.Search), p, p.base, p.second, .Search)
+        } else {
+            icon_button(mut v, "open", w - 90.0, y, "folder.badge.plus", .Open, p, p.base, p.second, .Picker)
+        }
+        icon_button(mut v, "theme", w - 54.0, y, if a.nav.dark { "sun.max" } else { "moon" }, .Theme, p, p.base, p.second, .Theme)
     }
 }

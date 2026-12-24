@@ -1,0 +1,94 @@
+namespace bloodroot_index
+
+// Windows bindings for the Index extension: the bulk directory lister used by
+// the walk fallback, and the read-only NTFS MFT/USN helpers. Both C sides live
+// in native/ of this package and are linked through Blood FFI.
+
+@derive(Copy, Eq)
+pub enum ListKind { Dir, File }
+
+pub struct ListEntry {
+    name: str
+    kind: ListKind
+    size: u64
+    file_id: u64
+}
+
+priv const LIST_HEADER: u64 = 24u64
+priv const LIST_START: u64 = 65536u64
+priv const LIST_MAX: u64 = 268435456u64
+
+pub shareable extern service WinListSys {
+    fn list_dir(path: [u16], mut out: [u8]) -> i64 = "bloodroot_list_dir";
+}
+
+/// Lists one folder with sizes and file ids in a single kernel pass. The
+/// scratch buffer is reused across calls so a walk allocates one buffer
+/// instead of one per folder. On failure the error is the Win32 code.
+pub fn list_dir(path: str, mut scratch: Vec<u8>) -> Result<Vec<ListEntry>, u32> needs { WinListSys } {
+    let wide = std.utf16.utf8_to_utf16(path)
+    let units: [u16] = wide.view_of()
+    let cap: u64 = if scratch.len() >= LIST_START { scratch.len() } else { LIST_START }
+    loop {
+        if scratch.len() < cap {
+            let grown: Vec<u8> = Vec.filled(cap, 0u8)
+            scratch = move grown
+        }
+        let dst: [u8] = scratch.slice_mut(0u64, cap)
+        let r: i64 = WinListSys.list_dir(units, mut dst)
+        if r == -1i64 {
+            if cap >= LIST_MAX { return .Err(0u32) }
+            cap = std.num.min(cap * 4u64, LIST_MAX)
+            continue
+        }
+        if r < 0i64 { return .Err((-2i64 - r).to_u32()) }
+        let used: u64 = r.to_u64()
+        let entries: Vec<ListEntry> = []
+        let at: u64 = 0u64
+        while at + LIST_HEADER <= used {
+            let name_len: u64 = std.bytes.load_u32_le(dst, at).to_u64()
+            let kind_byte: u8 = dst[at + 4u64]
+            let size: u64 = std.bytes.load_u64_le(dst, at + 8u64)
+            let file_id: u64 = std.bytes.load_u64_le(dst, at + 16u64)
+            let name_at: u64 = at + LIST_HEADER
+            if name_at + name_len > used { break }
+            let name: str = std.text.from_utf8_lossy(dst[name_at..name_at + name_len])
+            entries.push(ListEntry {
+                name, kind: if kind_byte == 0u8 { .Dir } else { .File }, size, file_id,
+            })
+            at = name_at + name_len
+        }
+        return .Ok(move entries)
+    }
+}
+
+@repr(C) @derive(Copy)
+pub struct NtfsInfo {
+    bytes_per_sector: u32
+    bytes_per_cluster: u32
+    bytes_per_record: u32
+    is_ntfs: u32
+    total_clusters: u64
+    free_clusters: u64
+    mft_valid_length: u64
+    mft_start_lcn: u64
+    volume_serial: u64
+}
+
+@repr(C) @derive(Copy)
+pub struct UsnState {
+    journal_id: u64
+    next_usn: u64
+}
+
+pub shareable extern service NtfsSys {
+    fn volume_info(root: [u16], mut out: NtfsInfo) -> i32 = "bloodroot_ntfs_volume";
+    fn open_volume(root: [u16], mut err: i32) -> u64 = "bloodroot_ntfs_open";
+    fn close_volume(handle: u64) = "bloodroot_ntfs_close";
+    fn mft_next(handle: u64, mut out: [u8], mut err: i32) -> i64 = "bloodroot_ntfs_mft_next";
+    fn record(handle: u64, file_ref: u64, mut out: [u8], mut err: i32) -> i64 = "bloodroot_ntfs_record";
+    fn usn_state(handle: u64, mut out: UsnState) -> i32 = "bloodroot_ntfs_usn_state";
+    fn usn_changes(handle: u64, mut state: UsnState, mut out: [u8], mut err: i32) -> i64 = "bloodroot_ntfs_usn_changes";
+    fn parse_record(raw: [u8], record_no: u32, mut out: [u8]) -> i64 = "bloodroot_ntfs_parse_record";
+}
+

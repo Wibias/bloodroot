@@ -24,9 +24,9 @@ shareable extern service WinListSys {
     fn list_dir(path: [u16], mut out: [u8]) -> i64 = "bloodroot_list_dir";
 }
 
-/// Lists one folder with sizes and file ids in a single pass. `scratch` is
-/// reused across calls so a scan allocates one buffer instead of one per
-/// folder. On failure the error is the Win32 code from the kernel.
+/// Lists one folder with sizes and file ids in a single pass. The scratch
+/// buffer is reused across calls so a scan allocates one buffer instead of
+/// one per folder. On failure the error is the Win32 code from the kernel.
 pub fn list_dir(path: str, mut scratch: Vec<u8>) -> Result<Vec<ListEntry>, u32> needs { WinListSys } {
     let wide = std.utf16.utf8_to_utf16(path)
     let units: [u16] = wide.view_of()
@@ -63,3 +63,4 @@ pub fn list_dir(path: str, mut scratch: Vec<u8>) -> Result<Vec<ListEntry>, u32> 
         return .Ok(move entries)
     }
 }
+

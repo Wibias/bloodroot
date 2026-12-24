@@ -1,0 +1,213 @@
+namespace bloodroot_index
+
+// CLI commands of bloodroot-index.exe: build, search, info, update, watch
+// (the USN heartbeat) and verify (index totals against a directory walk).
+
+@derive(Copy)
+priv struct Totals { files: u64 = 0u64, bytes: u64 = 0u64 }
+
+priv fn walk_totals(path: str, depth: u64, mut scratch: Vec<u8>, mut seen: Set<u64>, mut t: Totals) needs { WinListSys } {
+    if depth > 256u64 { return }
+    let entries = match list_dir(path, mut scratch) {
+        .Ok(listed) => move listed,
+        .Err(_) => return,
+    }
+    for entry in entries {
+        if entry.kind is .Dir {
+            walk_totals(child_path(path, entry.name), depth + 1u64, mut scratch, mut seen, mut t)
+        } else {
+            t.files += 1u64
+            if entry.file_id == 0u64 || seen.insert(entry.file_id) { t.bytes += entry.size }
+        }
+    }
+}
+
+pub fn cmd_build(o: IndexArgs) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, WinListSys, NtfsSys } {
+    let started = now_ms()
+    match build_index(o.drive, o.walk) {
+        .Ok(idx) => {
+            let saved = save_index(idx)
+            let out = "built ${idx.summary()}\n"
+            out.push("time: ${elapsed_text(now_ms().saturating_sub(started))}\n")
+            if saved { out.push("saved: ${index_path(idx.root) ?? "(unknown)"}\n") }
+            else { out.push("warning: the index could not be saved\n") }
+            let _ = std.sys.Stdio.write_out_or_broken_pipe(out) ?? false
+            if saved { 0u8 } else { 1u8 }
+        }
+        .Err(code) => {
+            std.sys.Stdio.eprintln("bloodroot-index: couldn't index ${o.drive} (${win32_hint(code)})")
+            1u8
+        }
+    }
+}
+
+pub fn cmd_search(o: IndexArgs) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    if o.query.trim().is_empty() {
+        std.sys.Stdio.eprintln("bloodroot-index: search needs a query")
+        return 2u8
+    }
+    let .Some(idx) = load_index(o.drive) else {
+        std.sys.Stdio.eprintln("bloodroot-index: no index for ${o.drive}; run: bloodroot-index build ${o.drive}")
+        return 1u8
+    }
+    let filter: IndexFilter = if o.dirs_only { .Dirs } else if o.files_only { .Files } else { .All }
+    let hits = idx.search(o.query, filter, o.limit)
+    let out = ""
+    if o.json {
+        out.push("[")
+        for i in 0..hits.len() {
+            let h = hits[i]
+            if i > 0u64 { out.push(",") }
+            out.push("{\"path\":")
+            out.push(std.json.encode(h.path))
+            out.push(",\"size_bytes\":${h.size},\"kind\":\"${if h.is_dir { "folder" } else { "file" }}\"}")
+        }
+        out.push("]\n")
+    } else {
+        for h in hits {
+            out.push(h.path)
+            if h.is_dir { out.push("/") }
+            out.push("   ${format_size(h.size)}\n")
+        }
+        if hits.is_empty() { out.push("no matches\n") }
+    }
+    let _ = std.sys.Stdio.write_out_or_broken_pipe(out) ?? false
+    0u8
+}
+
+pub fn cmd_info(o: IndexArgs) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let .Some(idx) = load_index(o.drive) else {
+        std.sys.Stdio.eprintln("bloodroot-index: no index for ${o.drive}; run: bloodroot-index build ${o.drive}")
+        return 1u8
+    }
+    let out = "${idx.summary()}\n"
+    out.push("journal: ${if idx.journal_id == 0u64 { "not tracked" } else { "tracked" }}\n")
+    out.push("next usn: ${idx.next_usn}\n")
+    out.push("path: ${index_path(idx.root) ?? "(unknown)"}\n")
+    let _ = std.sys.Stdio.write_out_or_broken_pipe(out) ?? false
+    0u8
+}
+
+pub fn cmd_update(o: IndexArgs) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, NtfsSys } {
+    let .Some(idx) = load_index(o.drive) else {
+        std.sys.Stdio.eprintln("bloodroot-index: no index for ${o.drive}; run: bloodroot-index build ${o.drive}")
+        return 1u8
+    }
+    match update_index(mut idx) {
+        .Ok(n) => {
+            let saved = if n > 0u64 { save_index(idx) } else { true }
+            let out = "updated: ${format_count(n)} USN records processed\n"
+            if !saved { out.push("warning: the index could not be saved\n") }
+            let _ = std.sys.Stdio.write_out_or_broken_pipe(out) ?? false
+            if saved { 0u8 } else { 1u8 }
+        }
+        .Err(code) => {
+            if code == 5u32 || code == 7u32 || code == 1u32 {
+                std.sys.Stdio.eprintln("bloodroot-index: couldn't update ${o.drive} (${win32_hint(code)})")
+                return 1u8
+            }
+            // A stale journal or transient read error: rebuild from the MFT.
+            std.sys.Stdio.eprintln("bloodroot-index: journal update failed (${win32_hint(code)}); rebuilding from the MFT")
+            match build_mft_index(o.drive) {
+                .Ok(fresh) => {
+                    let saved = save_index(fresh)
+                    let out = "rebuilt ${fresh.summary()}\n"
+                    let _ = std.sys.Stdio.write_out_or_broken_pipe(out) ?? false
+                    if saved { 0u8 } else { 1u8 }
+                }
+                .Err(rc) => {
+                    std.sys.Stdio.eprintln("bloodroot-index: rebuild failed: ${win32_hint(rc)}")
+                    1u8
+                }
+            }
+        }
+    }
+}
+
+pub fn cmd_watch(o: IndexArgs) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, NtfsSys } {
+    let .Some(loaded) = load_index(o.drive) else {
+        std.sys.Stdio.eprintln("bloodroot-index: no index for ${o.drive}; run: bloodroot-index build ${o.drive}")
+        return 1u8
+    }
+    let idx = loaded
+    std.sys.Stdio.eprintln("bloodroot-index: watching ${o.drive} every ${o.interval_ms} ms (Ctrl+C to stop)")
+    loop {
+        match update_index(mut idx) {
+            .Ok(n) => {
+                if n > 0u64 {
+                    let _ = save_index(idx)
+                    let _ = std.sys.Stdio.write_out_or_broken_pipe("updated: ${format_count(n)} changes\n") ?? false
+                }
+            }
+            .Err(code) => {
+                if code == 5u32 || code == 7u32 || code == 1u32 {
+                    std.sys.Stdio.eprintln("bloodroot-index: watch stopped: ${win32_hint(code)}")
+                    return 1u8
+                }
+                // A stale journal or transient read error must not end the
+                // heartbeat: rebuild once from the MFT and keep watching.
+                std.sys.Stdio.eprintln("bloodroot-index: ${win32_hint(code)}; rebuilding from the MFT")
+                match build_mft_index(o.drive) {
+                    .Ok(fresh) => {
+                        idx = move fresh
+                        let _ = save_index(idx)
+                        let _ = std.sys.Stdio.write_out_or_broken_pipe("rebuilt ${idx.summary()}\n") ?? false
+                    }
+                    .Err(rc) => {
+                        std.sys.Stdio.eprintln("bloodroot-index: rebuild failed (${win32_hint(rc)}); retrying")
+                    }
+                }
+            }
+        }
+        std.time.sleep(std.time.millis(o.interval_ms))
+    }
+}
+
+pub fn cmd_verify(o: IndexArgs) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, WinListSys } {
+    let .Some(idx) = load_index(o.drive) else {
+        std.sys.Stdio.eprintln("bloodroot-index: no index for ${o.drive}; run: bloodroot-index build ${o.drive}")
+        return 1u8
+    }
+    let root = "${o.drive}/"
+    let totals = idx.top_totals()
+    let checked: u64 = 0u64
+    let bad: u64 = 0u64
+    let out = ""
+    for t in totals {
+        if t.record == INDEX_ROOT_RECORD { continue }
+        let .Some(ix) = idx.find(t.record) else { continue }
+        let e = idx.entries[ix]
+        let name = index_name(idx, e)
+        let path = "${root}${name}"
+        if !(std.sys.Fs.exists(path) ?? false) {
+            bad += 1u64
+            out.push("MISSING ${path}: in index but not on disk\n")
+            continue
+        }
+        if e.kind == 1u8 {
+            if (e.attrs & 0x400u32) != 0u32 { continue }
+            let scratch: Vec<u8> = Vec.new()
+            let seen: Set<u64> = Set.new()
+            let actual = Totals {}
+            walk_totals(path, 0u64, mut scratch, mut seen, mut actual)
+            checked += 1u64
+            if actual.files != t.files || actual.bytes != t.bytes {
+                bad += 1u64
+                out.push("MISMATCH ${path}: index ${format_count(t.files)} files ${format_size(t.bytes)} vs disk ${format_count(actual.files)} files ${format_size(actual.bytes)}\n")
+            } else {
+                out.push("ok ${path}: ${format_count(t.files)} files, ${format_size(t.bytes)}\n")
+            }
+        } else {
+            let st = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => continue }
+            checked += 1u64
+            if st.len != t.bytes {
+                bad += 1u64
+                out.push("MISMATCH ${path}: index ${format_size(t.bytes)} vs disk ${format_size(st.len)}\n")
+            }
+        }
+    }
+    out.push("verified ${format_count(checked)} top-level entries, ${format_count(bad)} mismatches\n")
+    let _ = std.sys.Stdio.write_out_or_broken_pipe(out) ?? false
+    if bad == 0u64 { 0u8 } else { 1u8 }
+}
+
