@@ -1,5 +1,54 @@
 # Changelog
 
+## 0.3.0 - 2026-12-24
+
+### Added
+
+- Bloodroot Index extension, a separate Blood project in `extensions/index`
+  (`package.blood`, `src/{main,sys,util,model,build,update,store,cli,commands,tests}.blood`,
+  `native/{win_list.c,ntfs.h,ntfs_volume.c,ntfs_record.c,ntfs_usn.c}`): optional
+  read-only NTFS index built from the Master File Table via Blood FFI with
+  USN journal updates, sorted entries plus a UTF-8 name arena, instant
+  case-insensitive search (`search`, `--json`), and `build`, `update`, `watch`,
+  `info` and `verify` commands. It depends only on std and builds as its own
+  executable, `bloodroot-index.exe`. The MFT path needs an elevated terminal;
+  `--walk` builds the same index from the directory lister without elevation,
+  and every record, attribute, data run and USN entry is bounds-checked before
+  use. CI checks, tests, builds and releases the extension next to the app, so
+  releases attach both raw (unarchived) executables.
+- Every non-DOS `$FILE_NAME` of an MFT record is indexed: the primary name
+  counts bytes once and extra hard-link names stay searchable with the real
+  size. `verify` compares top-level index totals with a real directory walk
+  and reports missing or mismatched entries.
+- Five extension tests in `extensions/index/src/tests.blood`: MFT record
+  parser on synthetic records (including hard-link names), directory-walk
+  indexing and search filters, update merge for renamed/deleted/hard-linked
+  records, name-arena compaction and top-level totals.
+
+### Fixed
+
+- The index heartbeat (`watch`) rebuilds from the MFT on a stale USN journal
+  or a transient read error instead of stopping, and compacts the name arena
+  after updates so a long-running watch keeps memory bounded.
+- Index updates replace all names of a refreshed record and drop all names of
+  deleted records; record refreshes use a 16 KiB buffer for multi-name records.
+
+### Changed
+
+- The Index lives in its own project folder `extensions/index` with its own
+  `package.blood`, `src/`, `native/`, `README.md` and tests. The former
+  `src/ntfs_index.blood`, `src/index_cli.blood`, `src/index_entry.blood`,
+  `src/index_tests.blood` and `native/ntfs.c` were split by responsibility
+  (ffi, model, build, update, store, cli, commands; volume, record, usn,
+  lister). The app's `bloodroot search` shortcut was dropped; use
+  `bloodroot-index.exe search`.
+- App cleanup: `app.blood` was split into `app.blood` + `app_actions.blood`
+  (action handler) and `view_window.blood` into `view_window.blood` +
+  `view_toolbar.blood` (breadcrumbs, segments, heading).
+- `scripts/sync-version.mjs` now also keeps `extensions/index/package.blood`
+  in step with `package.json`, `package.blood` and `src/version.blood`.
+
+
 ## 0.2.0 - 2026-12-24
 
 ### Added
@@ -32,24 +81,6 @@
   0.22 s. Finding estimates use the same listing.
 - Real volume usage on the start page cards and the sidebar meter via
   `GetDiskFreeSpaceExW` instead of "0 bytes available".
-- Bloodroot Index extension, a separate Blood project in `extensions/index`
-  (`package.blood`, `src/{main,sys,util,model,build,update,store,cli,commands,tests}.blood`,
-  `native/{win_list,ntfs.h,ntfs_volume,ntfs_record,ntfs_usn}.c`): optional
-  read-only NTFS index built from the Master File Table via Blood FFI with
-  USN journal updates, sorted entries plus a UTF-8 name arena, instant
-  case-insensitive search (`search`, `--json`), `build`/`update`/`watch`/`info`
-  and `verify` commands. It depends only on std and builds as its own exe. The MFT
-  path needs an elevated terminal; `--walk` builds the same index from the
-  directory lister without elevation. All record, run and USN parsing is
-  bounds-checked and failures fall back to the normal scanner. Every non-DOS
-  $FILE_NAME of a record is indexed (extra hard-link names stay searchable
-  without counting bytes twice), `verify` compares top-level index totals with
-  a real directory scan, the watch heartbeat rebuilds from the MFT on a stale
-  journal instead of stopping, and the name arena is compacted after updates.
-  CI builds and releases both executables as raw artifacts. Tests 24 -> 29
-  (24 app + 5 extension). The app source stays flat in `src/`; the extension
-  was split by responsibility (ffi, model, build, update, store, cli, commands)
-  and its C helper by concern (volume, record, usn, lister).
 - Advanced CodeQL analysis for Python and JavaScript/TypeScript and Dependabot
   updates for pinned GitHub Actions.
 
