@@ -2,8 +2,14 @@ namespace bloodroot
 
 pub bundle DialogServices = { std.sys.Process }
 
+// PowerShell treats U+2018..U+201B as single-quote delimiters alongside '.
+// Doubling each one keeps untrusted text inside the single-quoted literal.
 priv fn ps_literal(text: str) -> str {
     let body = text.replace("'", "''")
+    body = body.replace("\u{2018}", "\u{2018}\u{2018}")
+    body = body.replace("\u{2019}", "\u{2019}\u{2019}")
+    body = body.replace("\u{201a}", "\u{201a}\u{201a}")
+    body = body.replace("\u{201b}", "\u{201b}\u{201b}")
     "'${body}'"
 }
 
@@ -39,4 +45,11 @@ pub fn still_there(path: str) -> Result<bool, str> needs { Platform } {
         std.sys.IoError { kind, .. } => return .Err("$path: $kind")
     }
     .Ok(present)
+}
+
+test "PowerShell literals double every single-quote delimiter" {
+    assert ps_literal("it's") == "'it''s'"
+    assert ps_literal("x\u{2019}); Start-Process calc; #") == "'x\u{2019}\u{2019}); Start-Process calc; #'"
+    assert ps_literal("\u{2018}\u{2019}\u{201a}\u{201b}'") == "'\u{2018}\u{2018}\u{2019}\u{2019}\u{201a}\u{201a}\u{201b}\u{201b}'''"
+    assert recycle_script("C:/tmp/x\u{2019}); Start-Process calc; #").contains("x\u{2019}\u{2019}); Start-Process calc; #")
 }

@@ -62,3 +62,12 @@ test "worktrees CLI accepts online and JSON flags only on worktrees" {
     assert parse_cli(["worktrees", "--depth", "2"]).is_err()
     assert parse_cli(["worktrees", "a", "b"]).is_err()
 }
+
+test "git environment ignores user and system configuration" {
+    provide { std.sys.Host, std.os.Libc, UserHome("C:/Users/Public"), RealTime } {
+        let env = git_env()
+        assert env.contains("GIT_CONFIG_NOSYSTEM=1")
+        assert env.contains("GIT_CONFIG_GLOBAL=NUL")
+        assert env.contains("GIT_ATTR_NOSYSTEM=1")
+    }
+}

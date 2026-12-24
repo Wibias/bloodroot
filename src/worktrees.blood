@@ -25,14 +25,59 @@ priv fn command_output(cmd: std.sys.Command) -> Option<str> needs { std.sys.Proc
     } catch { std.sys.IoError { .. } => .None }
 }
 
-priv fn git_at(path: str, args: Vec<str>) -> Option<str> needs { std.sys.Process } {
+priv const EMPTY_TREE_SHA1: str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+priv const EMPTY_TREE_SHA256: str = "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321"
+
+priv fn git_env() -> Vec<str> needs { std.sys.Env } {
+    let overrides: Vec<(str, str)> = [
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+        ("GIT_CONFIG_GLOBAL", "NUL"),
+        ("GIT_ATTR_NOSYSTEM", "1"),
+        ("GIT_TERMINAL_PROMPT", "0"),
+        ("GIT_PAGER", "cat"),
+        ("GIT_OPTIONAL_LOCKS", "0"),
+    ]
+    let env: Vec<str> = []
+    for (key, value) in std.sys.Env.vars() {
+        if key.is_empty() { continue }
+        let replaced = false
+        for (name, _) in overrides { if name == key { replaced = true } }
+        if !replaced { env.push("${key}=${value}") }
+    }
+    for (name, value) in overrides { env.push("${name}=${value}") }
+    env
+}
+
+priv fn git_run(path: str, global: Vec<str>, args: Vec<str>) -> Option<str> needs { std.sys.Process, std.sys.Env } {
     let cmd = std.sys.command("git")
     std.sys.timeout(mut cmd, 6_000_000_000)
-    for arg in ["--no-optional-locks", "--no-lazy-fetch", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-C", path.clone()] {
-        std.sys.arg(mut cmd, arg)
-    }
+    cmd.env = .Some(git_env())
+    for arg in ["--no-optional-locks", "--no-lazy-fetch"] { std.sys.arg(mut cmd, arg) }
+    for arg in global { std.sys.arg(mut cmd, arg) }
+    for arg in [
+        "-c", "core.fsmonitor=false", "-c", "core.hooksPath=NUL",
+        "-c", "core.attributesFile=NUL", "-c", "core.autocrlf=false", "-c", "core.safecrlf=false",
+        "-c", "core.gitProxy=", "-c", "diff.external=", "-c", "core.pager=cat",
+        "-c", "protocol.file.allow=never", "-c", "protocol.ext.allow=never",
+        "-c", "filter.lfs.clean=", "-c", "filter.lfs.smudge=", "-c", "filter.lfs.process=", "-c", "filter.lfs.required=false",
+        "-c", "credential.helper=",
+    ] { std.sys.arg(mut cmd, arg) }
+    std.sys.arg(mut cmd, "-C")
+    std.sys.arg(mut cmd, path)
     for arg in args { std.sys.arg(mut cmd, arg) }
     command_output(cmd)
+}
+
+priv fn git_at(path: str, args: Vec<str>) -> Option<str> needs { std.sys.Process, std.sys.Env } {
+    git_run(path, [], args)
+}
+
+// Status is the only command that reads attributes. Source them from the empty
+// tree so a repository .gitattributes file cannot select a filter driver.
+priv fn git_status_at(path: str) -> Option<str> needs { std.sys.Process, std.sys.Env } {
+    let format = git_run(path, [], ["rev-parse", "--show-object-format"]) ?? ""
+    let tree = if format.trim() == "sha256" { EMPTY_TREE_SHA256 } else { EMPTY_TREE_SHA1 }
+    git_run(path, ["--attr-source=${tree}"], ["status", "--porcelain=v1", "--untracked-files=normal", "--ignored=matching", "--ignore-submodules=none"])
 }
 
 pub fn valid_hash(text: str) -> bool {
@@ -109,7 +154,7 @@ pub fn is_linked_git_file(tree: Tree, ix: u64) -> bool needs { std.sys.Fs, std.o
     linked_gitdir(text)
 }
 
-priv fn audit_one(path: str, shown: str, online: bool) -> WorktreeResult needs { std.sys.Process, std.sys.Fs } {
+priv fn audit_one(path: str, shown: str, online: bool) -> WorktreeResult needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
     let r = WorktreeResult {
         path: shown.clone(), branch: "Unknown branch", local: "Local state unknown",
         remote: "Remote state unknown", pr: "PR not checked", verdict: "Keep · incomplete checks",
@@ -124,7 +169,7 @@ priv fn audit_one(path: str, shown: str, online: bool) -> WorktreeResult needs {
     for marker in ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "rebase-apply", "rebase-merge", "sequencer", "index.lock"] {
         if std.sys.Fs.exists("$dir/$marker") ?? true { in_progress = true }
     }
-    let changed = git_at(path, ["status", "--porcelain=v1", "--untracked-files=normal", "--ignored=matching", "--ignore-submodules=none"])
+    let changed = git_status_at(path)
     if changed is .Some(lines) {
         r.local = "Clean"
         for line in lines.split("\n") {
@@ -166,7 +211,7 @@ priv fn audit_one(path: str, shown: str, online: bool) -> WorktreeResult needs {
     r
 }
 
-pub fn audit_worktrees(tree: Tree, online: bool) -> Vec<WorktreeResult> needs { std.sys.Process, std.sys.Fs, std.os.Libc } {
+pub fn audit_worktrees(tree: Tree, online: bool) -> Vec<WorktreeResult> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.os.Libc } {
     let roots: Vec<(str, str)> = []
     for ix in 0..tree.nodes.len() {
         let node = tree.nodes[ix]

@@ -68,9 +68,9 @@ fn scan_dir(path: str, ix: u64, depth: u64, live: u64,
             })
             nodes[ix].children.push(child)
             let child_live = if mode == .Live && live != NO_LIVE && depth < LIVE_DEPTH {
-                progress.with { mut p => live_node(mut p, next_path.clone(), .Some(live)) }
+                progress.with { mut p => live_node(mut p, next_path, .Some(live)) }
             } else { live }
-            let (size, count) = scan_dir(next_path.clone(), child, depth + 1, child_live, progress, cancelled, mode, mut nodes, mut seen)
+            let (size, count) = scan_dir(next_path, child, depth + 1, child_live, progress, cancelled, mode, mut nodes, mut seen)
             nodes[child].size = size
             nodes[child].items = count
             nodes[ix].size += size

@@ -38,6 +38,13 @@ Initial Bloodroot release, built from Petal 0.7.0 and Leech for Windows.
   identity from `Stat.file_id()`.
 - Live progress now counts folders below `LIVE_DEPTH` once instead of twice.
 - Singular wording for a one-project `node_modules` or Cargo finding.
+- Hardened PowerShell dialog and Recycle Bin scripts by doubling every
+  single-quote delimiter PowerShell accepts (ASCII plus U+2018-U+201B), blocking
+  quote-smuggling injection through file names and dialog text.
+- Hardened read-only Git worktree checks: user/system Git config is ignored,
+  hooks, fsmonitor, LFS filters, gitProxy and external diff are disabled, and
+  `git status` reads attributes from the empty tree so repository
+  `.gitattributes` filter drivers cannot execute.
 - Replaced AppKit, Objective-C, Darwin and APFS platform modules with Windows
   filesystem, Recycle Bin and PowerShell-backed desktop adapter implementations.
 - Recycle Bin moves use Windows PowerShell's Microsoft.VisualBasic file-system

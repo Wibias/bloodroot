@@ -188,7 +188,7 @@ priv fn findings_summary(root: str, found: Vec<Resolved>) -> str {
     out
 }
 
-priv fn cli_output(opts: CliOptions) -> Result<str, str> needs { Platform, std.sys.Process } {
+priv fn cli_output(opts: CliOptions) -> Result<str, str> needs { Platform, std.sys.Process, std.sys.Env } {
     if opts.help { return .Ok(CLI_USAGE) }
     let path = opts.path ?? home_path()
     if path.is_empty() && opts.path.is_none() {
@@ -214,7 +214,7 @@ priv fn cli_output(opts: CliOptions) -> Result<str, str> needs { Platform, std.s
     .Ok(if opts.json { findings_json(tree.root_path, found) } else { findings_summary(tree.root_path, found) })
 }
 
-pub fn cli(args: Vec<str>) -> u8 needs { Platform, std.sys.Process, std.sys.Stdio } {
+pub fn cli(args: Vec<str>) -> u8 needs { Platform, std.sys.Process, std.sys.Stdio, std.sys.Env } {
     let opts = match parse_cli(args) {
         .Ok(o) => o,
         .Err(message) => {
