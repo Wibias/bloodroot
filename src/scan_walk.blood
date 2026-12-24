@@ -1,0 +1,341 @@
+namespace bloodroot
+
+// Live scans publish a chart and estimates. A CLI report can fold files
+// below its requested depth into their directories. Full always retains
+// every node, including when the caller does not need progress snapshots.
+@derive(Copy, Eq)
+pub enum ScanMode { Live, Full, Report(u64), Findings }
+
+priv const NO_LIVE: u64 = std.u64.MAX
+
+priv struct Rules {
+    device: u64, data_device: u64, spare: std.sync.Atomic<u64>,
+    mode: ScanMode = .Full, file_depth: u64 = std.u64.MAX, finding_names: Set<str> = Set.new(),
+    files_per_dir: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64),
+    bulk_spare: std.sync.Atomic<u64>,
+}
+
+priv fn scan_rules(root: str) -> Rules needs { std.os.Libc, std.sys.Fs, std.tasks.Tasks } {
+    let device = try {
+        let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(root))?
+        st.dev
+    } catch { std.sys.IoError { .. } => std.u64.MAX }
+    let data_device = device
+    if root == "/" {
+        if metadata("/System/Volumes/Data") is .Some(st) { data_device = st.id.dev }
+    }
+    let bulk = std.num.min(3, std.tasks.Tasks.width().saturating_sub(SCAN_WORKERS))
+    Rules { device, data_device, spare: scan_slots(), bulk_spare: std.sync.Atomic.new(bulk) }
+}
+
+priv fn admits(rules: Rules, path: str, dev: u64) -> bool {
+    (dev == rules.device || dev == rules.data_device) &&
+        path != "/dev" && path != "/Volumes" && path != "/System/Volumes" &&
+        path != "/net" && path != "/home"
+}
+
+priv struct WalkState {
+    hardlinks: Set<Inode> = Set.new(),
+}
+
+// Each branch of a scan writes directly into one flat tree. Allocate sibling
+// IDs in listing order before dispatch so equally sized entries stay stable.
+priv struct ScanTree {
+    nodes: Vec<Node>, prescanned: Map<str, Vec<Node>> = Map.new(),
+}
+
+priv struct ScanJob {
+    path: str, name: str, own: u64, depth: u64, live: u64,
+    ix: u64 = 0, dataless: bool = false, verify: bool = false, category: Option<u64> = .None,
+}
+
+/// Move an entire flat subtree between workers, rebasing indices once.
+priv fn graft(mut nodes: Vec<Node>, parent: u64, move batch: Vec<Node>) {
+    if batch.is_empty() { return }
+    let base = nodes.len()
+    for node in mut batch {
+        node.parent = if node.parent is .Some(ix) { .Some(ix + base) } else { .Some(parent) }
+        for child in mut node.children { child += base }
+    }
+    nodes[parent].children.push(base)
+    nodes.append_move(move batch)
+}
+
+priv fn record_failure(progress: std.sync.Mutex<Progress>, path: str, whole: bool, count: u64) {
+    progress.with { mut p =>
+        p.errors += count
+        p.unreadable.push(Unreadable { path: path.clone(), whole, errors: count })
+    }
+}
+
+priv fn counted_bytes(entry: ScanEntry, state: std.sync.Mutex<WalkState>) -> u64 {
+    if entry.nlink > 1 {
+        let first = state.with { mut s => s.hardlinks.insert(entry.id) }
+        if !first { return 0 }
+    }
+    entry.size
+}
+
+priv fn finish_folder(mut nodes: Vec<Node>, ix: u64, own: u64, folded: u64 = 0) {
+    let size = own
+    let items = folded
+    let previous = std.u64.MAX
+    let ordered = true
+    for c in nodes[ix].children {
+        let next = nodes[c].size
+        if next > previous || nodes[c].kind == .Other { ordered = false }
+        previous = next
+        size += next
+        items += nodes[c].items
+    }
+    nodes[ix].size = size
+    nodes[ix].items = items
+    if !ordered { sort_children(mut nodes, ix) }
+}
+
+priv fn new_folder(mut nodes: Vec<Node>, parent: Option<u64>, name: str, own: u64) -> u64 {
+    let ix = nodes.len()
+    nodes.push(Node { name: name.clone(), size: own, kind: .Dir, parent })
+    if parent is .Some(p) { nodes[p].children.push(ix) }
+    ix
+}
+
+priv fn add_file(mut nodes: Vec<Node>, parent: u64, move name: str, size: u64) {
+    let ix = nodes.len()
+    nodes.push(Node { name, size, kind: .File, parent: .Some(parent), items: 1 })
+    nodes[parent].children.push(ix)
+}
+
+priv fn child_job(job: ScanJob, mut entry: ScanEntry, move path: str, progress: std.sync.Mutex<Progress>) -> ScanJob {
+    let depth = job.depth + 1
+    let live = if depth <= LIVE_DEPTH && job.live != NO_LIVE {
+        progress.with { mut p => live_node(mut p, path, .Some(job.live)) }
+    } else { job.live }
+    ScanJob { path, name: std.mem.take(mut entry.name), own: entry.size, depth, live, dataless: entry.dataless }
+}
+
+priv fn walk_child(tree: std.sync.Mutex<ScanTree>, mut buffer: std.bytes.Bytes, dir: std.os.DirFd, job: ScanJob,
+                   rules: Rules, exclusive: std.sync.Atomic<bool>, state: std.sync.Mutex<WalkState>,
+                   progress: std.sync.Mutex<Progress>, cancelled: std.sync.Atomic<bool>)
+    needs { ScanSys, Platform, std.tasks.Tasks } {
+    if cancelled.load(.Relaxed) { return }
+    if job.dataless {
+        mark_cloud(progress, job)
+        return
+    }
+    let child = dir.open_dir_at_nofollow(job.name) catch {
+        std.os.Errno { .. } => {
+            exclusive.store(false, .Relaxed)
+            std.os.DirFd.open_dir_nofollow(job.path) catch {
+                std.os.Errno { .. } => { record_failure(progress, job.path, true, 1); mark_failed(progress, job); return },
+            }
+        },
+    }
+    defer std.os.DirFd.close_quiet(move child)
+    let listing = scan_listing(child, job, rules, progress, exclusive, mut buffer)
+    walk_open(tree, mut buffer, child, job, rules, exclusive, state, progress, cancelled, move listing)
+}
+
+priv fn mark_cloud(progress: std.sync.Mutex<Progress>, job: ScanJob) {
+    progress.with { mut p =>
+        p.cloud_only += 1
+        if job.live < p.live.len() {
+            p.live[job.live].size += job.own
+            if job.depth <= LIVE_DEPTH { p.done[job.live] = true }
+        }
+    }
+}
+
+// An optional sharing query must never hide a readable folder. Restart
+// from the same open directory, even if the first request advanced its
+// cursor. Ordinary metadata cannot establish exclusive ownership.
+priv fn retry_listing(dir: std.os.DirFd, mut buffer: std.bytes.Bytes, names: Set<str>) -> Listing
+    needs { ScanSys, std.os.Libc } fails { std.os.Errno } {
+    let fresh = dir.open_dir_at_nofollow(".")?
+    defer std.os.DirFd.close_quiet(move fresh)
+    let listing = list_directory(fresh, .Scan, mut buffer, names)?
+    listing.uncertain = true
+    listing
+}
+
+priv fn scan_entries(dir: std.os.DirFd, mode: ListingMode, mut buffer: std.bytes.Bytes, names: Set<str>) -> Listing
+    needs { ScanSys, std.os.Libc } fails { std.os.Errno } {
+    if mode != .Verify { return list_directory(dir, mode, mut buffer, names)? }
+    let first = list_directory(dir, .Verify, mut buffer, names) catch {
+        std.os.Errno { .. } => return retry_listing(dir, mut buffer, names)?,
+    }
+    if first.errors > 0 {
+        if (try retry_listing(dir, mut buffer, names)).ok() is .Some(retry) && retry.errors < first.errors {
+            return move retry
+        }
+    }
+    first
+}
+
+priv fn scan_listing(dir: std.os.DirFd, job: ScanJob, rules: Rules, progress: std.sync.Mutex<Progress>,
+                     exclusive: std.sync.Atomic<bool>, mut buffer: std.bytes.Bytes) -> Listing needs { ScanSys, Platform } {
+    gate()
+    let mode = if job.depth >= rules.file_depth { ListingMode.Totals }
+        else if exclusive.load(.Relaxed) { ListingMode.Verify } else { ListingMode.Scan }
+    let listing = scan_entries(dir, mode, mut buffer, rules.finding_names) catch {
+        std.os.Errno { .. } => {
+            exclusive.store(false, .Relaxed)
+            record_failure(progress, job.path, true, 1)
+            Listing {}
+        },
+    }
+    if listing.uncertain || listing.errors > 0 { exclusive.store(false, .Relaxed) }
+    if listing.errors > 0 { record_failure(progress, job.path, false, listing.errors) }
+    listing
+}
+
+priv fn walk_open(tree: std.sync.Mutex<ScanTree>, mut buffer: std.bytes.Bytes, dir: std.os.DirFd, job: ScanJob,
+                  rules: Rules, exclusive: std.sync.Atomic<bool>, state: std.sync.Mutex<WalkState>,
+                  progress: std.sync.Mutex<Progress>, cancelled: std.sync.Atomic<bool>, move listing: Listing)
+    needs { ScanSys, Platform, std.tasks.Tasks } {
+    if cancelled.load(.Relaxed) { return }
+    let retain_files = job.depth < rules.file_depth
+    let files = listing.omitted
+    let bytes = listing.direct
+    let subdirs: Vec<ScanJob> = []
+    // Resolve hard links and publish live IDs outside the tree lock. No
+    // directory I/O or other mutex acquisition happens while appending nodes.
+    let ordered = true
+    let previous = std.u64.MAX
+    for entry in mut listing.entries {
+        if entry.is_dir {
+            let path = std.path.join(job.path, entry.name)
+            if admits(rules, path, entry.id.dev) {
+                subdirs.push(child_job(job, mut entry, move path, progress))
+            } else { exclusive.store(false, .Relaxed) }
+        } else {
+            entry.size = counted_bytes(entry, state)
+            if entry.size > previous { ordered = false }
+            previous = entry.size
+            files += 1
+            bytes += entry.size
+        }
+    }
+    let ix = job.ix
+    let leaf = subdirs.is_empty()
+    tree.with { mut build =>
+        let named = if retain_files { files - listing.omitted } else { 0 }
+        let children = subdirs.len() + named
+        build.nodes[ix].children.reserve(children)
+        if build.nodes.len() == 1 { build.nodes.reserve(children) }
+        let entries = std.mem.take(mut listing.entries)
+        if named > 0 {
+            for entry in move entries {
+                if !entry.is_dir { add_file(mut build.nodes, ix, move entry.name, entry.size) }
+            }
+        }
+        if leaf {
+            build.nodes[ix].size = job.own + bytes
+            build.nodes[ix].items = files
+            if !ordered { sort_children(mut build.nodes, ix) }
+        }
+        for sub in mut subdirs {
+            if !build.prescanned.is_empty() {
+                if build.prescanned.remove(sub.path) is .Some(saved) {
+                    graft(mut build.nodes, ix, move saved)
+                    continue
+                }
+            }
+            sub.ix = new_folder(mut build.nodes, .Some(ix), sub.name, sub.own)
+        }
+    }
+    // Zero belongs to the root. A grafted folder needs no further work.
+    if !leaf { subdirs.retain { sub => sub.ix != 0 } }
+    progress.with { mut p =>
+        p.files += files
+        p.bytes += bytes
+        p.dirs += 1
+        // Reassess at intervals to avoid a single wide root permanently
+        // changing the scheduling of an otherwise sparse directory tree.
+        if p.dirs % 32 == 0 { rules.files_per_dir.store(p.files / p.dirs, .Relaxed) }
+        if job.live != NO_LIVE { p.current = job.path.clone() }
+        if job.live < p.live.len() {
+            p.live[job.live].size += bytes + job.own
+            p.live[job.live].items += files
+            if leaf && job.depth <= LIVE_DEPTH { p.done[job.live] = true }
+        }
+    }
+    if leaf { return }
+    let next: u64 = 0
+    while next < subdirs.len() && !cancelled.load(.Relaxed) {
+        let remaining = subdirs.len() - next
+        let (group, bulk) = walk_group(rules, remaining)
+        if group.workers == 1 {
+            walk_child(tree, mut buffer, dir, subdirs[next], rules, exclusive, state, progress, cancelled)
+            next += 1
+            continue
+        }
+        std.tasks.for_n_unordered(remaining, group.workers) { i =>
+            defer {
+                if bulk { finish_job(group, rules.bulk_spare) }
+                else { finish_job(group, rules.spare) }
+            }
+            let data = std.bytes.Bytes.new()
+            walk_child(tree, mut data, dir, subdirs[next + i], rules, exclusive, state, progress, cancelled)
+        }
+        break
+    }
+    tree.with { mut build =>
+        if retain_files { finish_folder(mut build.nodes, ix, job.own + listing.direct, listing.omitted) }
+        else { finish_folder(mut build.nodes, ix, job.own + bytes, files) }
+    }
+    if job.live != NO_LIVE && job.depth <= LIVE_DEPTH && !cancelled.load(.Relaxed) {
+        progress.with { mut p => p.done[job.live] = true }
+    }
+}
+
+// The user may explicitly select a symlink as the root. Descendant
+// directories and helper reads are always opened with O_NOFOLLOW.
+priv fn open_job(job: ScanJob) -> std.os.DirFd needs { std.os.Libc } fails { std.os.Errno } {
+    if job.depth == 0 { return std.os.DirFd.open_dir(job.path)? }
+    std.os.DirFd.open_dir_nofollow(job.path)?
+}
+
+priv fn walk_batch(job: ScanJob, rules: Rules, state: std.sync.Mutex<WalkState>,
+                   progress: std.sync.Mutex<Progress>, cancelled: std.sync.Atomic<bool>,
+                   bases: Bases = Bases {}, started: u64 = 0,
+                   exclusive: std.sync.Atomic<bool> = std.sync.Atomic.new(false)) -> Vec<Node>
+    needs { ScanSys, Platform, std.tasks.Tasks } {
+    let nodes: Vec<Node> = [Node { name: job.name.clone(), size: job.own, kind: .Dir }]
+    if cancelled.load(.Relaxed) { return nodes }
+    if job.dataless {
+        mark_cloud(progress, job)
+        return nodes
+    }
+    let dir = open_job(job) catch {
+        std.os.Errno { .. } => {
+            exclusive.store(false, .Relaxed)
+            record_failure(progress, job.path, true, 1)
+            mark_failed(progress, job)
+            return nodes
+        },
+    }
+    defer std.os.DirFd.close_quiet(move dir)
+    let buffer = std.bytes.Bytes.new()
+    let listing = scan_listing(dir, job, rules, progress, exclusive, mut buffer)
+    // Keep the original root descriptor and listing through both early passes.
+    // A folder of files with no subdirectories needs just one enumeration.
+    let build = ScanTree { nodes }
+    if job.depth == 0 && !cancelled.load(.Relaxed) {
+        build.prescanned = early_passes(job.path, listing, bases, started, rules, state, progress, cancelled)
+    }
+    let tree = std.sync.Mutex.new(move build)
+    walk_open(tree, mut buffer, dir, job, rules, exclusive, state, progress, cancelled, move listing)
+    let result = std.sync.Mutex.into_inner(move tree)
+    result.nodes
+}
+
+priv fn mark_failed(progress: std.sync.Mutex<Progress>, job: ScanJob) {
+    progress.with { mut p =>
+        p.dirs += 1
+        if job.live < p.live.len() {
+            p.live[job.live].size += job.own
+            if job.depth <= LIVE_DEPTH { p.done[job.live] = true }
+        }
+    }
+}

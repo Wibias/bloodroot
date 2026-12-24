@@ -1,0 +1,191 @@
+namespace bloodroot
+
+// Read-only linked-worktree checks, adapted from Leech's review_tree.
+// Git runs with hooks, fsmonitor and optional locks disabled; only the
+// explicit --online path invokes gh, and no workflow ever fetches or edits.
+@derive(std.Json)
+pub struct WorktreeResult {
+    path: str, branch: str, local: str, remote: str, pr: str, verdict: str,
+}
+
+@derive(std.Json)
+pub struct WorktreesReport {
+    schema_version: u64 = SCHEMA_VERSION
+    bloodroot_version: str = BLOODROOT_VERSION
+    command: str = "worktrees"
+    root: str
+    online: bool
+    worktrees: Vec<WorktreeResult>
+}
+
+priv fn command_output(cmd: std.sys.Command) -> Option<str> needs { std.sys.Process } {
+    try {
+        let out = std.sys.Process.run_status(cmd)?
+        if out.status is .Code { code: 0 } { .Some(out.stdout.trim()) } else { .None }
+    } catch { std.sys.IoError { .. } => .None }
+}
+
+priv fn git_at(path: str, args: Vec<str>) -> Option<str> needs { std.sys.Process } {
+    let cmd = std.sys.command("/usr/bin/git")
+    std.sys.timeout(mut cmd, 6_000_000_000)
+    for arg in ["--no-optional-locks", "--no-lazy-fetch", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-C", path.clone()] {
+        std.sys.arg(mut cmd, arg)
+    }
+    for arg in args { std.sys.arg(mut cmd, arg) }
+    command_output(cmd)
+}
+
+pub fn valid_hash(text: str) -> bool {
+    if text.len() != 40 && text.len() != 64 { return false }
+    for i in 0..text.len() {
+        if !std.text.is_ascii_hexdigit(text.byte(i)) { return false }
+    }
+    true
+}
+
+/// Only a literal github.com origin may supply a GitHub API path.
+pub fn github_slug(url: str) -> Option<str> {
+    for prefix in ["https://github.com/", "git@github.com:", "ssh://git@github.com/"] {
+        if !url.starts_with(prefix) { continue }
+        let end = if url.ends_with(".git") { url.len() - 4 } else { url.len() }
+        let slug = url[prefix.len()..end].clone()
+        let parts = slug.split("/")
+        if parts.len() != 2 { return .None }
+        for part in parts {
+            if part == "" || part == "." || part == ".." { return .None }
+            for i in 0..part.len() {
+                let b = part.byte(i)
+                if !std.text.is_ascii_alnum(b) && b != '-' && b != '_' && b != '.' { return .None }
+            }
+        }
+        return .Some(slug.clone())
+    }
+    .None
+}
+
+priv fn github_at(slug: str, head: str, endpoint: str, query: str) -> Option<str> needs { std.sys.Process } {
+    if !valid_hash(head) { return .None }
+    let cmd = std.sys.command("gh")
+    std.sys.timeout(mut cmd, 10_000_000_000)
+    for arg in ["api", "--hostname", "github.com", "repos/$slug/commits/$head/$endpoint", "--jq", query.clone()] {
+        std.sys.arg(mut cmd, arg)
+    }
+    command_output(cmd)
+}
+
+/// A PR that contains the commit but has a different head is weaker evidence.
+pub fn pr_status(rows: str, head: str) -> str {
+    let text = if rows == "" { "No PR for this commit" } else { "No exact PR head" }
+    for row in rows.split("\n") {
+        let p = row.split("\t")
+        if p.len() != 3 || p[0] != head { continue }
+        if p[1] == "open" { return "Open PR #${p[2]}" }
+        if p[1] == "merged" { text = "Merged PR #${p[2]}" }
+        if p[1] == "closed" && !text.starts_with("Merged") { text = "Closed PR #${p[2]}" }
+    }
+    text
+}
+
+/// True only for a `.git` file pointing into another repository's worktrees/.
+pub fn linked_gitdir(text: str) -> bool {
+    let line = text.trim()
+    if !line.starts_with("gitdir: ") || line.contains("\n") { return false }
+    let parts = line.split("/")
+    parts.len() >= 3 && parts[parts.len() - 2] == "worktrees" && !parts[parts.len() - 1].is_empty()
+}
+
+priv const MAX_GIT_FILE_BYTES: i64 = 4096
+
+pub fn is_linked_git_file(tree: Tree, ix: u64) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if ix >= tree.nodes.len() || tree.nodes[ix].kind != .File { return false }
+    let fd = std.sys.Fs.open(tree.path_of(ix), .ReadNonBlockNoFollow) ?? return false
+    defer std.sys.Fs.close_quiet(move fd)
+    let st = fd.fstat() ?? return false
+    if (std.sys.stat_mode(st) & 0xf000) != 0x8000 { return false }
+    let size = std.sys.stat_size(st)
+    if size < 8 || size > MAX_GIT_FILE_BYTES { return false }
+    let data = std.sys.Fs.read_exact_at(fd, 0, size.to_u64()) ?? return false
+    let text = std.text.from_utf8(data) ?? return false
+    linked_gitdir(text)
+}
+
+priv fn audit_one(path: str, shown: str, online: bool) -> WorktreeResult needs { std.sys.Process, std.sys.Fs } {
+    let r = WorktreeResult {
+        path: shown.clone(), branch: "Unknown branch", local: "Local state unknown",
+        remote: "Remote state unknown", pr: "PR not checked", verdict: "Keep · incomplete checks",
+    }
+    let .Some(dir) = git_at(path, ["rev-parse", "--absolute-git-dir"]) else { return r }
+    if !dir.contains("/worktrees/") || !(std.sys.Fs.exists("$dir/commondir") ?? false) { return r }
+    let .Some(head) = git_at(path, ["rev-parse", "--verify", "HEAD"]) else { return r }
+    let branch = git_at(path, ["branch", "--show-current"]) ?? ""
+    r.branch = if branch == "" { "Detached HEAD" } else { branch.clone() }
+    let locked = std.sys.Fs.exists("$dir/locked") ?? true
+    let in_progress = false
+    for marker in ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "rebase-apply", "rebase-merge", "sequencer", "index.lock"] {
+        if std.sys.Fs.exists("$dir/$marker") ?? true { in_progress = true }
+    }
+    let changed = git_at(path, ["status", "--porcelain=v1", "--untracked-files=normal", "--ignored=matching", "--ignore-submodules=none"])
+    if changed is .Some(lines) {
+        r.local = "Clean"
+        for line in lines.split("\n") {
+            if line == "" { continue }
+            if line.starts_with("!! ") { r.local = "Ignored files present" }
+            else { r.local = "Local changes or untracked files"; break }
+        }
+    }
+    let upstream = git_at(path, ["rev-parse", "--symbolic-full-name", "@{upstream}"]) ?? ""
+    let ahead: Option<str> = if upstream.starts_with("refs/remotes/") { git_at(path, ["rev-list", "--count", "@{upstream}..HEAD"]) } else { .None }
+    if ahead is .Some(n) { r.remote = if n == "0" { "On upstream · cached" } else { "$n ahead of upstream · cached" } }
+    else if git_at(path, ["branch", "-r", "--contains", head.clone()]) is .Some(refs) {
+        r.remote = if refs == "" { "No cached remote contains HEAD" } else { "On a remote branch · cached" }
+    }
+    if online {
+        r.pr = "No GitHub origin"
+        if git_at(path, ["remote", "get-url", "origin"]) is .Some(url) && github_slug(url) is .Some(slug) {
+            if github_at(slug, head, "branches-where-head", ".[].name") is .Some(names) && names != "" {
+                r.remote = "At a GitHub branch tip · live"
+            }
+            let query = ".[] | [.head.sha, (if .merged_at then \"merged\" else .state end), .number] | @tsv"
+            r.pr = if github_at(slug, head, "pulls", query) is .Some(rows) { pr_status(rows, head) } else { "GitHub unavailable · check gh" }
+        }
+    }
+    if locked { r.verdict = "Keep · locked worktree" }
+    else if in_progress { r.verdict = "Keep · Git operation in progress" }
+    else if branch == "" { r.verdict = "Keep · detached HEAD" }
+    else if r.local != "Clean" { r.verdict = "Keep · inspect local files" }
+    else if r.pr.starts_with("Open") { r.verdict = "Keep · PR in progress" }
+    else if r.remote.contains("ahead") { r.verdict = "Keep · commits ahead" }
+    else if r.pr.starts_with("Merged") && (git_at(path, ["rev-parse", "HEAD"]) ?? "") == head { r.verdict = "Review for removal · merged" }
+    r
+}
+
+pub fn audit_worktrees(tree: Tree, online: bool) -> Vec<WorktreeResult> needs { std.sys.Process, std.sys.Fs, std.os.Libc } {
+    let roots: Vec<(str, str)> = []
+    for ix in 0..tree.nodes.len() {
+        let node = tree.nodes[ix]
+        if node.kind != .File || node.name != ".git" || !is_linked_git_file(tree, ix) { continue }
+        let .Some(parent) = node.parent else { continue }
+        let real = tree.path_of(parent)
+        let shown = if tree.root_path == "/System/Volumes/Data" {
+            if real == tree.root_path { "/" } else { real[tree.root_path.len()..real.len()].clone() }
+        } else { real.clone() }
+        roots.push((shown, real))
+    }
+    roots.sort_by { a, b => a.0.cmp(b.0) }
+    let results: Vec<WorktreeResult> = []
+    for pair in roots { results.push(audit_one(pair.1, pair.0, online)) }
+    results
+}
+
+pub fn worktrees_json(root: str, online: bool, move results: Vec<WorktreeResult>) -> str {
+    render_cli_json(std.json.encode(WorktreesReport { root: root.clone(), online, worktrees: move results }))
+}
+
+pub fn worktrees_summary(root: str, move results: Vec<WorktreeResult>) -> str {
+    if results.is_empty() { return "No linked Git worktrees in $root\n" }
+    let out = "Linked Git worktrees in $root (read-only review):\n"
+    for r in results {
+        out.push("  ${r.path}\n    ${r.branch} · ${r.local} · ${r.remote} · ${r.pr}\n    ${r.verdict}\n")
+    }
+    out
+}

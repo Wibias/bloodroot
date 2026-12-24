@@ -1,0 +1,64 @@
+namespace bloodroot
+
+test "linked gitdir marker excludes submodules and malformed files" {
+    assert linked_gitdir("gitdir: /repo/.git/worktrees/side\n")
+    assert linked_gitdir("gitdir: ../main/.git/worktrees/feature")
+    assert !linked_gitdir("gitdir: /repo/.git/modules/sub\n")
+    assert !linked_gitdir("gitdir: /repo/.git/worktrees/side\nsecond line\n")
+    assert !linked_gitdir("not a gitdir")
+    assert !linked_gitdir("gitdir: /worktrees/")
+}
+
+test "GitHub origin parsing is strict about host and slug" {
+    assert github_slug("https://github.com/Wibias/bloodroot.git") == .Some("Wibias/bloodroot")
+    assert github_slug("git@github.com:owner/repo") == .Some("owner/repo")
+    assert github_slug("ssh://git@github.com/owner/repo.git") == .Some("owner/repo")
+    assert github_slug("https://github.com.evil.example/a/b") == .None
+    assert github_slug("https://github.com/a/b/extra") == .None
+    assert github_slug("https://github.com/a/..") == .None
+    assert github_slug("https://github.com/a/b c") == .None
+    assert github_slug("git@gitlab.com:a/b") == .None
+}
+
+test "commit hash validation accepts SHA-1 and SHA-256 only" {
+    assert valid_hash("0123456789abcdef0123456789abcdef01234567")
+    assert valid_hash("ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef0123456789")
+    assert !valid_hash("0123456789abcdef0123456789abcdef0123456")
+    assert !valid_hash("0123456789abcdef0123456789abcdef0123456g")
+    assert !valid_hash("../../refs/heads/main")
+}
+
+test "pull request status prefers open then merged and requires exact head" {
+    let head = "0123456789abcdef0123456789abcdef01234567"
+    let other = "1111111111111111111111111111111111111111"
+    assert pr_status("", head) == "No PR for this commit"
+    assert pr_status("$head\topen\t12", head) == "Open PR #12"
+    assert pr_status("$head\tmerged\t7\n$head\tclosed\t8", head) == "Merged PR #7"
+    assert pr_status("$head\tclosed\t8", head) == "Closed PR #8"
+    assert pr_status("$other\tmerged\t9", head) == "No exact PR head"
+    assert pr_status("$head\topen\t12\n$head\tmerged\t9", head) == "Open PR #12"
+}
+
+test "worktree commands are quoted per path and audit stays non-collectable" {
+    let wrapped = git_worktree_commands(["/a/repo", "/b/it's here"])
+    assert wrapped == "git -C '/a/repo' worktree list\ngit -C '/b/it'\\''s here' worktree list"
+    let f = Finding { title: "Linked Git worktrees", blurb: "", safety: .Review, fix: .Worktrees, allocated: 10, size: 10, nodes: [1] }
+    assert !f.collectable()
+    let rows: Vec<Resolved> = [Resolved { finding: f, paths: ["/a/repo"], frees: .None }]
+    let json = findings_json("/home/me", rows)
+    let decoded = std.json.decode<CliFindings>(json)?
+    assert decoded.findings[0].id == "linked_git_worktrees"
+    assert decoded.findings[0].action == "worktree_list"
+    assert decoded.findings[0].commands[0] == "git -C '/a/repo' worktree list"
+    assert !decoded.findings[0].collectable && decoded.findings[0].frees_bytes.is_none()
+}
+
+test "worktrees CLI accepts online and JSON flags only on worktrees" {
+    let .Ok(w) = parse_cli(["worktrees", "--json", "--online", "/tmp"]) else { assert false; return }
+    assert w.worktrees && w.json && w.online && w.path == .Some("/tmp")
+    assert parse_cli(["worktrees"]).is_ok()
+    assert parse_cli(["findings", "--online"]).is_err()
+    assert parse_cli(["scan", "/tmp", "--online"]).is_err()
+    assert parse_cli(["worktrees", "--depth", "2"]).is_err()
+    assert parse_cli(["worktrees", "a", "b"]).is_err()
+}

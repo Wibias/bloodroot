@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install the pinned Blood compiler and standard library
+        run: |
+          test "$(uname -m)" = arm64
+          version=$(awk -F'"' '/^[[:space:]]*toolchain:/ {print $2; exit}' package.blood)
+          archive="blood-$version-macos-arm64.tar.gz"
+          # SHA-256 from the immutable v0.0.21 release. Update with the toolchain pin.
+          checksum=6e9ab48ee402bbec2d22ac5fcf414ab01d2fe5faec5a52c6204df1d299245f5a
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 "https://github.com/anomalyco/blood/releases/download/v$version/$archive" -o "$archive"
+          echo "$checksum  $archive" | shasum -a 256 -c -
+          mkdir blood
+          tar -xzf "$archive" -C blood
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      - name: Fetch locked packages and check Bloodroot
+        run: |
+          node scripts/sync-version.mjs --check
+          blood --version
+          blood pkg fetch
+          blood check src tools
+          blood lint src tools
+      - name: Test the app, scanner and trainer
+        run: |
+          blood test --release
+          blood run --release bloodroot.trainer.main -- eval
+      - name: Build and verify an ad hoc release bundle
+        env:
+          BLOODROOT_BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          scripts/bundle.sh --dmg
+          scripts/verify-dmg.sh dist/Bloodroot.dmg

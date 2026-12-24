@@ -1,0 +1,168 @@
+namespace bloodroot
+
+priv fn file_count(n: u64) -> str {
+    if n == 1 { "1 file" } else { "${format_count(n)} files" }
+}
+
+pub fn Bloodroot.access_card(a: Bloodroot) -> bool {
+    a.session.focus == 0 && (a.access == .Missing || a.access == .Changed)
+}
+
+pub fn Bloodroot.admin_card(a: Bloodroot) -> bool {
+    a.results() && a.session.focus == 0 && a.access == .Granted && !a.hide_admin
+        && !a.session.admin_done && !a.session.tree.unreadable.is_empty()
+}
+
+// Resolve a Home shortcut against the mounted Data volume without rescanning.
+// Bloodroot's displayed "/" may map to /System/Volumes/Data in the scanner.
+pub fn Bloodroot.find_path(a: Bloodroot, path: str) -> Option<u64> {
+    if !a.results() || path.is_empty() { return .None }
+    if path == a.session.root { return .Some(0) }
+    let t = a.session.tree
+    if a.session.root == "/" && t.root_path == "/System/Volumes/Data" {
+        return t.find("${t.root_path}$path")
+    }
+    t.find(path)
+}
+
+pub fn Bloodroot.go_to_path(mut a: Bloodroot, path: str) needs { Platform } {
+    if a.find_path(path) is .Some(ix) { a.visit(ix) }
+    else if !path.is_empty() { a.begin(path) }
+}
+
+pub fn Bloodroot.shortcut(mut a: Bloodroot, i: u64) {
+    if i < a.places.len() { let ix = a.places[i]; a.visit(ix) }
+}
+
+pub fn Bloodroot.refresh_places(mut a: Bloodroot) {
+    a.places.clear()
+    if !a.results() { return }
+    let home = a.find_path(a.home)
+    let t = a.session.tree
+    if home != .Some(0) { a.places.push(0) }
+    let parent = home ?? 0
+    let children = t.nodes[parent].children
+    let preferred = ["Library", "Downloads", "Projects", "Movies", "Documents", "Desktop", "Music", "Pictures", "Work"]
+    if home.is_some() {
+        for name in preferred {
+            for ix in children {
+                if t.nodes[ix].name == name && t.nodes[ix].kind == .Dir { a.places.push(ix); break }
+            }
+            if a.places.len() >= 5 { return }
+        }
+    }
+    for ix in children {
+        if a.places.len() >= 5 { break }
+        let n = t.nodes[ix]
+        if n.kind == .Dir && !n.name.starts_with(".") && !a.places.contains(ix) { a.places.push(ix) }
+    }
+}
+
+priv fn place_symbol(name: str) -> str {
+    match name {
+        "Library" => "books.vertical"
+        "Downloads" => "arrow.down.circle"
+        "Projects" | "Work" | "Developer" => "chevron.left.forwardslash.chevron.right"
+        "Movies" => "film"
+        "Music" => "music.note"
+        "Pictures" => "photo"
+        "Documents" => "doc"
+        "Desktop" => "desktopcomputer"
+        _ => "folder"
+    }
+}
+
+pub fn Bloodroot.volume_index(a: Bloodroot) -> u64 {
+    let best: u64 = 0
+    let length: u64 = 0
+    for i in 0..a.disks.len() {
+        let d = a.disks[i]
+        if d.path.len() > length && at_or_under(a.session.root, d.path) { best = i; length = d.path.len() }
+    }
+    best
+}
+
+priv const NAV_TOP: f32 = 90.0
+priv const NAV_ROW: f32 = 38.0
+priv const PLACES_TOP: f32 = 249.0
+
+pub fn Bloodroot.over_collector(a: Bloodroot, x: f32, y: f32) -> bool {
+    x >= 10.0 && x < a.sidebar_width() - 10.0 && y >= NAV_TOP + 2.0 * NAV_ROW && y < NAV_TOP + 3.0 * NAV_ROW
+}
+
+priv fn nav_item(mut v: ui.View<UiMsg>, key: str, y: f32, w: f32, name: str, icon: str,
+    action: UiMsg, selected: bool, current: bool, count: u64, p: Palette) {
+    let width = w - 26.0
+    let ink = if action == .Idle { p.muted } else if selected { p.accent } else if current { p.text } else { p.second }
+    v.stack(key, point_box(13.0, y, width, NAV_ROW)) { mut v =>
+        v.stack("row", ui.Box.fixed(width, NAV_ROW)) { mut v =>
+            if action != .Idle {
+                hot_area(mut v, "link", 0.0, 0.0, width, NAV_ROW, if selected { p.selected } else { p.side },
+                    if selected { p.selected } else { p.hover }, action)
+                v.describe(if selected || current { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, name)
+            }
+            glyph(mut v, "icon", 9.0, 8.0, 22.0, icon, 15.0, if current || selected { p.accent } else if action == .Idle { p.muted } else { p.dim })
+            let badge: f32 = if count > 0 { 39.0 } else { 15.0 }
+            caption(mut v, "name", 40.0, 0.0, width - 40.0 - badge, NAV_ROW, name, 14.0, selected || current, ink, .Left)
+            if count > 0 {
+                let label = if count > 99 { "99+" } else { "$count" }
+                box_at(mut v, "pill", width - 38.0, 10.0, 30.0, 18.0, fill(mut v, if selected { p.base } else { p.line }, 6.0))
+                caption(mut v, "badge", width - 38.0, 10.0, 30.0, 18.0, label, 11.5, true, if selected { p.accent } else { p.dim }, .Center)
+            } else if current {
+                box_at(mut v, "pin", width - 15.0, 17.0, 5.0, 5.0, fill(mut v, p.accent, 2.5))
+            }
+        }
+    }
+}
+
+pub fn Bloodroot.sidebar(a: Bloodroot, mut v: ui.View<UiMsg>) {
+    let w = a.sidebar_width()
+    if w == 0.0 { return }
+    let p = a.ink()
+    let s = a.session
+    let h = a.height
+    let ready = a.results()
+    let page = a.nav.page
+    let active = !s.root.is_empty()
+    let drop = if a.grab is .Some(g) { g.dragging && a.over_collector(g.x, g.y) } else { false }
+    v.stack("sidebar", ui.Box { w: .Fixed(w), h: .Fill, style: fill(mut v, p.side, 0.0) }) { mut v =>
+        mark(mut v, w - 1.0, 0.0, 1.0, h, p.line, 0.0)
+        if !a.disks.is_empty() {
+            let disk = a.disks[a.volume_index()]
+            let free = disk.free.to_f32() / std.num.max(1, disk.total).to_f32()
+            meter(mut v, 22.0, h - 42.0, w - 44.0, 1.0 - free, p)
+            glyph(mut v, "disk", 20.0, h - 71.0, 20.0, "internaldrive", 14.0, p.dim)
+            caption(mut v, "volume", 45.0, h - 73.0, w - 81.0, 24.0, disk.name, 13.0, true, p.text, .Left)
+            caption(mut v, "free", 22.0, h - 34.0, w - 40.0, 20.0, "${format_size(disk.free)} available", 12.0, false, p.dim, .Left)
+            glyph(mut v, "more", w - 36.0, h - 69.0, 16.0, "chevron.down", 10.0, p.dim)
+            v.stack("volume-hit", point_box(14.0, h - 79.0, w - 28.0, 72.0)) { mut v =>
+                v.spacer("target", .Fill, .Fill)
+                v.on_click(.Disks)
+                v.describe(0u8, "Choose a disk")
+                tip(mut v, .Disks)
+            }
+        }
+        icon_button(mut v, "toggle", w - 46.0, 13.0, "sidebar.left", .ToggleSidebar, p, p.side, p.dim, .Sidebar)
+        caption(mut v, "workspace", 24.0, NAV_TOP - 26.0, w - 40.0, 22.0, "Workspace", 12.0, true, p.dim, .Left)
+        nav_item(mut v, "explore", NAV_TOP, w, "Explore", "safari", if ready { .Page(.Explore) } else if active { .Idle } else { .Open },
+            active && page == .Explore, false, 0, p)
+        nav_item(mut v, "findings", NAV_TOP + NAV_ROW, w, "Findings", "sparkles", if ready { .Page(.Findings) } else { .Idle },
+            page == .Findings, false, s.findings.len(), p)
+        nav_item(mut v, "collector", NAV_TOP + 2.0 * NAV_ROW, w, "Collector", "tray", if ready { .Page(.Collector) } else { .Idle },
+            page == .Collector || drop, false, s.collector.len(), p)
+        caption(mut v, "locations", 24.0, PLACES_TOP - 26.0, w - 40.0, 22.0, "Locations", 12.0, true, p.dim, .Left)
+        nav_item(mut v, "disks", PLACES_TOP, w, "All disks", "externaldrive", .Disks, !active, false, 0, p)
+        let is_home = ready && s.shown_path(s.focus) == a.home
+        nav_item(mut v, "home", PLACES_TOP + NAV_ROW, w, "Home", "house", if a.home.is_empty() { .Idle } else { .Home }, false, is_home, 0, p)
+        let y = PLACES_TOP + NAV_ROW * 2.0
+        for i in 0..a.places.len() {
+            if y + 2.0 * NAV_ROW > h - 82.0 { break }
+            let ix = a.places[i]
+            let node = s.tree.nodes[ix]
+            let name = if ix == 0 && s.root == "/" && !a.disks.is_empty() { a.disks[0].name.clone() } else { node.name.clone() }
+            nav_item(mut v, "place-$i", y, w, name, place_symbol(name), .Shortcut(i), false, s.focus == ix, 0, p)
+            y += NAV_ROW
+        }
+        nav_item(mut v, "choose", y, w, "Open folder…", "folder.badge.plus", .Open, false, false, 0, p)
+    }
+}
