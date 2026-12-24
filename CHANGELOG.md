@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.2.0 - 2026-12-24
+
+### Added
+
+- Automatic build and release workflow. Every pull request and push builds
+  `bloodroot.exe` as the `bloodroot-windows-x64` artifact; when the version in
+  `package.blood` changes on `main`, the workflow creates the matching
+  `v<version>` tag and a GitHub Release with the executable attached.
+- Advanced CodeQL analysis for Python and JavaScript/TypeScript and Dependabot
+  updates for pinned GitHub Actions.
+
+### Changed
+
+- Replaced the manual `Build Windows exe` workflow with the automatic build
+  and release workflow.
+- Bumped Bloodroot to 0.2.0 after removing the legacy macOS tree and adding
+  the CI hardening changes listed under 0.1.0.
+
 ## 0.1.0 - 2026-12-24
 
 Initial Bloodroot release, built from Petal 0.7.0 and Leech for Windows.
