@@ -34,7 +34,6 @@ def draw_icon() -> Image.Image:
     )
     img.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(18 * SCALE)))
 
-    # Warm oxblood background with a soft vertical gradient.
     bg = Image.new("RGBA", (n, n), (0, 0, 0, 0))
     bd = ImageDraw.Draw(bg)
     for y in range(inset, n - inset):
@@ -93,7 +92,6 @@ def draw_icon() -> Image.Image:
     )]
     ring(108 * SCALE, 188 * SCALE, inner, inner_colors)
 
-    # Dark hub with a warm seed, echoing the sunburst centre and bloodroot flower.
     d.ellipse((cx - 108 * SCALE, cy - 108 * SCALE, cx + 108 * SCALE, cy + 108 * SCALE), fill=seam)
     d.ellipse((cx - 52 * SCALE, cy - 52 * SCALE, cx + 52 * SCALE, cy + 52 * SCALE), fill=(255, 207, 190, 255))
     d.ellipse((cx - 24 * SCALE, cy - 24 * SCALE, cx + 24 * SCALE, cy + 24 * SCALE), fill=(177, 31, 62, 255))

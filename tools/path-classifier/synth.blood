@@ -198,7 +198,6 @@ priv fn doc_name(mut r: SynthRng, v: Vocab) -> str {
 priv fn sample_path(mut r: SynthRng, v: Vocab) -> PathExample {
     let ticket = r.below(177)
 
-    // Caches
     if ticket < 6 {
         let (path, is_file) = sample_dir("~/Library/Caches/${r.pick(v.bundles)}")
         return PathExample { path, is_file, kind: .Caches }
@@ -260,7 +259,6 @@ priv fn sample_path(mut r: SynthRng, v: Vocab) -> PathExample {
         return PathExample { path, is_file, kind: .Caches }
     }
 
-    // Developer
     if ticket < 49 {
         let (path, is_file) = {
             let build = r.pick(["node_modules", "target", "build", "dist", ".next", ".nuxt", ".svelte-kit", ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".gradle", "Pods", ".build", "DerivedData", ".parcel-cache", ".turbo", ".angular/cache", "coverage", "cmake-build-debug", "cmake-build-release", ".dart_tool", ".expo", "vendor/bundle", ".terraform", ".zig-cache", "_build", "elm-stuff", "bower_components", ".stack-work", "dist-newstyle", "node_modules/.cache", "app/build", "out"])
@@ -377,7 +375,6 @@ priv fn sample_path(mut r: SynthRng, v: Vocab) -> PathExample {
         return PathExample { path, is_file, kind: .Developer }
     }
 
-    // Downloads
     if ticket < 90 {
         let (path, is_file) = sample_dir(r.pick(["~/Downloads", "~/.Trash"]))
         return PathExample { path, is_file, kind: .Downloads }
@@ -411,7 +408,6 @@ priv fn sample_path(mut r: SynthRng, v: Vocab) -> PathExample {
         return PathExample { path, is_file, kind: .Downloads }
     }
 
-    // Apps
     if ticket < 109 {
         let (path, is_file) = {
             let name = r.pick(v.apps)
@@ -439,7 +435,6 @@ priv fn sample_path(mut r: SynthRng, v: Vocab) -> PathExample {
         return PathExample { path, is_file, kind: .Apps }
     }
 
-    // Media
     if ticket < 116 {
         let (path, is_file) = sample_dir(r.pick(["~/Pictures/Photos Library.photoslibrary", "~/Pictures", "~/Movies", "~/Music", "~/Music/Music/Music Library.musiclibrary", "~/Music/Music/Media", "~/Pictures/Photos Library.photoslibrary/resources/derivatives"]))
         return PathExample { path, is_file, kind: .Media }
@@ -489,7 +484,6 @@ priv fn sample_path(mut r: SynthRng, v: Vocab) -> PathExample {
         return PathExample { path, is_file, kind: .Media }
     }
 
-    // Documents
     if ticket < 135 {
         let (path, is_file) = {
             let topic = r.pick(v.topics)
@@ -514,7 +508,6 @@ priv fn sample_path(mut r: SynthRng, v: Vocab) -> PathExample {
         return PathExample { path, is_file, kind: .Documents }
     }
 
-    // AppData
     if ticket < 144 {
         let (path, is_file) = {
             let data = r.pick(["", "/IndexedDB", "/Local Storage", "/databases", "/Session Storage", "/User Data", "/Backups", "/profiles", "/Local Storage/leveldb", "/storage", "/data"])
@@ -578,7 +571,6 @@ priv fn sample_path(mut r: SynthRng, v: Vocab) -> PathExample {
         return PathExample { path, is_file, kind: .AppData }
     }
 
-    // System
     if ticket < 170 {
         let (path, is_file) = {
             sample_dir(r.pick([
@@ -596,7 +588,6 @@ priv fn sample_path(mut r: SynthRng, v: Vocab) -> PathExample {
         return PathExample { path, is_file, kind: .System }
     }
 
-    // Mixed
     if ticket < 176 {
         let (path, is_file) = {
             sample_dir(match r.below(12) {

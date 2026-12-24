@@ -54,17 +54,14 @@ def main():
     root = os.path.join(sys.argv[1], "alex")
     j = lambda *p: os.path.join(root, *p)
 
-    # Trash
     big(j(".Trash", "old-portfolio-site.zip"), 410)
     big(j(".Trash", "Screen Recording 2026-08-14.mov"), 230)
-    # Downloads
     big(j("Downloads", "Blender-4.5-arm64.dmg"), 310)
     big(j("Downloads", "Figma.dmg"), 185)
     big(j("Downloads", "Android Studio.dmg"), 270)
     big(j("Downloads", "dataset-2026.csv.zip"), 95)
     for i in range(40):
         small(j("Downloads", f"Invoice-{1040 + i}.pdf"), rng.uniform(60, 400))
-    # Movies & pictures & music
     big(j("Movies", "Lisbon trip.mov"), 520)
     big(j("Movies", "Product demo (final).mp4"), 160)
     big(j("Movies", "Final Cut Projects", "Lisbon.fcpbundle", "Render Files", "render-0001.mov"), 140)
@@ -73,13 +70,11 @@ def main():
     many(j("Pictures", "Photos Library.photoslibrary", "resources", "derivatives"), 1800, ["jpg"], depth=1, kb=40)
     for i in range(60):
         big(j("Music", "Music", "Media", f"Album {i // 12 + 1}", f"Track {i % 12 + 1:02}.m4a"), rng.uniform(4, 9))
-    # Documents, Desktop
     for i in range(300):
         small(j("Documents", rng.choice(["Taxes", "Writing", "Receipts", "Notes", "Design"]), f"doc-{i}.{rng.choice(['pdf', 'pages', 'docx', 'key', 'md'])}"), rng.uniform(20, 900))
     for i in range(25):
         small(j("Desktop", f"Screenshot 2026-09-{i + 1:02} at 10.{i:02}.png"), rng.uniform(300, 2200))
 
-    # Developer: projects with node_modules
     node_modules(j("Projects", "web-app"), NPM, 260)
     node_modules(j("Projects", "marketing-site"), rng.sample(NPM, 18), 220)
     node_modules(j("Projects", "api-server"), rng.sample(NPM, 12), 200)
@@ -89,7 +84,6 @@ def main():
     many(j("Projects", "web-app", ".git", "objects"), 2500, ["pack", "idx"], depth=1)
     big(j("Projects", "web-app", ".git", "objects", "pack", "pack-3f9a.pack"), 140)
 
-    # Xcode & simulators
     for app, mb in [("Weather-bxhqnwzk", 620), ("Bloodroot-cfjdyrmv", 380), ("Sketchbook-aqltwpse", 210)]:
         base = j("Library", "Developer", "Xcode", "DerivedData", app)
         many(os.path.join(base, "Build", "Intermediates.noindex"), 3500, ["o", "swiftmodule", "d", "dia"], depth=3)
@@ -100,7 +94,6 @@ def main():
         big(j("Library", "Developer", "CoreSimulator", "Devices", udid, "data", "Library", "dyld.cache"), mb)
         many(j("Library", "Developer", "CoreSimulator", "Devices", udid, "data", "Containers"), 1500, ["plist", "db", "png"])
 
-    # Caches and app data
     big(j("Library", "Caches", "com.spotify.client", "Data", "storage.bnk"), 360)
     many(j("Library", "Caches", "Google", "Chrome", "Default", "Cache"), 4000, ["data"], depth=1, kb=30)
     many(j("Library", "Caches", "Homebrew", "downloads"), 120, ["tar.gz"], depth=0, kb=900)
@@ -114,7 +107,6 @@ def main():
     many(j("Library", "Containers", "com.apple.Notes", "Data"), 700, ["db", "png"], depth=2, kb=20)
     many(j("Library", "Preferences"), 400, ["plist"], depth=0, kb=4)
 
-    # Package-manager caches
     many(j(".npm", "_cacache", "content-v2", "sha512"), 9000, ["0"], depth=2, kb=26)
     many(j(".cargo", "registry", "src", "index.crates.io-6f17d22bba15001f"), 6000, ["rs", "toml"], depth=3, kb=14)
     many(j(".gradle", "caches", "modules-2", "files-2.1"), 1200, ["jar", "pom"], depth=2, kb=120)
