@@ -53,6 +53,8 @@ blood build bloodroot.main -o dist/bloodroot.exe
 
 If Visual Studio is not already initialized in your shell, call its `VsDevCmd.bat -arch=x64` before running Blood. The CI workflow shows the complete environment setup.
 
+GitHub Actions also builds the executable: the **Build Windows exe** workflow runs on pull requests and pushes to `main`, uploads `dist/bloodroot.exe` as the `bloodroot-windows-x64` artifact, and attaches it to releases for tags starting with `v`. CodeQL analysis and Dependabot version updates run alongside it.
+
 ## Command line
 
 ```text

@@ -53,6 +53,10 @@ Initial Bloodroot release, built from Petal 0.7.0 and Leech for Windows.
 - Copied `git gc` and `git worktree list` commands now use PowerShell-safe
   single-quote doubling (ASCII plus U+2018-U+201B) and say to paste in
   PowerShell.
+- Added CI hardening: a Build Windows exe workflow that uploads the executable
+  artifact and attaches it to `v*` releases, advanced CodeQL analysis for
+  Python and JavaScript/TypeScript, and Dependabot updates for pinned GitHub
+  Actions.
 - Replaced AppKit, Objective-C, Darwin and APFS platform modules with Windows
   filesystem, Recycle Bin and PowerShell-backed desktop adapter implementations.
 - Recycle Bin moves use Windows PowerShell's Microsoft.VisualBasic file-system
