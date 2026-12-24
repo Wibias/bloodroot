@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Draw Bloodroot's crimson sunburst app icon and write AppIcon.png + AppIcon.icns.
+"""Draw Bloodroot's crimson sunburst app icon and write AppIcon.png.
 
 Usage: scripts/make-icon.py <output-dir>
-Requires Pillow. Saving ICNS goes through Pillow so it also works off macOS.
+Requires Pillow.
 """
 import math
 import os
@@ -24,7 +24,7 @@ def draw_icon() -> Image.Image:
     img = Image.new("RGBA", (n, n), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
 
-    # macOS icon grid: an 824 px rounded square centred in 1024, radius ~185.
+    # Rounded tile: an 824 px square centred in 1024, radius ~185.
     inset, radius = 100 * SCALE, 185 * SCALE
     shadow = Image.new("RGBA", (n, n), (0, 0, 0, 0))
     ImageDraw.Draw(shadow).rounded_rectangle(
@@ -104,9 +104,7 @@ def main():
     os.makedirs(out_dir, exist_ok=True)
     icon = draw_icon()
     icon.save(os.path.join(out_dir, "AppIcon.png"))
-    small = [icon.resize((s, s), Image.LANCZOS) for s in (32, 64, 128, 256, 512)]
-    icon.save(os.path.join(out_dir, "AppIcon.icns"), format="ICNS", append_images=small)
-    print(f"wrote {out_dir}/AppIcon.png and {out_dir}/AppIcon.icns")
+    print(f"wrote {out_dir}/AppIcon.png")
 
 
 if __name__ == "__main__":

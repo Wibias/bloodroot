@@ -81,8 +81,7 @@ JSON documents use `schema_version: 1` and `bloodroot_version`. The `worktrees` 
 - Background file-watch events do not currently rewrite the live tree on Windows; use **Rescan** or restart to pick up external changes.
 - Administrator helper, Full Disk Access prompts and APFS snapshot controls are macOS-only features and are disabled in the Windows build.
 - The Leech animated 3D layered path cutaway and its age/category range filter panel are not merged yet.
-- The original macOS/Petal scanner and appkit modules are preserved under `legacy/macos/` for reference, but are not built by the root package.
-- Native macOS GUI and APFS tests cannot run in this Windows-first checkout.
+- The macOS app packaging, APFS tests and AppKit code are not part of this repository; the upstream Petal and Leech projects remain linked below and in [docs/UPSTREAM.md](docs/UPSTREAM.md).
 
 ## Safety
 
@@ -100,7 +99,7 @@ blood test
 blood build bloodroot.main -o dist/bloodroot.exe
 ```
 
-Upstream provenance and the feature transfer map are in [docs/UPSTREAM.md](docs/UPSTREAM.md). Historical Petal performance measurements are retained in [docs/PERFORMANCE.md](docs/PERFORMANCE.md) and do not describe this Windows port.
+Upstream provenance and the feature transfer map are in [docs/UPSTREAM.md](docs/UPSTREAM.md).
 
 ## Credits and license
 
