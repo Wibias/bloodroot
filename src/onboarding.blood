@@ -1,0 +1,68 @@
+namespace bloodroot
+
+pub fn has_full_disk_access() -> bool { true }
+
+pub fn open_access_settings() {}
+
+priv fn state_dir() -> Option<str> needs { Platform, std.sys.Env } {
+    if std.sys.Env.var("BLOODROOT_STATE_DIR") is .Some(dir) { return .Some(normalize_path(dir)) }
+    let base = std.sys.Env.var("LOCALAPPDATA") ?? home_path()
+    if base.is_empty() { return .None }
+    .Some(join_rel(base, "Bloodroot"))
+}
+
+pub fn is_first_run() -> bool needs { Platform, std.sys.Env } {
+    let dir = state_dir() ?? return false
+    !(std.sys.Fs.exists(join_rel(dir, "first-run-done")) ?? true)
+}
+
+pub fn mark_first_run_done() needs { Platform, std.sys.Env } {
+    let dir = state_dir() ?? return
+    std.sys.Fs.make_dir_all(dir) ?? return
+    std.sys.write_text(join_rel(dir, "first-run-done"), "") ?? return
+}
+
+pub fn Bloodroot.load_preferences(mut a: Bloodroot) needs { Platform, std.sys.Env } {
+    if a.capture { return }
+    let dir = state_dir() ?? return
+    let prefs = std.sys.Fs.read_text(join_rel(dir, "appearance")) ?? return
+    for value in prefs.split("\n") {
+        let line = value.trim()
+        match line {
+            "split" => a.nav.layout = .Split
+            "outline" => a.nav.layout = .Outline
+            "dark" => a.nav.dark = true
+            "light" => a.nav.dark = false
+            "collapsed" => a.nav.collapsed = true
+            _ => {}
+        }
+    }
+}
+
+pub fn Bloodroot.save_preferences(a: Bloodroot) needs { Platform, std.sys.Env } {
+    if a.capture { return }
+    let dir = state_dir() ?? return
+    let prefs = match a.nav.layout { .Orbit => "orbit", .Split => "split", .Outline => "outline" }
+    prefs.push(if a.nav.dark { "\ndark" } else { "\nlight" })
+    if a.nav.collapsed { prefs.push("\ncollapsed") }
+    std.sys.Fs.make_dir_all(dir) ?? return
+    std.sys.write_text(join_rel(dir, "appearance"), prefs) ?? return
+}
+
+pub fn pick_folder() -> Option<str> needs { Platform, std.sys.Process } {
+    let script = "Add-Type -AssemblyName System.Windows.Forms; $$d = New-Object System.Windows.Forms.FolderBrowserDialog; $$d.Description = 'Choose a folder to scan'; if ($$d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($$d.SelectedPath); exit 0 } else { exit 4 }"
+    let (ok, out) = powershell_run(script)
+    if !ok || out.is_empty() { return .None }
+    .Some(normalize_path(out))
+}
+
+pub fn reveal_path(path: str) -> bool needs { Platform, std.sys.Process } {
+    let native = normalize_path(path).replace("/", "\\")
+    let cmd = std.sys.command("explorer.exe")
+    std.sys.timeout(mut cmd, 10_000_000_000)
+    std.sys.arg(mut cmd, "/select,${native}")
+    try {
+        let _ = std.sys.Process.run_status(cmd)?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}

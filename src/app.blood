@@ -1,0 +1,490 @@
+namespace bloodroot
+
+pub bundle UiServices = { Platform, std.sys.Env, std.sys.Process, std.sys.Stdio, ui.WindowHost }
+
+// Input callbacks only queue values. Bloodroot.tick commits them before it
+// accepts worker updates, so every click refers to the tree that was drawn.
+@derive(Eq)
+pub enum UiMsg {
+    Idle, Open, Home, Disk(u64), Disks, Rescan, Admin, Settings, HideAccess, HideAdmin,
+    DeleteSnapshots, Chart(ChartType), Colour(ColorBy), Up, Crumb(u64), Navigate(u64),
+    Clear, Trash, Undo, Collect(u64), Remove(u64), Reveal(u64), CopyPath(u64),
+    Finding(u64), Fix(u64), DismissNotice, Legend(Option<FileKind>),
+    Hover(f32, f32), LeaveChart, Pick(f32, f32), LeaveRow(u64),
+    Grab(u64, f32, f32), Drag(u64, f32, f32), Drop(f32, f32), CancelDrag, Scroll(f32),
+    Tip(Tooltip, f32, f32), LeaveTip,
+    Layout(Layout), Page(Workspace), ToggleSidebar, Theme, Back, Forward, Panel(Panel),
+    Toggle(u64), Sort(Sort), Move(Direction),
+    Review(u64, Option<Safety>, Option<u64>), Filter(Option<Safety>), CollectorScroll(f32),
+    Query(str), Choose(u64), SearchStep(bool), Shortcut(u64)
+}
+
+@derive(Copy, Eq)
+priv enum Access { Missing, Dismissed, Granted, Changed }
+
+@derive(Copy)
+priv struct Grab {
+    ix: u64
+    start_x: f32
+    start_y: f32
+    x: f32
+    y: f32
+    dragging: bool = false
+}
+
+pub struct Bloodroot {
+    launch_timing: Option<u64> = .None
+    capture: bool = false
+    session: Session = Session {}
+    chart: Chart = Chart {}
+    nav: Explorer = Explorer {}
+    preview: Chart = Chart {}
+    mode: ChartType = .Sunburst
+    by: ColorBy = .Folder
+    access: Access = .Granted
+    checked_at: u64 = 0
+    hide_admin: bool = false
+    unreadable_size: u64 = 0
+    snapshot_summary: str = ""
+    time_machine: bool = false
+    disks: Vec<Volume> = []
+    places: Vec<u64> = []
+    home: str = ""
+    scroll: f32 = 0.0
+    hover: Option<ChartHit> = .None
+    legend: Option<FileKind> = .None
+    pointer: Option<(f32, f32)> = .None
+    grab: Option<Grab> = .None
+    tip: Option<(Tooltip, f32, f32)> = .None
+    tip_at: u64 = 0
+    now: u64 = 0
+    banner_until: u64 = 0
+    notice: str = ""
+    notice_until: u64 = 0
+    width: f32 = 1240.0
+    height: f32 = 800.0
+    messages: Vec<UiMsg> = []
+}
+
+pub fn Bloodroot.results(a: Bloodroot) -> bool {
+    !a.session.scanning && !a.session.root.is_empty() && a.session.focus < a.session.tree.nodes.len()
+}
+
+pub fn Bloodroot.reset_hover(mut a: Bloodroot) {
+    a.hover = .None
+    a.pointer = .None
+    a.legend = .None
+    a.grab = .None
+    a.tip = .None
+}
+
+pub fn Bloodroot.begin(mut a: Bloodroot, path: str) needs { Platform } {
+    if a.session.trashing || a.session.deleting_snapshots { return }
+    a.reset_hover()
+    a.scroll = 0.0
+    a.nav.reset()
+    a.places.clear()
+    a.preview = Chart {}
+    a.banner_until = 0
+    a.unreadable_size = 0
+    a.hide_admin = false
+    a.session.admin_done = true
+    a.notice = ""
+    if a.access == .Changed { a.access = .Granted }
+    if path.is_empty() {
+        a.session.stop()
+        a.disks = volumes()
+    } else {
+        a.session.start(path)
+        if a.session.root.is_empty() && a.disks.is_empty() { a.disks = volumes() }
+    }
+}
+
+pub fn Bloodroot.up(a: Bloodroot) -> Option<u64> {
+    if !a.results() { return .None }
+    if a.nav.layout != .Outline && a.mode == .Treemap { return treemap_enclosing(a.session.tree, a.session.focus) }
+    a.session.tree.nodes[a.session.focus].parent
+}
+
+pub fn Bloodroot.navigate(mut a: Bloodroot, ix: u64, skip: bool) {
+    if !a.results() || ix >= a.session.tree.nodes.len() || !a.session.tree.is_attached(ix) || a.session.tree.nodes[ix].kind != .Dir { return }
+    if ix == a.session.focus { a.show_page(.Explore); return }
+    let previous = a.location()
+    a.remember()
+    let next = if skip && a.nav.layout != .Outline && a.mode == .Treemap { treemap_opened(a.session.tree, ix) } else { ix }
+    let selected = if a.session.tree.is_ancestor_or_self(next, previous.focus) { previous.focus } else { next }
+    a.restore(Location { focus: next, selected, scroll: 0.0 })
+    a.reveal_row()
+}
+
+priv fn elapsed_text(ms: u64) -> str {
+    if ms == 0 { return "<1 ms" }
+    if ms < 100 { return "$ms ms" }
+    let tenths = (ms + 50) / 100
+    "${tenths / 10}.${tenths % 10} s"
+}
+
+pub fn Bloodroot.shorten(a: Bloodroot, path: str) -> str {
+    if a.home.is_empty() { return path.clone() }
+    if path == a.home { return "~" }
+    if path.starts_with("${a.home}/") { return "~${path[a.home.len()..path.len()]}" }
+    path.clone()
+}
+
+pub fn Bloodroot.copy_text(mut a: Bloodroot, sh: ui.Window, value: str, message: str) needs { ui.WindowHost } {
+    a.session.notice = if sh.clipboard_write(value) { message.clone() } else { "Couldn’t copy to the clipboard." }
+}
+
+pub fn Bloodroot.request_collect(mut a: Bloodroot, ix: u64) {
+    if !a.results() || a.session.trashing || !a.session.tree.is_attached(ix) { return }
+    if a.session.can_collect(ix) {
+        a.session.collect(ix)
+    } else if is_inside_bundle(a.session.tree, ix) {
+        a.session.notice = "Couldn’t collect part of an app. Removing it would break the app. Collect the whole app instead."
+    } else {
+        a.session.notice = "Couldn’t collect this item. Review its cleanup options in Findings."
+    }
+}
+
+pub fn Bloodroot.request_remove(mut a: Bloodroot, ix: u64) {
+    if a.session.trashing { return }
+    a.session.uncollect(ix)
+    if a.session.is_collected(ix) {
+        a.session.notice = "This item is inside a collected folder. Remove the folder from the Collector first."
+    }
+}
+
+pub fn Bloodroot.fix(mut a: Bloodroot, sh: ui.Window, i: u64) needs { ui.WindowHost } {
+    if i >= a.session.findings.len() || !a.results() { return }
+    let f = a.session.findings[i]
+    match f.fix {
+        .Command(cmd) => a.copy_text(sh, cmd, "Copied `$cmd` to paste in Terminal")
+        .GitGc => {
+            let paths: Vec<str> = []
+            for ix in f.nodes { paths.push(a.session.shown_path(ix)) }
+            a.copy_text(sh, git_gc_commands(paths), "Copied git gc commands to paste in PowerShell")
+        }
+        .Worktrees => {
+            let paths: Vec<str> = []
+            for ix in f.nodes { paths.push(a.session.shown_path(ix)) }
+            a.copy_text(sh, git_worktree_commands(paths), "Copied git worktree list commands to paste in PowerShell")
+        }
+        .Trash => {
+            if f.collectable() && !a.session.trashing {
+                let members: Set<u64> = Set.new()
+                if finding_selected(a.session, i, mut members) { a.session.uncollect_finding(i) }
+                else { a.session.collect_finding(i) }
+            }
+        }
+        .InApp => {}
+    }
+}
+
+pub fn Bloodroot.action(mut a: Bloodroot, sh: ui.Window, msg: UiMsg) needs { UiServices } {
+    if !(msg is .Tip(_, _, _)) { a.tip = .None }
+    if a.capture {
+        match msg {
+            .Open | .Admin | .DeleteSnapshots | .Trash | .Settings | .Reveal(_) | .CopyPath(_) => return
+            .Fix(i) if i < a.session.findings.len() && !(a.session.findings[i].fix is .Trash) => return
+            _ => {}
+        }
+    }
+    let version = a.session.collector_version
+    let outgoing: Option<Vec<u64>> = match msg {
+        .Clear | .Remove(_) => .Some(a.session.collector.clone())
+        .Fix(i) if i < a.session.findings.len() && a.session.findings[i].collectable() => .Some(a.session.collector.clone())
+        _ => .None
+    }
+    match msg {
+        .Idle => {}
+        .Page(page) => a.show_page(page)
+        .Layout(layout) => a.show_layout(layout)
+        .ToggleSidebar => { a.nav.collapsed = !a.nav.collapsed; a.reset_hover() }
+        .Theme => a.nav.dark = !a.nav.dark
+        .Back => a.history(false)
+        .Forward => a.history(true)
+        .Panel(panel) => {
+            a.reset_hover()
+            if panel == .Search { a.nav.search = Search {} }
+            a.nav.panel = panel
+        }
+        .Toggle(ix) => a.toggle_branch(ix)
+        .Sort(order) => {
+            a.nav.order = order
+            a.rebuild_rows()
+            a.scroll = 0.0
+        }
+        .Move(dir) => { if a.nav.panel == .Closed { a.move_selection(dir) } }
+        .Review(scope, filter, i) => a.show_finding(scope, filter, i)
+        .Filter(filter) => { a.nav.filter = filter; a.nav.finding = .None }
+        .CollectorScroll(dy) => a.nav.collector_scroll = std.num.clamp(a.nav.collector_scroll + dy, 0.0, a.collector_max())
+        .Query(value) => { if a.nav.panel == .Search { a.nav.search.start(a.session, value) } }
+        .Choose(i) => a.choose_hit(i)
+        .SearchStep(down) => {
+            let cursor = a.nav.search.cursor
+            a.nav.search.cursor = if down { std.num.min(cursor + 1, a.nav.search.hits.len().saturating_sub(1)) } else { cursor.saturating_sub(1) }
+        }
+        .Shortcut(i) => a.shortcut(i)
+        .Open => {
+            if pick_folder() is .Some(path) { a.begin(path) }
+        }
+        .Home => {
+            let path = a.home.clone()
+            a.go_to_path(path)
+        }
+        .Disk(i) => {
+            if i < a.disks.len() {
+                let path = a.disks[i].path.clone()
+                a.begin(path)
+            }
+        }
+        .Disks => {
+            if a.results() {
+                a.reset_hover()
+                a.disks = volumes()
+                a.nav.panel = .Volumes
+            } else { a.begin("") }
+        }
+        .Rescan => {
+            let root = a.session.root.clone()
+            if !root.is_empty() { a.begin(root) }
+        }
+        .Admin => {
+            if a.results() {
+                a.hide_admin = false
+                a.session.read_as_admin()
+            }
+        }
+        .Settings => open_access_settings()
+        .HideAccess => { a.access = .Dismissed; a.nav.panel = .Closed }
+        .HideAdmin => { a.hide_admin = true; a.nav.panel = .Closed }
+        .DeleteSnapshots => { if a.results() && a.time_machine { a.session.delete_snapshots() } }
+        .Chart(mode) => {
+            a.mode = mode
+            if a.nav.layout == .Outline { a.show_layout(.Orbit) } else { a.show_page(.Explore) }
+            a.reset_hover()
+        }
+        .Colour(by) => {
+            a.nav.panel = .Closed
+            a.by = by
+            a.reset_hover()
+        }
+        .Up => { if a.up() is .Some(ix) { a.navigate(ix, false) } }
+        .Crumb(ix) => a.navigate(ix, false)
+        .Navigate(ix) => { if a.nav.panel == .Closed { a.open_item(ix) } }
+        .Clear => { if !a.session.trashing { a.session.empty_collector() } }
+        .Trash => {
+            // Another message in this frame may have opened a panel or left Collector.
+            if a.results() && a.nav.page == .Collector && a.nav.panel == .Closed { a.session.trash_collector() }
+        }
+        .Undo => a.undo_collector()
+        .Collect(ix) => a.request_collect(ix)
+        .Remove(ix) => a.request_remove(ix)
+        .Reveal(ix) => {
+            if a.results() && ix < a.session.tree.nodes.len() {
+                if !reveal_path(a.session.tree.path_of(ix)) {
+                    a.session.notice = "Couldn’t reveal this item in File Explorer."
+                }
+            }
+        }
+        .CopyPath(ix) => {
+            if a.results() && ix < a.session.tree.nodes.len() {
+                let path = a.session.shown_path(ix)
+                let short = a.shorten(path)
+                a.copy_text(sh, path, "Copied $short")
+            }
+        }
+        .Finding(i) => {
+            if a.results() && i < a.session.findings.len() {
+                let f = a.session.findings[i]
+                if !f.nodes.is_empty() { let ix = f.nodes[0]; a.visit(ix) }
+            }
+        }
+        .Fix(i) => a.fix(sh, i)
+        .DismissNotice => a.notice = ""
+        .Legend(kind) => a.legend = kind
+        .Hover(x, y) => { a.pointer = .Some((x, y)) }
+        .LeaveChart => {
+            a.pointer = .None
+            a.hover = .None
+        }
+        .Pick(x, y) => {
+            if a.chart.hit(x, y) is .Some(hit) {
+                match hit {
+                    .Node(ix) => a.pick_item(ix)
+                    .Center => {
+                        if a.nav.layout == .Split && a.mode == .Sunburst { let ix = a.nav.selected; a.open_item(ix) }
+                        else if a.up() is .Some(ix) { a.navigate(ix, false) }
+                    }
+                    .Small { parent, .. } => { a.navigate(parent, false); a.show_layout(.Outline) }
+                }
+            }
+        }
+        .LeaveRow(ix) => { if a.hover == .Some(.Node(ix)) { a.hover = .None } }
+        .Grab(ix, x, y) => a.grab = .Some(Grab { ix, x, y, start_x: x, start_y: y })
+        .Drag(ix, x, y) => {
+            if a.grab is .Some(g) {
+                let moved = g.dragging || (x - g.start_x).abs() + (y - g.start_y).abs() > 4.0
+                a.grab = .Some(Grab { x, y, dragging: moved, ..g })
+            } else {
+                a.pointer = .None
+                a.hover = .Some(.Node(ix))
+            }
+        }
+        .Drop(x, y) => {
+            if a.grab is .Some(g) && g.ix < a.session.tree.nodes.len() {
+                if !g.dragging { a.pick_item(g.ix) }
+                else if a.over_collector(x, y) { a.request_collect(g.ix) }
+            }
+            a.grab = .None
+        }
+        .CancelDrag => a.grab = .None
+        .Scroll(dy) => {
+            a.scroll = std.num.clamp(a.scroll + dy, 0.0, a.scroll_max())
+            a.hover = .None
+        }
+        .Tip(id, x, y) => {
+            if a.tip.is_none() { a.tip_at = a.now + 500 }
+            a.tip = .Some((id, x, y))
+        }
+        .LeaveTip => a.tip = .None
+    }
+    if a.session.collector_version != version {
+        if outgoing is .Some(prior) && prior.len() > a.session.collector.len() {
+            a.save_undo(prior)
+        } else { a.nav.undo = .None }
+        a.nav.collector_scroll = std.num.min(a.nav.collector_scroll, a.collector_max())
+    }
+}
+
+priv fn menu_message(tag: u64) -> UiMsg {
+    match tag {
+        1 => .Open
+        2 => .Rescan
+        3 => .Admin
+        4 => .Disks
+        5 => .Layout(.Orbit)
+        6 => .Layout(.Split)
+        7 => .Layout(.Outline)
+        8 => .Up
+        9 => .Chart(.Sunburst)
+        10 => .Chart(.Icicle)
+        11 => .Chart(.Treemap)
+        12 => .Back
+        13 => .Forward
+        14 => .ToggleSidebar
+        _ => .Idle
+    }
+}
+
+pub fn Bloodroot.snapshots(mut a: Bloodroot) needs { Platform } {
+    a.time_machine = false
+    a.snapshot_summary = ""
+    a.unreadable_size = 0
+    if !a.session.tree.nodes.is_empty() {
+        for ix in a.session.tree.nodes[0].children {
+            let child = a.session.tree.nodes[ix]
+            if child.kind == .Other && child.name == NOT_READABLE {
+                a.unreadable_size = child.size
+                break
+            }
+        }
+    }
+    if a.session.tree.snapshots.is_empty() { return }
+    let counts: Map<str, u64> = Map.new()
+    for snap in a.session.tree.snapshots {
+        let kind = snap.kind()
+        let count = counts.lookup(kind) ?? 0
+        counts.insert(move kind, count + 1)
+        if snap.is_time_machine() { a.time_machine = true }
+    }
+    let labels: Vec<str> = []
+    for kind in counts.keys_view() { labels.push("${counts.lookup(kind) ?? 0} $kind") }
+    let date = snapshot_date(a.session.tree.snapshots[0].created)
+    a.snapshot_summary = "${std.text.join(labels, ", ")} · oldest $date"
+}
+
+pub fn Bloodroot.tick(mut a: Bloodroot, worker: Worker, sh: ui.Window) -> bool needs { UiServices } {
+    let before = a.now
+    a.now = now_ms()
+    let changed = !a.messages.is_empty()
+    let messages = std.mem.replace(mut a.messages, [])
+    for msg in messages { a.action(sh, msg) }
+    let revision = a.session.revision
+    let scanning = a.session.scanning
+    let finding_order = a.session.finding_order
+    if a.session.poll(worker) { changed = true }
+    if a.launch_timing is .Some(start) && !a.session.tree.nodes.is_empty() {
+        std.sys.Stdio.eprintln("timing: first live chart ${a.now.saturating_sub(start)} ms after launch")
+        a.launch_timing = .None
+    }
+    if a.session.revision != revision {
+        if !a.session.scanning {
+            // Keep a stationary pointer live while the watcher updates the tree.
+            // A detached row must never remain a drag or navigation target.
+            if a.hover is .Some(.Node(ix)) && !a.session.tree.is_attached(ix) { a.hover = .None }
+            if a.grab is .Some(g) && !a.session.tree.is_attached(g.ix) { a.grab = .None }
+            a.snapshots()
+            a.refresh_places()
+            if scanning { a.initial_disclosure() }
+            a.sync_selection()
+            a.nav.last_click = .None
+        }
+        changed = true
+    }
+    if a.nav.panel == .Search && (a.session.revision != revision || a.session.finding_order != finding_order) {
+        let term = a.nav.search.text.clone()
+        a.nav.search.start(a.session, term)
+    }
+    if scanning && a.results() { a.banner_until = a.now + 8000 }
+    if scanning && a.session.root.is_empty() { a.disks = volumes() }
+    if a.nav.undo is .Some(undo) && (a.now >= undo.until || a.session.revision != undo.revision || a.session.trashing) {
+        a.nav.undo = .None
+        changed = true
+    }
+    if before < a.banner_until && a.now >= a.banner_until { changed = true }
+    if before < a.tip_at && a.now >= a.tip_at { changed = true }
+    if !a.session.notice.is_empty() {
+        a.notice = std.mem.replace(mut a.session.notice, "")
+        a.notice_until = if a.notice.starts_with("Couldn’t") { std.u64.MAX } else { a.now + 3500 }
+        changed = true
+    } else if !a.notice.is_empty() && a.now >= a.notice_until {
+        a.notice = ""
+        changed = true
+    }
+    if a.now >= a.checked_at + 1500 && (a.access == .Missing || (a.access == .Dismissed && !a.capture)) {
+        a.checked_at = a.now
+        if has_full_disk_access() {
+            a.access = .Changed
+            changed = true
+        }
+    }
+    if a.nav.panel == .Search && a.results() && a.nav.search.advance(a.session) { changed = true }
+    a.refresh_workspace()
+    if !a.session.root.is_empty() && a.nav.page == .Explore {
+        if a.results() && a.nav.layout == .Outline {
+            let d = a.preview_diameter()
+            if a.preview.update_focus(a.session, a.nav.selected, .Sunburst, .Folder, d, d, a.now) { changed = true }
+        } else {
+            let w = a.chart_width()
+            let h = a.chart_height()
+            if a.chart.update(a.session, a.mode, a.by, w, h, a.now) { changed = true }
+        }
+        if a.pointer is .Some(p) && a.results() {
+            let (x, y) = p
+            let hit = a.chart.hit(x, y)
+            if a.hover != hit {
+                a.hover = hit
+                changed = true
+            }
+        }
+    }
+    changed
+}
+
+impl ui.App<UiMsg> for Bloodroot {
+    fn draw(a: Bloodroot, mut v: ui.View<UiMsg>) { a.draw_window(mut v) }
+    fn on(mut a: Bloodroot, msg: UiMsg, mut _cmds: ui.Cmds<UiMsg>) {
+        a.messages.push(msg.clone())
+    }
+}

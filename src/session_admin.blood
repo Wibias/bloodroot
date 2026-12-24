@@ -1,0 +1,25 @@
+namespace bloodroot
+
+pub fn Session.read_as_admin(mut s: Session) {
+    if s.trashing || s.scanning { return }
+    s.admin_reading = false
+    s.admin_done = true
+    s.notice = "Windows file permissions are handled directly; no administrator rescan is needed."
+}
+
+pub fn Session.delete_snapshots(mut s: Session) {
+    if s.trashing || s.scanning { return }
+    s.deleting_snapshots = false
+    s.notice = "System snapshots are not managed by Bloodroot on Windows."
+}
+
+pub fn Session.send_admin(mut s: Session, _w: Worker) {
+    s.admin_due = false
+    s.admin_reading = false
+    s.deleting_snapshots = false
+}
+
+pub fn Session.admin_result(mut s: Session, move _reply: AdminReply, _current: Option<StartupVolumes>, _now: u64) {
+    s.admin_reading = false
+    s.deleting_snapshots = false
+}

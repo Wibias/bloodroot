@@ -1,0 +1,81 @@
+namespace bloodroot
+
+// Windows platform services. Paths use forward slashes internally because
+// Win32 accepts them and the chart/tree code keeps its compact path format.
+pub shareable service Home {
+    fn path() -> str
+}
+
+pub layer UserHome(move home: str): Home {
+    fn path() -> str { home.clone() }
+}
+
+pub bundle Platform = { TimeControl, Home, std.sys.Fs, std.sys.Clock, std.os.Libc }
+
+pub fn home_path() -> str needs { Platform } { Home.path() }
+
+pub fn join_rel(base: str, rel: str) -> str {
+    let b = normalize_path(base)
+    let r = normalize_path(rel)
+    if r.is_empty() { return b }
+    if r.starts_with("/") || (r.len() >= 2 && r.byte(1) == ':') { return r }
+    if b.ends_with("/") { "${b}${r}" } else { "${b}/${r}" }
+}
+
+pub fn normalize_path(path: str) -> str {
+    let out = path.replace("\\", "/")
+    if out.starts_with("//?/") || out.starts_with("//./") {
+        return out[4..out.len()].clone()
+    }
+    out
+}
+
+pub fn canonical_path(path: str) -> Option<str> needs { Platform } {
+    let p = normalize_path(path)
+    if !(std.sys.Fs.exists(p) ?? false) { return .None }
+    let resolved = std.sys.Fs.resolve(p) ?? return .None
+    .Some(normalize_path(resolved))
+}
+
+pub fn owned_by_user(path: str) -> bool needs { Platform } {
+    let p = std.text.lower(normalize_path(path))
+    for root in ["c:/windows", "c:/program files", "c:/program files (x86)", "c:/programdata", "c:/system volume information", "c:/$$recycle.bin"] {
+        if p == root || (p.starts_with(root) && p.byte(root.len()) == '/') { return false }
+    }
+    true
+}
+
+pub fn user_temp_dir() -> Option<str> needs { Platform } {
+    let home = home_path()
+    if home.is_empty() { return .None }
+    let temp = join_rel(home, "AppData/Local/Temp")
+    if std.sys.Fs.exists(temp) ?? false { .Some(normalize_path(canonical_path(temp) ?? temp)) }
+    else { .None }
+}
+
+pub fn snapshot_date(created: i64) -> str needs { std.sys.Clock } {
+    let d = std.time.civil_from_days(std.i64.div_floor(created, 86400))
+    let year = std.time.utc(std.sys.Clock.wall()).date.year
+    let months: Vec<str> = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    let text = "${d.day.to_u64()} ${months[d.month.to_u64() - 1]}"
+    if d.year == year { text } else { "$text ${d.year}" }
+}
+
+pub fn powershell_exe() -> str {
+    "C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+}
+
+pub fn powershell_run(script: str) -> (bool, str) needs { Platform, std.sys.Process } {
+    let cmd = std.sys.command(powershell_exe())
+    std.sys.timeout(mut cmd, 60_000_000_000)
+    for arg in ["-NoProfile", "-NonInteractive", "-STA", "-Command", script.clone()] {
+        std.sys.arg(mut cmd, arg)
+    }
+    try {
+        let out = std.sys.Process.run_status(cmd)?
+        let ok = out.status is .Code { code: 0 }
+        if ok { (true, out.stdout.trim()) }
+        else if !out.stderr.trim().is_empty() { (false, out.stderr.trim()) }
+        else { (false, "PowerShell did not report a reason.") }
+    } catch { std.sys.IoError { .. } => (false, "PowerShell did not start.") }
+}

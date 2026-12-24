@@ -1,0 +1,63 @@
+namespace bloodroot
+
+priv fn interactive(mut a: Bloodroot, worker: Worker, mut sh: ui.Window, mut scene: ui.Scene<UiMsg>) needs { UiServices } {
+    let events = Vec.filled(32, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+    let wait: u64 = 0
+    loop {
+        let alive = sh.poll_inputs(wait, mut events.items.slice_mut(0, 32), mut scene, mut a, ui.OutlineText {})
+        if !alive { break }
+        let search_was_open = a.nav.panel == .Search
+        let old_layout = a.nav.layout
+        let dark = a.nav.dark
+        let collapsed = a.nav.collapsed
+        let size = scene.slab.v.vp()
+        let resized = a.width != size.w || a.height != size.h
+        if resized && size.w >= 860.0 && size.h >= 560.0 {
+            a.width = size.w
+            a.height = size.h
+            if a.nav.layout != .Orbit { a.scroll = std.num.min(a.scroll, a.scroll_max()) }
+            a.nav.collector_scroll = std.num.min(a.nav.collector_scroll, a.collector_max())
+        }
+        let changed = a.tick(worker, sh)
+        if dark != a.nav.dark || collapsed != a.nav.collapsed || old_layout != a.nav.layout { a.save_preferences() }
+        if dark != a.nav.dark { let _ = sh.set_theme(if a.nav.dark { .Dark } else { .Light }) }
+        if changed || resized { scene.invalidate() }
+        let frame = scene.step_host(a, mut sh)
+        if !search_was_open && a.nav.panel == .Search { focus_search(mut a, mut scene) }
+        let clickable = if a.pointer.is_none() { !scene.hovered().is_none() }
+            else if a.hover is .Some(.Node(ix)) { a.results() && a.session.valid(ix) }
+            else { a.hover.is_some() && (a.hover != .Some(.Center) || a.up().is_some() || (a.nav.layout == .Split && a.mode == .Sunburst)) }
+        let _ = sh.set_cursor(if clickable { .Pointer } else { .Default })
+        let active = scene.wants_frame()
+        if !(frame is .Idle) || sh.has_pending_submit() || sh.needs_active_disarm(active) {
+            let _ = sh.present(mut scene, frame, active)
+        }
+        wait = if changed || active { 12 } else if a.session.scanning { 30 } else { 120 }
+    }
+}
+
+pub fn run_app_loop(initial: Option<str>, worker: Worker) -> u8 needs { UiServices } {
+    let launched = now_ms()
+    let a = Bloodroot { home: home_path(), capture: false, checked_at: launched }
+    a.load_preferences()
+    let mode: ui.SurfaceMode = .Standard { min_w_pt: 860.0, min_h_pt: 560.0 }
+    let sh = ui.Window.open(a.width, a.height, "Bloodroot", if a.nav.dark { .Dark } else { .Light }, mode)
+    if !sh.is_open() {
+        std.sys.Stdio.eprintln("Bloodroot couldn't open a window.")
+        return 2
+    }
+    // Blood uses a monospace voice; Cascadia Mono ships with Windows 11, Consolas with Windows 10.
+    let mono = sh.font(ui.FACE_USER, "Cascadia Mono", 0)
+    if !mono { mono = sh.font(ui.FACE_USER, "Consolas", 0) }
+    if mono {
+        let bold = sh.font(ui.FACE_USER + 1, "Cascadia Mono", 3)
+        if !bold { bold = sh.font(ui.FACE_USER + 1, "Consolas", 3) }
+    }
+    defer sh.close()
+    a.access = .Granted
+    a.launch_timing = if std.sys.Env.var("BLOODROOT_TIMING").is_some() { .Some(launched) } else { .None }
+    a.begin(initial ?? "")
+    let scene = ui.Scene.open<UiMsg>(2048, a.width, a.height)
+    interactive(mut a, worker, mut sh, mut scene)
+    0
+}

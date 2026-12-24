@@ -1,0 +1,58 @@
+namespace bloodroot
+
+test "windows paths normalize to the app's forward-slash form" {
+    assert normalize_path("C:\\Users\\me\\AppData") == "C:/Users/me/AppData"
+    assert normalize_path("\\\\?\\C:\\Users\\me") == "C:/Users/me"
+    assert normalize_path("//./C:/Users/me") == "C:/Users/me"
+    assert join_rel("C:/Users/me", "AppData/Local") == "C:/Users/me/AppData/Local"
+    assert join_rel("C:/", "Users") == "C:/Users"
+    assert join_rel("C:/Users/me", "\\\\?\\D:\\other") == "D:/other"
+    assert powershell_exe().ends_with("/powershell.exe")
+}
+
+test "linked git file parsing accepts forward and backward separators" {
+    assert linked_gitdir("gitdir: C:\\repo\\.git\\worktrees\\side\n")
+    assert linked_gitdir("gitdir: C:/repo/.git/worktrees/side")
+    assert !linked_gitdir("gitdir: C:/repo/.git/modules/sub")
+    assert !linked_gitdir("gitdir: C:/repo/.git/worktrees/")
+}
+
+test "live snapshot totals count folders below LIVE_DEPTH once" {
+    provide { std.sys.Host, std.os.Libc, UserHome("C:/Users/Public"), RealTime } {
+        let temp = std.r#test.TempDir.with_prefix("bloodroot-live")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = normalize_path(temp.path())
+        let deep = "$root/a/b/c/d/e/f/g"
+        std.sys.Fs.make_dir_all(deep)?
+        std.sys.write_text("$root/top.bin", "12345")?
+        std.sys.write_text("$root/a/one.bin", "1234567")?
+        std.sys.write_text("$deep/deep.bin", "12345678901234567890")?
+        let expected: u64 = 5 + 7 + 20
+        let progress = std.sync.Mutex.new(Progress {})
+        let cancelled = std.sync.Atomic.new(false)
+        let tree = scan_progress(root, progress, cancelled, .Live)
+        assert tree.nodes[0].size == expected
+        assert tree.nodes[0].items == 3
+        let finished = std.sync.Mutex.into_inner(move progress)
+        let snapshot = live_snapshot(mut finished, root)
+        assert snapshot.tree.nodes[0].size == expected
+        assert snapshot.tree.nodes[0].items == 3
+    }
+}
+
+test "hard-linked files count their bytes once" {
+    provide { std.sys.Host, std.os.Libc, UserHome("C:/Users/Public"), RealTime } {
+        let temp = std.r#test.TempDir.with_prefix("bloodroot-links")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = normalize_path(temp.path())
+        std.sys.Fs.make_dir_all("$root/a/b")?
+        std.sys.write_text("$root/a/original.bin", "12345678901234567890")?
+        std.sys.Fs.link_os(std.path.OsPath.from_str("$root/a/original.bin"), std.path.OsPath.from_str("$root/a/b/copy.bin"))?
+        let progress = std.sync.Mutex.new(Progress {})
+        let tree = scan_progress(root, progress, std.sync.Atomic.new(false), .Full)
+        let _ = std.sync.Mutex.into_inner(move progress)
+        assert tree.errors == 0
+        assert tree.nodes[0].size == 20
+        assert tree.nodes[0].items == 2
+    }
+}

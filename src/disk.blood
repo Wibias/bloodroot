@@ -1,0 +1,65 @@
+namespace bloodroot
+
+pub const NOT_SCANNED: str = "Not scanned yet"
+pub const NOT_READABLE: str = "Not readable"
+pub const SNAPSHOTS_AND_UNREADABLE: str = "Snapshots and unreadable"
+
+pub struct Snapshot {
+    pub name: str
+    pub created: i64
+}
+
+pub struct Volume {
+    pub name: str
+    pub path: str
+    pub total: u64
+    pub free: u64
+    pub purgeable: Option<u64>
+}
+
+pub struct Extra { pub name: str, pub size: u64 }
+
+pub struct DiskLayout {
+    pub name: str
+    pub container_used: u64
+    pub data_root: str
+    pub data_used: u64
+    pub extras: Vec<Extra>
+    pub snapshots: Vec<Snapshot>
+    pub data_device: str
+}
+
+pub fn is_remainder(name: str) -> bool {
+    name == NOT_SCANNED || name == NOT_READABLE || name == SNAPSHOTS_AND_UNREADABLE
+}
+
+pub fn remainder_label(snapshots: Vec<Snapshot>) -> str {
+    if snapshots.is_empty() { NOT_READABLE } else { SNAPSHOTS_AND_UNREADABLE }
+}
+
+pub fn Snapshot.is_time_machine(s: Snapshot) -> bool { s.name.starts_with("com.apple.TimeMachine.") }
+
+pub fn Snapshot.kind(s: Snapshot) -> str {
+    if s.is_time_machine() { "Time Machine" } else { "Other" }
+}
+
+pub fn snapshots(_mount: str) -> Vec<Snapshot> { [] }
+pub fn purgeable(_path: str) -> Option<u64> { .None }
+pub fn volume_items(_mount: str) -> Option<u64> { .None }
+pub fn volume_used(_root: str) -> Option<u64> { .None }
+pub fn container_of(_device: str) -> Option<str> { .None }
+pub fn container_at(_path: str) -> Option<str> { .None }
+pub fn startup_layout(_name: str) -> Option<DiskLayout> { .None }
+
+pub fn startup_disk_name() -> str needs { Platform } { "C:" }
+
+pub fn volumes() -> Vec<Volume> needs { Platform } {
+    let out: Vec<Volume> = []
+    for letter in ["C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z"] {
+        let path = "${letter}:/"
+        if std.sys.Fs.exists(path) ?? false {
+            out.push(Volume { name: "${letter}:", path: path.clone(), total: 0, free: 0, purgeable: .None })
+        }
+    }
+    out
+}

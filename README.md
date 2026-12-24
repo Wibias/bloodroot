@@ -1,3 +1,113 @@
 # Bloodroot
 
-Initializing the repository.
+**See where every byte takes root.**
+
+Bloodroot is a native Windows disk-space explorer written in [Blood](https://github.com/anomalyco/blood). It combines the live proportional map and cleanup workflow of [Petal](https://github.com/henrydennis/petal) with project-focused cleanup findings and read-only Git worktree review from [Leech](https://github.com/cyriltovena/leech).
+
+![Bloodroot running on Windows](docs/bloodroot-windows.png)
+
+Bloodroot reads file metadata while scanning. Nothing is deleted automatically: select what you want, review the estimate, and use the Recycle Bin confirmation.
+
+## Simple overview
+
+**NATIVE NO-BLOAT UI. Small. Only needed when someone asks for it.**
+
+Bloodroot answers one question: where did the space go, and what is safe to clear? It is a single native Windows executable written in Blood, with no web view, bundled runtime or telemetry. For a quick text overview, skip the window:
+
+```powershell
+.\dist\bloodroot.exe scan "$env:USERPROFILE\Downloads"
+```
+
+That prints the folder total and its largest items, largest first. Open the native window by running `bloodroot PATH` or choosing a folder in the app; add `--json` to `scan`, `findings` or `worktrees` for scripts.
+
+## What works on Windows
+
+- **Native Windows interface.** Built with Blood's `ui` package (DirectComposition/D3D12), with Orbit, Split and Outline layouts, sunburst/icicle/treemap projections, sidebar navigation, search and scan details.
+- **Blood visual language.** A near-black dark theme with crimson accents and monospace typography is the default; a warm paper light theme stays one click away in the toolbar. Surfaces, tinted badges, underline tabs and red ink markers follow Blood's site and `ui.kit` design language.
+- **Live recursive scan.** Open a folder from the command line, choose **Open folder…**, or start from your home folder. The map fills in as the worker scans. Hard-linked files share one copy of their bytes and are counted once.
+- **Cleanup findings.** Leech-derived project detectors find rebuildable artifacts inside normal project folders: `node_modules`, Rust `target` trees, web build caches, Flutter builds, Java/Gradle/Maven outputs, Python virtual environments and caches, CMake build trees, CocoaPods dependencies and Terraform providers. Package caches include Go, Cargo, npm, pnpm, Gradle, Maven, Bun and Dart, alongside AI model folders, app caches, Claude Code/Codex histories and unpacked Git objects.
+- **Collector and Recycle Bin.** Stage paths in the Collector and move the selection to the Windows Recycle Bin after confirmation. Restoring a mistaken item stays a Windows Recycle Bin operation.
+- **Read-only Git worktree review.** Inspect linked worktrees without fetching, pushing or deleting anything. Local Git checks run with hooks, fsmonitor and optional locks disabled, ignore user and system Git config, and read attributes from the empty tree so a repository's `.gitattributes` filters cannot run. Run Git checks only on repositories you trust. `--online` optionally asks GitHub for branch and pull-request state through an authenticated `gh`.
+- **Local CLI and JSON.** `scan`, `findings` and `worktrees` work without opening a window.
+
+## Requirements
+
+- Windows 10 or 11, x86-64
+- Blood 0.0.22
+- LLVM/Clang 16 or newer (use the regular LLVM build with `clang.exe` and `lld-link`, not a MinGW-only clang)
+- Visual Studio 2022 C++ Build Tools and the Windows SDK
+
+## Build and run
+
+Open an **x64 Native Tools / Developer PowerShell for VS 2022** so the MSVC include and library variables are set, then:
+
+```powershell
+$env:BLOOD_CC = 'C:\Program Files\LLVM\bin\clang.exe'
+blood pkg fetch
+blood check src
+blood lint src
+blood test
+blood build bloodroot.main -o dist/bloodroot.exe
+.\dist\bloodroot.exe "$env:USERPROFILE"
+```
+
+If Visual Studio is not already initialized in your shell, call its `VsDevCmd.bat -arch=x64` before running Blood. The CI workflow shows the complete environment setup.
+
+## Command line
+
+```text
+bloodroot                     open the app
+bloodroot PATH                open the app and scan PATH
+bloodroot scan PATH [--json] [--depth N] [--top N]
+bloodroot findings [PATH] [--json]
+bloodroot worktrees [PATH] [--json] [--online]
+```
+
+Examples:
+
+```powershell
+.\dist\bloodroot.exe scan "$env:USERPROFILE\Downloads" --json
+.\dist\bloodroot.exe findings "$env:USERPROFILE\code" --json
+.\dist\bloodroot.exe worktrees "$env:USERPROFILE\code" --online --json
+```
+
+`scan` reports folder totals using logical file sizes on Windows. `findings` lists known cleanup opportunities and estimates what deleting the paths would free. `worktrees` reports each linked worktree's branch, local state, cached remote state, optional GitHub PR state and a conservative keep/review verdict.
+
+JSON documents use `schema_version: 1` and `bloodroot_version`. The `worktrees` action is `worktree_list`; its commands only list worktrees and its `frees_bytes` is always null.
+
+## Windows details and current limits
+
+- Windows sizes are **logical file sizes**, not NTFS cluster allocation or deduplicated clone accounting. Deletion estimates count the files under the selected paths and are approximate.
+- Background file-watch events do not currently rewrite the live tree on Windows; use **Rescan** or restart to pick up external changes.
+- Administrator helper, Full Disk Access prompts and APFS snapshot controls are macOS-only features and are disabled in the Windows build.
+- The Leech animated 3D layered path cutaway and its age/category range filter panel are not merged yet.
+- The original macOS/Petal scanner and appkit modules are preserved under `legacy/macos/` for reference, but are not built by the root package.
+- Native macOS GUI and APFS tests cannot run in this Windows-first checkout.
+
+## Safety
+
+- Cleanup suggestions are heuristics based on paths and manifests. Check every path before moving it.
+- **Manage in app** and command-only findings are never offered for the Recycle Bin.
+- Linked worktrees are review-only. Bloodroot does not run `git worktree remove`, fetch, push, or execute repository hooks during review.
+- `--online` sends only the repository slug and commit hash to GitHub through `gh`; the default is offline.
+
+## Development
+
+```powershell
+blood check src
+blood lint src
+blood test
+blood build bloodroot.main -o dist/bloodroot.exe
+```
+
+Upstream provenance and the feature transfer map are in [docs/UPSTREAM.md](docs/UPSTREAM.md). Historical Petal performance measurements are retained in [docs/PERFORMANCE.md](docs/PERFORMANCE.md) and do not describe this Windows port.
+
+## Credits and license
+
+Bloodroot is MIT licensed. It is built on:
+
+- **Petal** by Henry Dennis — https://github.com/henrydennis/petal
+- **Leech** by Cyril Tovena — https://github.com/cyriltovena/leech
+
+Both upstream projects are MIT licensed; their copyright notices are preserved in [LICENSE](LICENSE).
+

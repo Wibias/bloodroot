@@ -1,0 +1,112 @@
+namespace bloodroot
+
+priv fn icon_arc(mut c: ui.canvas.Ctx, radius: f32, width: f32, start: f32, end: f32, ink: ui.Color) {
+    let trim = 0.5 / radius
+    c.arc(ui.canvas.Pt.new(7.0, 7.0), radius, start * 6.2831853 - 1.5707963 + trim,
+        end * 6.2831853 - 1.5707963 - trim, ui.canvas.StrokeStyle { width, ink })
+}
+
+priv fn chart_icon(mut v: ui.View<UiMsg>, mode: ChartType, color: u32) {
+    v.stack("icon", ui.Box.fixed(14.0, 14.0)) { mut v =>
+        match mode {
+            .Sunburst => {
+                mark(mut v, 4.7, 4.7, 4.6, 4.6, color, 2.3)
+                let ink = ui_rgb(color)
+                v.canvas_static("rings", ui.Size { w: 14.0, h: 14.0 }) { mut c =>
+                    icon_arc(mut c, 4.35, 1.5, 0.0, 0.5, ink)
+                    icon_arc(mut c, 4.35, 1.5, 0.5, 0.82, ink)
+                    icon_arc(mut c, 4.35, 1.5, 0.82, 1.0, ink)
+                    icon_arc(mut c, 6.4, 1.2, 0.0, 0.34, ink)
+                    icon_arc(mut c, 6.4, 1.2, 0.5, 0.7, ink)
+                    icon_arc(mut c, 6.4, 1.2, 0.82, 0.94, ink)
+                }
+            }
+            .Icicle => {
+                mark(mut v, 1.5, 1.5, 11.0, 2.6, color, 1.0)
+                mark(mut v, 1.5, 5.1, 6.0, 3.2, color, 1.0)
+                mark(mut v, 8.5, 5.1, 4.0, 3.2, color, 1.0)
+                mark(mut v, 1.5, 9.3, 3.0, 3.2, color, 1.0)
+                mark(mut v, 5.5, 9.3, 2.0, 3.2, color, 1.0)
+                mark(mut v, 8.5, 9.3, 2.0, 3.2, color, 1.0)
+            }
+            .Treemap => {
+                mark(mut v, 1.5, 1.5, 6.0, 11.0, color, 1.0)
+                mark(mut v, 8.5, 1.5, 4.0, 5.5, color, 1.0)
+                mark(mut v, 8.5, 8.0, 2.0, 4.5, color, 1.0)
+                mark(mut v, 11.5, 8.0, 1.0, 4.5, color, 1.0)
+            }
+        }
+    }
+}
+
+priv fn gauge(mut v: ui.View<UiMsg>, fraction: f32, p: Palette) {
+    v.canvas_static("gauge", ui.Size { w: 46.0, h: 46.0 }) { mut c =>
+        let mid = ui.canvas.Pt.new(23.0, 23.0)
+        c.arc(mid, 18.0, -1.5707963, 4.712389, ui.canvas.StrokeStyle { width: 10.0, ink: ui_rgb(p.track) })
+        c.ring(mid, 18.0, -1.5707963, 4.712389, fraction, ui.canvas.StrokeStyle { width: 10.0, ink: ui_rgb(if fraction > 0.9 { p.red } else { p.button }) })
+    }
+}
+
+priv fn panel_quad(mut c: ui.canvas.Ctx, a: ui.canvas.Pt, b: ui.canvas.Pt, d: ui.canvas.Pt, e: ui.canvas.Pt, color: ui.Color) {
+    c.tri_solid(a, b, d, color, 0)
+    c.tri_solid(a, d, e, color, 0)
+}
+
+// A little stack of volumes for the inspection pane and empty states.
+// Paint at the pane's native scale, with the selected category on top.
+priv fn storage_stack(mut v: ui.View<UiMsg>, key: str, x: f32, y: f32, size: f32, symbol: str, p: Palette) {
+    let w = size * 1.65
+    let r = size * 0.44
+    let cx = w * 0.5
+    let cy = size * 0.36
+    let line = ui_rgb(if p.dark { 0xff6b7e } else { 0xc52b30 })
+    let top = ui_rgb(if p.dark { 0x4a161d } else { 0xf6dadd })
+    let edge = ui_rgb(if p.dark { 0x2e0f13 } else { 0xe3b4b8 })
+    let side = ui_rgb(if p.dark { 0x3a1218 } else { 0xd9a0a4 })
+    v.stack(key, point_box(x, y, w, size)) { mut v =>
+        v.stack("art", ui.Box.fixed(w, size)) { mut v =>
+            for i in 0..19 {
+                for j in 0..11 {
+                    let dx = (i.to_f32() - 9.0) / 9.0
+                    let dy = (j.to_f32() - 5.0) / 5.0
+                    if dx * dx + dy * dy > 1.05 || dx.abs() + dy.abs() < 0.58 { continue }
+                    mark(mut v, cx + dx * w * 0.46, size * (0.5 + 0.42 * dy), 1.7, 1.7, p.track, 0.85)
+                }
+            }
+            for i in 0..4 {
+                let left = i == 0 || i == 2
+                let px = cx + (if left { -1.21 } else { 1.30 }) * r
+                let py = size * (if i < 2 { 0.22 } else { 0.76 }) + (if left { 5.0 } else { -5.0 })
+                mark(mut v, px - 4.0, py, 9.0, 1.0, p.muted, 0.5)
+                mark(mut v, px, py - 4.0, 1.0, 9.0, p.muted, 0.5)
+            }
+            for i in 0..3 {
+                let mid = cy + (2.0 - i.to_f32()) * r * 0.28
+                let base = mid + r * 0.14
+                let height = r * 0.51
+                let left = ui.canvas.Pt.new(cx - r, mid)
+                let right = ui.canvas.Pt.new(cx + r, mid)
+                let back = ui.canvas.Pt.new(cx, mid - height)
+                let front = ui.canvas.Pt.new(cx, mid + height)
+                let bl = ui.canvas.Pt.new(cx - r, base)
+                let br = ui.canvas.Pt.new(cx + r, base)
+                let bottom = ui.canvas.Pt.new(cx, base + height)
+                let stroke = ui.canvas.StrokeStyle { ink: line, width: 1.2 }
+                v.canvas_static("layer-$i", ui.Size { w, h: size }) { mut c =>
+                    panel_quad(mut c, left, front, bottom, bl, edge)
+                    panel_quad(mut c, right, br, bottom, front, side)
+                    panel_quad(mut c, left, back, right, front, top)
+                    c.line(left, back, stroke)
+                    c.line(back, right, stroke)
+                    c.line(left, front, stroke)
+                    c.line(front, right, stroke)
+                    c.line(left, bl, stroke)
+                    c.line(right, br, stroke)
+                    c.line(bl, bottom, stroke)
+                    c.line(bottom, br, stroke)
+                }
+            }
+            glyph(mut v, "symbol", cx - r * 0.23, cy - r * 0.23, r * 0.46, symbol, r * 0.31, if p.dark { 0xffb3bd } else { 0xc52b30 })
+        }
+    }
+}

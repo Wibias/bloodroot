@@ -1,0 +1,100 @@
+namespace bloodroot
+
+// Project-level build artifacts ported from Leech's bloat rules. Every
+// detector is deliberately manifest-driven and only runs below an allowed,
+// user-owned project root; matching folders are never searched recursively.
+@derive(Copy, Eq)
+pub enum BuildKind { Web, Flutter, Java, PythonEnv, PythonCache, CMake, Pods, Terraform }
+
+pub const BUILD_KINDS: [BuildKind; 8] = [
+    .Web, .Flutter, .Java, .PythonEnv, .PythonCache, .CMake, .Pods, .Terraform,
+]
+
+pub fn BuildKind.ix(k: BuildKind) -> u64 {
+    for i in 0..BUILD_KINDS.len() { if BUILD_KINDS[i] == k { return i } }
+    BUILD_KINDS.len()
+}
+
+pub fn BuildKind.title(k: BuildKind) -> str {
+    match k {
+        .Web => "Web build caches"
+        .Flutter => "Flutter build files"
+        .Java => "Java build files"
+        .PythonEnv => "Python virtual environments"
+        .PythonCache => "Python caches"
+        .CMake => "CMake build trees"
+        .Pods => "CocoaPods dependencies"
+        .Terraform => "Terraform providers"
+    }
+}
+
+pub fn BuildKind.blurb(k: BuildKind, count: u64) -> str {
+    let quick = if count == 1 { "project" } else { "projects" }
+    let places = if count == 1 { "folder" } else { "folders" }
+    match k {
+        .Web => "In $count $quick; rebuilt by the next dev or build run"
+        .Flutter => "In $count $quick; rebuilt by `flutter build` or `flutter pub get`"
+        .Java => "In $count $quick; rebuilt by Gradle or Maven on the next build"
+        .PythonEnv => "In $count $places; recreate from your requirements and review local packages first"
+        .PythonCache => "In $count $places; Python tools recreate these caches on demand"
+        .CMake => "In $count $places; reconfigure with CMake when you next build"
+        .Pods => "In $count $quick; install again with `pod install`, and review local pod edits first"
+        .Terraform => "In $count $quick; providers re-download when you run `terraform init`"
+    }
+}
+
+pub fn BuildKind.safety(k: BuildKind) -> Safety {
+    match k { .PythonEnv | .Pods => .Review, _ => .Safe }
+}
+
+pub const MARK_GIT: u16 = 1
+pub const MARK_CARGO: u16 = 2
+pub const MARK_PACKAGE: u16 = 4
+pub const MARK_VENV: u16 = 8
+pub const MARK_CACHE_TAG: u16 = 16
+pub const MARK_PUBSPEC: u16 = 32
+pub const MARK_GRADLE: u16 = 64
+pub const MARK_MAVEN: u16 = 128
+pub const MARK_PODFILE: u16 = 256
+pub const MARK_CMAKE_CACHE: u16 = 512
+
+pub fn project_mark(name: str) -> u16 {
+    if name == ".git" { MARK_GIT }
+    else if name == "Cargo.toml" { MARK_CARGO }
+    else if name == "package.json" { MARK_PACKAGE }
+    else if name == "pyvenv.cfg" { MARK_VENV }
+    else if name == "CACHEDIR.TAG" { MARK_CACHE_TAG }
+    else if name == "pubspec.yaml" { MARK_PUBSPEC }
+    else if name == "build.gradle" || name == "build.gradle.kts" || name == "settings.gradle" || name == "settings.gradle.kts" { MARK_GRADLE }
+    else if name == "pom.xml" { MARK_MAVEN }
+    else if name == "Podfile" { MARK_PODFILE }
+    else if name == "CMakeCache.txt" { MARK_CMAKE_CACHE }
+    else { 0 }
+}
+
+pub fn dir_marks(tree: Tree, ix: u64) -> u16 {
+    let marks: u16 = 0
+    if ix >= tree.nodes.len() { return marks }
+    for child in tree.nodes[ix].children {
+        let mark = project_mark(tree.nodes[child].name)
+        if mark == 0 { continue }
+        if mark == MARK_GIT || tree.nodes[child].kind == .File { marks = marks | mark }
+    }
+    marks
+}
+
+// A folder is a project artifact only when its manifest or marker proves
+// that a tool can recreate it. Names already covered by Petal's Cargo and
+// node_modules passes are left to those passes.
+pub fn classify_project_build(name: str, own: u16, beside: u16) -> Option<BuildKind> {
+    if name == "node_modules" || name == ".git" { return .None }
+    if (own & MARK_CMAKE_CACHE) != 0 && (own & (MARK_GIT | MARK_PACKAGE | MARK_CARGO)) == 0 { return .Some(.CMake) }
+    if name == "Pods" && (beside & MARK_PODFILE) != 0 { return .Some(.Pods) }
+    if name == ".terraform" { return .Some(.Terraform) }
+    if (name == ".next" || name == ".nuxt" || name == ".turbo" || name == ".svelte-kit" || name == ".parcel-cache" || name == ".angular") && (beside & MARK_PACKAGE) != 0 { return .Some(.Web) }
+    if name == ".dart_tool" || (name == "build" && (beside & MARK_PUBSPEC) != 0) { return .Some(.Flutter) }
+    if (name == "build" && (beside & MARK_GRADLE) != 0) || (name == "target" && (beside & MARK_MAVEN) != 0 && (beside & MARK_CARGO) == 0) || (name == ".gradle" && (beside & (MARK_GIT | MARK_GRADLE)) != 0) { return .Some(.Java) }
+    if (own & MARK_VENV) != 0 { return .Some(.PythonEnv) }
+    if name == "__pycache__" || name == ".mypy_cache" || name == ".pytest_cache" || name == ".ruff_cache" || name == ".tox" { return .Some(.PythonCache) }
+    .None
+}

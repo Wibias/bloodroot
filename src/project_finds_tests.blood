@@ -1,0 +1,69 @@
+namespace bloodroot
+
+test "project detectors require their manifest or marker" {
+    assert classify_project_build(".next", 0, MARK_PACKAGE) == .Some(.Web)
+    assert classify_project_build(".svelte-kit", 0, MARK_GIT) == .None
+    assert classify_project_build(".dart_tool", 0, 0) == .Some(.Flutter)
+    assert classify_project_build("build", 0, MARK_PUBSPEC) == .Some(.Flutter)
+    assert classify_project_build("build", 0, MARK_GRADLE) == .Some(.Java)
+    assert classify_project_build("build", 0, MARK_CARGO) == .None
+    assert classify_project_build("target", 0, MARK_MAVEN) == .Some(.Java)
+    assert classify_project_build("target", 0, MARK_MAVEN | MARK_CARGO) == .None
+    assert classify_project_build(".gradle", 0, MARK_GIT) == .Some(.Java)
+    assert classify_project_build(".gradle", 0, 0) == .None
+    assert classify_project_build("Pods", 0, MARK_PODFILE) == .Some(.Pods)
+    assert classify_project_build("Pods", 0, MARK_PACKAGE) == .None
+    assert classify_project_build(".terraform", 0, 0) == .Some(.Terraform)
+    assert classify_project_build("cmake-out", MARK_CMAKE_CACHE, 0) == .Some(.CMake)
+    assert classify_project_build("cmake-out", MARK_CMAKE_CACHE | MARK_PACKAGE, 0) == .None
+    assert classify_project_build(".venv", MARK_VENV, 0) == .Some(.PythonEnv)
+    assert classify_project_build(".venv", 0, 0) == .None
+    assert classify_project_build(".pytest_cache", 0, 0) == .Some(.PythonCache)
+    assert classify_project_build("node_modules", 0, MARK_PACKAGE) == .None
+    assert classify_project_build(".git", 0, MARK_PACKAGE) == .None
+    assert BuildKind.safety(.PythonEnv) == .Review && BuildKind.safety(.Pods) == .Review
+    assert BuildKind.safety(.Web) == .Safe && BuildKind.safety(.CMake) == .Safe
+    assert BuildKind.title(.CMake) == "CMake build trees"
+    assert BuildKind.blurb(.Java, 1).starts_with("In 1 project;")
+    assert BuildKind.blurb(.PythonCache, 2).contains("2 folders")
+}
+
+test "directory marks read manifest files and git markers only" {
+    let tree = Tree { root_path: "/work/app", nodes: [
+        Node { name: "app", size: 100, kind: .Dir, children: [1, 2, 3, 4, 5, 6] },
+        Node { name: "package.json", size: 1, kind: .File, parent: .Some(0) },
+        Node { name: "build.gradle", size: 1, kind: .File, parent: .Some(0) },
+        Node { name: ".git", size: 1, kind: .File, parent: .Some(0) },
+        Node { name: "pyvenv.cfg", size: 1, kind: .Dir, parent: .Some(0) },
+        Node { name: "CMakeCache.txt", size: 1, kind: .File, parent: .Some(0) },
+        Node { name: "README.md", size: 1, kind: .File, parent: .Some(0) },
+    ] }
+    let marks = dir_marks(tree, 0)
+    assert (marks & MARK_PACKAGE) != 0
+    assert (marks & MARK_GRADLE) != 0
+    assert (marks & MARK_GIT) != 0
+    assert (marks & MARK_CMAKE_CACHE) != 0
+    assert (marks & MARK_VENV) == 0
+    assert dir_marks(tree, 99) == 0
+}
+
+test "compact findings scans retain every new detector marker" {
+    let names = finding_filenames()
+    for name in [".git", "pubspec.yaml", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts", "pom.xml", "Podfile", "CMakeCache.txt", "pyvenv.cfg", "CACHEDIR.TAG"] {
+        assert names.contains_str(name)
+        assert keep_finding_file(names, name)
+    }
+    assert !keep_finding_file(names, "README.md")
+}
+
+test "new cache detectors keep the catalog's existing indices stable" {
+    let entries = catalog()
+    assert entries.len() == 30
+    assert finding_id(entries[15].title) == "pnpm_store"
+    assert finding_id(entries[25].title) == "go_build_cache"
+    assert finding_id(entries[26].title) == "go_module_cache"
+    assert finding_id(entries[27].title) == "maven_repository"
+    assert finding_id(entries[28].title) == "bun_package_cache"
+    assert finding_id(entries[29].title) == "dart_pub_cache"
+    assert entries[29].safety == .Safe && entries[29].fix is .Trash
+}

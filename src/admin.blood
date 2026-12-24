@@ -1,0 +1,25 @@
+namespace bloodroot
+
+pub bundle AdminServices = { Platform, std.tasks.Tasks, std.sys.Process }
+
+@derive(std.Json)
+pub struct AdminJob {
+    root: str = "",
+    stale: Vec<Stale> = [],
+    hardlinks: Vec<Inode> = [],
+    device: str = "",
+    names: Vec<str> = [],
+}
+
+@derive(std.Json)
+pub struct AdminReply {
+    cancelled: bool = true,
+    error: str = "",
+    read: FoldersRead = FoldersRead {},
+}
+
+pub fn helper_main(_path: str) -> u8 needs { AdminServices } { 1 }
+
+pub fn run_admin(_job: AdminJob) -> AdminReply needs { AdminServices } {
+    AdminReply {}
+}
