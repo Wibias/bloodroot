@@ -43,8 +43,11 @@ Initial Bloodroot release, built from Petal 0.7.0 and Leech for Windows.
   quote-smuggling injection through file names and dialog text.
 - Hardened read-only Git worktree checks: user/system Git config is ignored,
   hooks, fsmonitor, LFS filters, gitProxy and external diff are disabled, and
-  `git status` reads attributes from the empty tree so repository
-  `.gitattributes` filter drivers cannot execute.
+  local change checks use `git diff-index` plus `git ls-files` plumbing that
+  never consults attributes or filter drivers.
+- Copied `git gc` and `git worktree list` commands now use PowerShell-safe
+  single-quote doubling (ASCII plus U+2018-U+201B) and say to paste in
+  PowerShell.
 - Replaced AppKit, Objective-C, Darwin and APFS platform modules with Windows
   filesystem, Recycle Bin and PowerShell-backed desktop adapter implementations.
 - Recycle Bin moves use Windows PowerShell's Microsoft.VisualBasic file-system

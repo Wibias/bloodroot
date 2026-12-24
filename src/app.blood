@@ -162,12 +162,12 @@ pub fn Bloodroot.fix(mut a: Bloodroot, sh: ui.Window, i: u64) needs { ui.WindowH
         .GitGc => {
             let paths: Vec<str> = []
             for ix in f.nodes { paths.push(a.session.shown_path(ix)) }
-            a.copy_text(sh, git_gc_commands(paths), "Copied git gc commands to paste in Terminal")
+            a.copy_text(sh, git_gc_commands(paths), "Copied git gc commands to paste in PowerShell")
         }
         .Worktrees => {
             let paths: Vec<str> = []
             for ix in f.nodes { paths.push(a.session.shown_path(ix)) }
-            a.copy_text(sh, git_worktree_commands(paths), "Copied git worktree list commands to paste in Terminal")
+            a.copy_text(sh, git_worktree_commands(paths), "Copied git worktree list commands to paste in PowerShell")
         }
         .Trash => {
             if f.collectable() && !a.session.trashing {

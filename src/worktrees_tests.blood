@@ -41,7 +41,8 @@ test "pull request status prefers open then merged and requires exact head" {
 
 test "worktree commands are quoted per path and audit stays non-collectable" {
     let wrapped = git_worktree_commands(["/a/repo", "/b/it's here"])
-    assert wrapped == "git -C '/a/repo' worktree list\ngit -C '/b/it'\\''s here' worktree list"
+    assert wrapped == "git -C '/a/repo' worktree list\ngit -C '/b/it''s here' worktree list"
+    assert git_worktree_commands(["/a/it\u{2019}s;calc"]) == "git -C '/a/it\u{2019}\u{2019}s;calc' worktree list"
     let f = Finding { title: "Linked Git worktrees", blurb: "", safety: .Review, fix: .Worktrees, allocated: 10, size: 10, nodes: [1] }
     assert !f.collectable()
     let rows: Vec<Resolved> = [Resolved { finding: f, paths: ["/a/repo"], frees: .None }]

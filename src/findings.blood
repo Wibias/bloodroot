@@ -328,8 +328,8 @@ pub fn git_gc_commands(paths: Vec<str>) -> str {
     let lines: Vec<str> = []
     for path in paths {
         if (try std.path.parent(path)).ok() is .Some(repo) {
-            let quoted = repo.replace("'", r"'\''")
-            lines.push("git -C '$quoted' gc")
+            let quoted = ps_literal(repo)
+            lines.push("git -C $quoted gc")
         }
     }
     std.text.join(lines, "\n")
@@ -337,8 +337,8 @@ pub fn git_gc_commands(paths: Vec<str>) -> str {
 pub fn git_worktree_commands(paths: Vec<str>) -> str {
     let lines: Vec<str> = []
     for path in paths {
-        let quoted = path.replace("'", r"'\''")
-        lines.push("git -C '$quoted' worktree list")
+        let quoted = ps_literal(path)
+        lines.push("git -C $quoted worktree list")
     }
     std.text.join(lines, "\n")
 }
