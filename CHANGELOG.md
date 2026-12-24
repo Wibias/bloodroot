@@ -44,7 +44,9 @@ Initial Bloodroot release, built from Petal 0.7.0 and Leech for Windows.
 - Hardened read-only Git worktree checks: user/system Git config is ignored,
   hooks, fsmonitor, LFS filters, gitProxy and external diff are disabled, and
   local change checks use `git diff-index` plus `git ls-files` plumbing that
-  never consults attributes or filter drivers.
+  ignores submodules and pins attributes to the empty tree. Repositories that
+  define filter drivers other than the neutralised lfs driver report local
+  state as unknown instead of running them.
 - Copied `git gc` and `git worktree list` commands now use PowerShell-safe
   single-quote doubling (ASCII plus U+2018-U+201B) and say to paste in
   PowerShell.

@@ -25,6 +25,9 @@ priv fn command_output(cmd: std.sys.Command) -> Option<str> needs { std.sys.Proc
     } catch { std.sys.IoError { .. } => .None }
 }
 
+priv const EMPTY_TREE_SHA1: str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+priv const EMPTY_TREE_SHA256: str = "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321"
+
 priv fn git_env() -> Vec<str> needs { std.sys.Env } {
     let overrides: Vec<(str, str)> = [
         ("GIT_CONFIG_NOSYSTEM", "1"),
@@ -53,7 +56,7 @@ priv fn git_command(path: str, global: Vec<str>, args: Vec<str>) -> std.sys.Comm
     for arg in global { std.sys.arg(mut cmd, arg) }
     for arg in [
         "-c", "core.fsmonitor=false", "-c", "core.hooksPath=NUL",
-        "-c", "core.attributesFile=NUL", "-c", "core.autocrlf=false", "-c", "core.safecrlf=false",
+        "-c", "core.attributesFile=NUL",
         "-c", "core.gitProxy=", "-c", "diff.external=", "-c", "core.pager=cat",
         "-c", "protocol.file.allow=never", "-c", "protocol.ext.allow=never",
         "-c", "filter.lfs.clean=", "-c", "filter.lfs.smudge=", "-c", "filter.lfs.process=", "-c", "filter.lfs.required=false",
@@ -80,10 +83,36 @@ priv fn git_at(path: str, args: Vec<str>) -> Option<str> needs { std.sys.Process
     }
 }
 
-// Local state uses plumbing (diff-index plus ls-files) that never consults
-// attributes or filter drivers, so a hostile repository config cannot run code.
+// Other filter drivers would still be able to run commands from a racy index
+// refresh or gitattributes, so only the neutralised lfs driver is accepted.
+priv fn git_filters_safe(path: str) -> bool needs { std.sys.Process, std.sys.Env } {
+    match git_output(path, [], ["config", "--local", "--includes", "--name-only", "--get-regexp", r"^filter\."]) {
+        .Some((code, out)) if code == 0 => {
+            for line in out.split("\n") {
+                let key = line.trim()
+                if key == "" { continue }
+                let allowed = key == "filter.lfs.clean" || key == "filter.lfs.smudge" ||
+                    key == "filter.lfs.process" || key == "filter.lfs.required"
+                if !allowed { return false }
+            }
+            true
+        }
+        .Some((code, _)) if code == 1 => true,
+        _ => false,
+    }
+}
+
+priv fn git_empty_tree(path: str) -> str needs { std.sys.Process, std.sys.Env } {
+    let format = git_at(path, ["rev-parse", "--show-object-format"]) ?? ""
+    if format.trim() == "sha256" { EMPTY_TREE_SHA256 } else { EMPTY_TREE_SHA1 }
+}
+
+// Local state uses plumbing plus a filter-driver guard, ignores submodules and
+// pins attributes to the empty tree so repository config cannot run commands.
 priv fn git_status_at(path: str) -> Option<str> needs { std.sys.Process, std.sys.Env } {
-    let tracked = match git_output(path, [], ["diff-index", "--quiet", "--ignore-submodules=none", "HEAD", "--"]) {
+    if !git_filters_safe(path) { return .None }
+    let tree = git_empty_tree(path)
+    let tracked = match git_output(path, ["--attr-source=${tree}"], ["diff-index", "--quiet", "--ignore-submodules=all", "HEAD", "--"]) {
         .Some((code, _)) if code == 0 => false,
         .Some((code, _)) if code == 1 => true,
         _ => return .None,
