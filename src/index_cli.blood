@@ -18,6 +18,9 @@ Usage:
       Keep applying USN journal changes and save the index when something changed.
   bloodroot-index info [DRIVE]
       Show index statistics.
+  bloodroot-index verify [DRIVE]
+      Compare the index totals of every top-level folder with a real directory
+      scan and report mismatches (read-only verification of the recorded items).
 """
 
 priv struct IndexArgs {
@@ -227,10 +230,11 @@ priv fn cmd_update(o: IndexArgs) -> u8 needs { Platform, std.sys.Env, std.sys.St
 }
 
 priv fn cmd_watch(o: IndexArgs) -> u8 needs { Platform, std.sys.Env, std.sys.Stdio, NtfsSys } {
-    let .Some(idx) = load_index(o.drive) else {
+    let .Some(loaded) = load_index(o.drive) else {
         std.sys.Stdio.eprintln("bloodroot-index: no index for ${o.drive}; run: bloodroot-index build ${o.drive}")
         return 1u8
     }
+    let idx = loaded
     std.sys.Stdio.eprintln("bloodroot-index: watching ${o.drive} every ${o.interval_ms} ms (Ctrl+C to stop)")
     loop {
         match update_index(mut idx) {
@@ -241,12 +245,78 @@ priv fn cmd_watch(o: IndexArgs) -> u8 needs { Platform, std.sys.Env, std.sys.Std
                 }
             }
             .Err(code) => {
-                std.sys.Stdio.eprintln("bloodroot-index: watch stopped: ${win32_hint(code)}")
-                return 1u8
+                if code == 5u32 || code == 7u32 || code == 1u32 {
+                    std.sys.Stdio.eprintln("bloodroot-index: watch stopped: ${win32_hint(code)}")
+                    return 1u8
+                }
+                // A stale journal or a transient read error must not end the
+                // heartbeat: rebuild once from the MFT and keep watching.
+                std.sys.Stdio.eprintln("bloodroot-index: ${win32_hint(code)}; rebuilding from the MFT")
+                match build_mft_index(o.drive) {
+                    .Ok(fresh) => {
+                        idx = move fresh
+                        let _ = save_index(idx)
+                        let _ = std.sys.Stdio.write_out_or_broken_pipe("rebuilt ${idx.summary()}\n") ?? false
+                    }
+                    .Err(rc) => {
+                        std.sys.Stdio.eprintln("bloodroot-index: rebuild failed (${win32_hint(rc)}); retrying")
+                    }
+                }
             }
         }
         std.time.sleep(std.time.millis(o.interval_ms))
     }
+}
+
+priv fn cmd_verify(o: IndexArgs) -> u8 needs { Platform, std.sys.Env, std.sys.Stdio, WinListSys } {
+    let .Some(idx) = load_index(o.drive) else {
+        std.sys.Stdio.eprintln("bloodroot-index: no index for ${o.drive}; run: bloodroot-index build ${o.drive}")
+        return 1u8
+    }
+    let root = "${o.drive}/"
+    let totals = idx.top_totals()
+    let checked: u64 = 0u64
+    let bad: u64 = 0u64
+    let out = ""
+    for t in totals {
+        if t.record == INDEX_ROOT_RECORD { continue }
+        let .Some(ix) = idx.find(t.record) else { continue }
+        let e = idx.entries[ix]
+        let arena: [u8] = idx.names.view_of()
+        let e_name = std.text.from_utf8_lossy(arena[e.name_off.to_u64()..e.name_off.to_u64() + e.name_len.to_u64()])
+        let path = "${root}${e_name}"
+        if !(std.sys.Fs.exists(path) ?? false) {
+            bad += 1u64
+            out.push("MISSING ${path}: in index but not on disk\n")
+            continue
+        }
+        if e.kind == 1u8 {
+            if (e.attrs & 0x400u32) != 0u32 { continue }
+            let progress = std.sync.Mutex.new(Progress {})
+            let cancelled = std.sync.Atomic.new(false)
+            let tree = scan_progress(path, progress, cancelled, .Report(0u64))
+            let _ = std.sync.Mutex.into_inner(move progress)
+            checked += 1u64
+            let actual_files = tree.nodes[0].items
+            let actual_bytes = tree.nodes[0].size
+            if actual_files != t.files || actual_bytes != t.bytes {
+                bad += 1u64
+                out.push("MISMATCH ${path}: index ${format_count(t.files)} files ${format_size(t.bytes)} vs disk ${format_count(actual_files)} files ${format_size(actual_bytes)}\n")
+            } else {
+                out.push("ok ${path}: ${format_count(t.files)} files, ${format_size(t.bytes)}\n")
+            }
+        } else {
+            let st = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => continue }
+            checked += 1u64
+            if st.len != t.bytes {
+                bad += 1u64
+                out.push("MISMATCH ${path}: index ${format_size(t.bytes)} vs disk ${format_size(st.len)}\n")
+            }
+        }
+    }
+    out.push("verified ${format_count(checked)} top-level entries, ${format_count(bad)} mismatches\n")
+    let _ = std.sys.Stdio.write_out_or_broken_pipe(out) ?? false
+    if bad == 0u64 { 0u8 } else { 1u8 }
 }
 
 pub fn index_cli(args: Vec<str>) -> u8 needs { Platform, std.sys.Env, std.sys.Stdio, WinListSys, NtfsSys } {
@@ -255,7 +325,7 @@ pub fn index_cli(args: Vec<str>) -> u8 needs { Platform, std.sys.Env, std.sys.St
         let _ = std.sys.Stdio.write_out_or_broken_pipe(INDEX_USAGE) ?? false
         return 0u8
     }
-    if command != "build" && command != "search" && command != "update" && command != "watch" && command != "info" {
+    if command != "build" && command != "search" && command != "update" && command != "watch" && command != "info" && command != "verify" {
         std.sys.Stdio.eprintln("bloodroot-index: unknown command ${std.json.encode(command)}\n\n${INDEX_USAGE}")
         return 2u8
     }
@@ -271,6 +341,7 @@ pub fn index_cli(args: Vec<str>) -> u8 needs { Platform, std.sys.Env, std.sys.St
         "search" => cmd_search(o),
         "update" => cmd_update(o),
         "watch" => cmd_watch(o),
+        "verify" => cmd_verify(o),
         _ => cmd_info(o),
     }
 }

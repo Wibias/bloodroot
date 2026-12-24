@@ -103,14 +103,17 @@ JSON documents use `schema_version: 1` and `bloodroot_version`. The `worktrees` 
 .\dist\bloodroot-index.exe update C:
 .\dist\bloodroot-index.exe watch C: --interval 2000
 .\dist\bloodroot-index.exe info C:
+.\dist\bloodroot-index.exe verify C:
 .\dist\bloodroot.exe search report
 ```
 
 - **Read-only by construction.** The volume is opened with `GENERIC_READ` only; nothing is written to the disk. The index lives in `%LOCALAPPDATA%\Bloodroot\index\<drive>.bri` and is written atomically.
 - **Bounded parsing.** Every NTFS record, attribute, data run and USN entry is length-checked before it is read; malformed data fails the call and the directory lister remains the fallback. The MFT/USN path requires NTFS and an elevated terminal; without elevation `build` explains the requirement and `--walk` builds the same index from directories.
-- **Updates.** `update` reads the USN journal from the stored USN and refreshes changed records from the MFT; a stale or missing journal triggers a rebuild. `watch` repeats that on an interval.
-- **Index layout.** Entries are sorted by MFT record number, names live in a UTF-8 arena, and path resolution follows parent references with a 256-step cycle guard. A walk-built index reports its source as "directory walk (fallback)".
-- **Tests.** `src/index_tests.blood` covers the MFT record parser on synthetic records (name, parent, size, kind, garbage), directory-walk indexing, search filters and the update merge (rename/delete).
+- **Updates and heartbeat.** `update` reads the USN journal from the stored USN and refreshes changed records from the MFT; a stale journal or a transient read error triggers an automatic MFT rebuild instead of stopping, and the name arena is compacted after updates. `watch` repeats that on an interval; only access-denied or walk-built indexes stop it.
+- **Hard links are recorded by name.** Every non-DOS `$FILE_NAME` of a record is indexed: the primary name counts its bytes once (files, folders, bytes stats) and extra names stay searchable link entries carrying the real size, so any hard-link path finds the file without double-counting space.
+- **Verification.** `bloodroot-index verify C:` compares the index totals of every top-level folder with a real directory scan and reports any file-count or byte mismatch or missing path.
+- **Index layout.** Entries are sorted by MFT record number, names live in a UTF-8 arena, and path resolution follows parent references with a 256-step cycle guard. A walk-built index reports its source as "directory walk (fallback)" and cannot be USN-updated.
+- **Tests.** `src/index_tests.blood` covers the MFT record parser on synthetic records (name, parent, size, kind, hard-link names, garbage), directory-walk indexing, search filters, the update merge (rename, delete, hard links), name compaction, top-level totals and scanner/index agreement.
 
 ## Windows details and current limits
 

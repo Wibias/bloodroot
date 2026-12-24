@@ -198,8 +198,10 @@ static int ntfs_utf16_to_utf8(const uint8_t* src, size_t units, char* out, size_
 }
 
 // Parses one MFT record. Writes one packed BloodrootMftEntry plus UTF-8 name
-// into out. Returns bytes written (0 when the record is unused, an extension
-// record, or has no name), or -1 when out is too small.
+// per non-DOS $FILE_NAME attribute (the first is the primary name, byte 5 of
+// the header is 1 for additional hard-link names). Returns bytes written
+// (0 when the record is unused, an extension record, or has no name), or -1
+// when out is too small.
 int64_t bloodroot_ntfs_parse_record(const uint8_t* raw, size_t raw_len, uint32_t record_no, uint8_t* out, size_t out_cap) {
     if (raw == NULL || raw_len < 48u || memcmp(raw, "FILE", 4) != 0) return 0;
     uint8_t* rec = (uint8_t*)malloc(raw_len);
@@ -211,67 +213,106 @@ int64_t bloodroot_ntfs_parse_record(const uint8_t* raw, size_t raw_len, uint32_t
     uint16_t first = rd16(rec + 0x14);
     uint32_t used = rd32(rec + 0x18);
     if (used < 48u || used > raw_len) used = (uint32_t)raw_len;
-    size_t off = first;
-    const uint8_t* name_ptr = NULL;
-    uint16_t name_units = 0;
-    uint8_t name_ns = 0;
-    uint64_t parent_ref = 0;
-    uint64_t fn_size = 0;
-    uint32_t attrs = 0;
     uint64_t data_size = 0;
     int data_found = 0;
+    size_t scan = first;
+    while (scan + 4u <= used) {
+        uint32_t type = rd32(rec + scan);
+        if (type == 0xFFFFFFFFu) break;
+        uint32_t alen = rd32(rec + scan + 4u);
+        if (alen < 16u || scan + alen > used) break;
+        if (type == 0x80u && rec[scan + 9u] == 0u && !data_found) {
+            if (rec[scan + 8u] == 0u) {
+                if (alen >= 24u) { data_size = rd32(rec + scan + 16u); data_found = 1; }
+            } else if (alen >= 64u) {
+                data_size = rd64(rec + scan + 48u); data_found = 1;
+            }
+        }
+        scan += alen;
+    }
+    const uint8_t* names[64];
+    uint16_t units[64];
+    uint8_t ns[64];
+    uint64_t parents[64];
+    uint64_t fnsizes[64];
+    uint32_t fattrs[64];
+    int nnames = 0;
+    size_t off = first;
     while (off + 4u <= used) {
         uint32_t type = rd32(rec + off);
         if (type == 0xFFFFFFFFu) break;
         uint32_t alen = rd32(rec + off + 4u);
         if (alen < 16u || off + alen > used) break;
-        if (rec[off + 8u] == 0u) {
+        if (type == 0x30u && rec[off + 8u] == 0u) {
             uint32_t vlen = rd32(rec + off + 16u);
             uint16_t voff = rd16(rec + off + 20u);
-            if (type == 0x30u && voff >= 24u && (size_t)voff + 0x42u <= alen && vlen >= 0x42u && (size_t)voff + vlen <= alen) {
+            if (voff >= 24u && (size_t)voff + 0x42u <= alen && vlen >= 0x42u && (size_t)voff + vlen <= alen) {
                 const uint8_t* v = rec + off + voff;
                 uint8_t fn_len = v[0x40];
                 uint8_t fn_ns = v[0x41];
-                if (fn_len > 0u && fn_len <= 255u && 0x42u + (size_t)fn_len * 2u <= vlen && fn_ns != 2u) {
-                    int better = name_ptr == NULL || (name_ns == 2u && fn_ns != 2u) || (name_ns == 0u && fn_ns == 1u);
-                    if (better) {
-                        name_ptr = v + 0x42;
-                        name_units = fn_len;
-                        name_ns = fn_ns;
-                        parent_ref = rd64(v);
-                        fn_size = rd64(v + 0x30);
-                        attrs = rd32(v + 0x38);
-                    }
+                if (fn_len > 0u && fn_len <= 255u && 0x42u + (size_t)fn_len * 2u <= vlen && fn_ns != 2u && nnames < 64) {
+                    names[nnames] = v + 0x42;
+                    units[nnames] = fn_len;
+                    ns[nnames] = fn_ns;
+                    parents[nnames] = rd64(v);
+                    fnsizes[nnames] = rd64(v + 0x30);
+                    fattrs[nnames] = rd32(v + 0x38);
+                    nnames++;
                 }
-            } else if (type == 0x80u && rec[off + 9u] == 0u && !data_found && alen >= 24u) {
-                data_size = vlen;
-                data_found = 1;
             }
-        } else if (type == 0x80u && rec[off + 9u] == 0u && !data_found && alen >= 64u) {
-            data_size = rd64(rec + off + 48u);
-            data_found = 1;
         }
         off += alen;
     }
-    if (name_ptr == NULL) { free(rec); return 0; }
-    char utf8[BROOT_MAX_NAME];
-    int n = ntfs_utf16_to_utf8(name_ptr, name_units, utf8, sizeof(utf8));
-    if (n <= 0) { free(rec); return 0; }
+    if (nnames == 0) { free(rec); return 0; }
+    for (int i = 1; i < nnames; i++) {
+        if (ns[0] == 0u && (ns[i] == 1u || ns[i] == 3u)) {
+            const uint8_t* tp = names[0]; names[0] = names[i]; names[i] = tp;
+            uint16_t tu = units[0]; units[0] = units[i]; units[i] = tu;
+            uint8_t tn = ns[0]; ns[0] = ns[i]; ns[i] = tn;
+            uint64_t t64 = parents[0]; parents[0] = parents[i]; parents[i] = t64;
+            t64 = fnsizes[0]; fnsizes[0] = fnsizes[i]; fnsizes[i] = t64;
+            uint32_t t32 = fattrs[0]; fattrs[0] = fattrs[i]; fattrs[i] = t32;
+        }
+    }
+    for (int i = 0; i < nnames; i++) {
+        if (names[i] == NULL) continue;
+        for (int j = i + 1; j < nnames; j++) {
+            if (names[j] == NULL) continue;
+            if (parents[i] == parents[j] && units[i] == units[j]) {
+                int same = 1;
+                for (uint16_t k = 0; k < units[i]; k++) {
+                    if (rd16(names[i] + (size_t)k * 2u) != rd16(names[j] + (size_t)k * 2u)) { same = 0; break; }
+                }
+                if (same) names[j] = NULL;
+            }
+        }
+    }
+    int64_t written = 0;
+    int primary = 0;
+    for (int i = 0; i < nnames; i++) {
+        if (names[i] == NULL) continue;
+        char utf8[BROOT_MAX_NAME];
+        int n = ntfs_utf16_to_utf8(names[i], units[i], utf8, sizeof(utf8));
+        if (n <= 0) continue;
+        if (out == NULL || out_cap < (size_t)written + BROOT_MFT_HEADER + (size_t)n) { free(rec); return -1; }
+        int is_dir = (fattrs[i] & FILE_ATTRIBUTE_DIRECTORY) != 0u;
+        BloodrootMftEntry hdr;
+        memset(&hdr, 0, sizeof(hdr));
+        hdr.record = record_no;
+        hdr.kind = is_dir ? 1u : 0u;
+        hdr.pad[0] = primary ? 1u : 0u;
+        primary = 1;
+        hdr.file_ref = ((uint64_t)record_no & 0x0000FFFFFFFFFFFFULL);
+        hdr.parent_ref = parents[i];
+        hdr.size = is_dir ? 0u : (data_found ? data_size : fnsizes[i]);
+        hdr.attrs = fattrs[i];
+        hdr.name_len = (uint16_t)n;
+        memcpy(out + written, &hdr, BROOT_MFT_HEADER);
+        memcpy(out + written + BROOT_MFT_HEADER, utf8, (size_t)n);
+        written += (int64_t)(BROOT_MFT_HEADER + (size_t)n);
+    }
     free(rec);
-    if (out == NULL || out_cap < BROOT_MFT_HEADER + (size_t)n) return -1;
-    int is_dir = (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0u;
-    BloodrootMftEntry hdr;
-    memset(&hdr, 0, sizeof(hdr));
-    hdr.record = record_no;
-    hdr.kind = is_dir ? 1u : 0u;
-    hdr.file_ref = ((uint64_t)record_no & 0x0000FFFFFFFFFFFFULL);
-    hdr.parent_ref = parent_ref;
-    hdr.size = is_dir ? 0u : (data_found ? data_size : fn_size);
-    hdr.attrs = attrs;
-    hdr.name_len = (uint16_t)n;
-    memcpy(out, &hdr, BROOT_MFT_HEADER);
-    memcpy(out + BROOT_MFT_HEADER, utf8, (size_t)n);
-    return (int64_t)(BROOT_MFT_HEADER + (size_t)n);
+    return written;
 }
 
 static int ntfs_volume_paths(const uint16_t* root, size_t root_len, wchar_t* volume_path, wchar_t* root_path) {

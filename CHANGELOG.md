@@ -40,8 +40,12 @@
   commands and a `bloodroot search QUERY` entry in the main executable. The MFT
   path needs an elevated terminal; `--walk` builds the same index from the
   directory lister without elevation. All record, run and USN parsing is
-  bounds-checked and failures fall back to the normal scanner. CI builds and
-  releases both executables as raw artifacts. Tests 24 -> 27.
+  bounds-checked and failures fall back to the normal scanner. Every non-DOS
+  $FILE_NAME of a record is indexed (extra hard-link names stay searchable
+  without counting bytes twice), `verify` compares top-level index totals with
+  a real directory scan, the watch heartbeat rebuilds from the MFT on a stale
+  journal instead of stopping, and the name arena is compacted after updates.
+  CI builds and releases both executables as raw artifacts. Tests 24 -> 30.
 - Advanced CodeQL analysis for Python and JavaScript/TypeScript and Dependabot
   updates for pinned GitHub Actions.
 
