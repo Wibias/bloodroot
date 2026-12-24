@@ -11,7 +11,8 @@ Bloodroot reads file metadata while scanning. Nothing is deleted automatically: 
 ## What works on Windows
 
 - **Native Windows interface.** Built with Blood's `ui` package (DirectComposition/D3D12), with Orbit, Split and Outline layouts, sunburst/icicle/treemap projections, sidebar navigation, search and scan details.
-- **Live recursive scan.** Open a folder from the command line, choose **Open folder…**, or start from your home folder. The map fills in as the worker scans.
+- **Blood visual language.** A near-black dark theme with crimson accents and monospace typography is the default; a warm paper light theme stays one click away in the toolbar.
+- **Live recursive scan.** Open a folder from the command line, choose **Open folder…**, or start from your home folder. The map fills in as the worker scans. Hard-linked files share one copy of their bytes and are counted once.
 - **Cleanup findings.** Leech-derived project detectors find rebuildable artifacts inside normal project folders: web build caches, Flutter builds, Java/Gradle/Maven outputs, Python virtual environments and caches, CMake build trees, CocoaPods dependencies and Terraform providers. Package caches include Go, Cargo, npm, pnpm, Gradle, Maven, Bun and Dart.
 - **Collector and Recycle Bin.** Stage paths in the Collector and move the selection to the Windows Recycle Bin after confirmation. Restoring a mistaken item stays a Windows Recycle Bin operation.
 - **Read-only Git worktree review.** Inspect linked worktrees without fetching, pushing or deleting anything. Local Git checks run with hooks, fsmonitor and optional locks disabled. `--online` optionally asks GitHub for branch and pull-request state through an authenticated `gh`.
@@ -20,7 +21,7 @@ Bloodroot reads file metadata while scanning. Nothing is deleted automatically: 
 ## Requirements
 
 - Windows 10 or 11, x86-64
-- Blood 0.0.21
+- Blood 0.0.22
 - LLVM/Clang 16 or newer (use the regular LLVM build with `clang.exe` and `lld-link`, not a MinGW-only clang)
 - Visual Studio 2022 C++ Build Tools and the Windows SDK
 

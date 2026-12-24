@@ -83,7 +83,9 @@ priv fn share_text(s: Session, ix: u64) -> str {
 }
 
 priv fn safety_ink(p: Palette, level: Safety) -> u32 {
-    match level { .Safe => p.safe, .Review => p.warn, .ManageInApp => if p.base == 0xffffff { 0x7551c8 } else { 0xbe9fff } }
+    match level {
+        .Safe => p.safe, .Review => p.warn, .ManageInApp => if p.dark { 0x93baed } else { 0x215da5 }
+    }
 }
 
 pub fn Bloodroot.item_ink(a: Bloodroot, ix: u64) -> u32 {

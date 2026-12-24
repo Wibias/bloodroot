@@ -29,7 +29,7 @@ pub struct Explorer {
     layout: Layout = .Orbit
     page: Workspace = .Explore
     panel: Panel = .Closed
-    dark: bool = false
+    dark: bool = true
     collapsed: bool = false
     selected: u64 = 0
     order: Sort = .Size

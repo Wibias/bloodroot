@@ -9,20 +9,21 @@ priv const OPTIONS: f32 = 56.0
 priv const COLLECTOR_ROW: f32 = 66.0
 
 pub struct Palette {
-    base: u32 = 0xffffff, side: u32 = 0xf0f3f8, panel: u32 = 0xf7f9fc,
-    control: u32 = 0xeef1f6, hover: u32 = 0xe8eef8, line: u32 = 0xe0e5ee,
-    text: u32 = 0x222733, second: u32 = 0x37435a, dim: u32 = 0x637087, muted: u32 = 0xa2aec1,
-    accent: u32 = 0x1763ea, selected: u32 = 0xdce9ff, button: u32 = 0x206af3,
-    safe: u32 = 0x007f59, warn: u32 = 0xae5b0b, red: u32 = 0xd63846, track: u32 = 0xdce1ea,
+    dark: bool = false,
+    base: u32 = 0xfbfaf8, side: u32 = 0xf1efeb, panel: u32 = 0xf6f4f1,
+    control: u32 = 0xebe8e3, hover: u32 = 0xe5e1db, line: u32 = 0xdfdbd4,
+    text: u32 = 0x1a1918, second: u32 = 0x3b3835, dim: u32 = 0x6e6a65, muted: u32 = 0xa39e97,
+    accent: u32 = 0xc52b30, selected: u32 = 0xf6dfe1, button: u32 = 0xb8232c,
+    safe: u32 = 0x1f7a44, warn: u32 = 0x8a5a00, red: u32 = 0xb8232c, track: u32 = 0xded9d2,
 }
 
 pub fn Bloodroot.ink(a: Bloodroot) -> Palette {
     if !a.nav.dark { return Palette {} }
     Palette {
-        base: 0x191c23, side: 0x212630, panel: 0x1e222b, control: 0x2a303b,
-        hover: 0x303a4a, line: 0x333b48, text: 0xeff3fa, second: 0xd3dded, dim: 0xa3b0c6, muted: 0x667288,
-        accent: 0x81b1ff, selected: 0x253e68, button: 0x296df3, safe: 0x5ed6ad,
-        warn: 0xffbd74, red: 0xe04a57, track: 0x3d4555,
+        dark: true, base: 0x0a0a0a, side: 0x101010, panel: 0x141413, control: 0x1d1c1b,
+        hover: 0x2a2725, line: 0x2f2c29, text: 0xf2f2f2, second: 0xcfcfcf, dim: 0x9a9a9a, muted: 0x686868,
+        accent: 0xff4258, selected: 0x2e1318, button: 0xdc1f3a, safe: 0x7ccd8e,
+        warn: 0xe0ae57, red: 0xdc1f3a, track: 0x2c2926,
     }
 }
 
@@ -76,7 +77,7 @@ pub fn Bloodroot.collector_max(a: Bloodroot) -> f32 {
 pub fn ui_rgb(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
 
 priv fn font(pt: f32, bold: bool) -> ui.Font {
-    ui.Font.sized(pt, if bold { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR })
+    ui.Font.sized(pt, if bold { ui.FACE_USER + 1 } else { ui.FACE_USER })
 }
 
 priv fn fill(mut v: ui.View<UiMsg>, color: u32, radius: f32) -> ui.StyleId {
@@ -209,7 +210,7 @@ priv fn button(mut v: ui.View<UiMsg>, key: str, x: f32, y: f32, width: f32, heig
 
 priv fn meter(mut v: ui.View<UiMsg>, x: f32, y: f32, w: f32, fraction: f32, p: Palette) {
     mark(mut v, x, y, w, 5.0, p.track, 2.5)
-    mark(mut v, x, y, w * std.num.clamp(fraction, 0.0, 1.0), 5.0, if fraction > 0.9 { p.red } else { 0x407af2 }, 2.5)
+    mark(mut v, x, y, w * std.num.clamp(fraction, 0.0, 1.0), 5.0, if fraction > 0.9 { p.red } else { p.accent }, 2.5)
 }
 
 // While scanning, keep the changing filename visible at the end of the path.

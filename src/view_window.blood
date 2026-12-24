@@ -129,6 +129,7 @@ priv fn segment(mut v: ui.View<UiMsg>, key: str, x: f32, y: f32, width: f32, tex
             hover_bg: .Some(ui_rgb(if chosen { p.base } else { p.hover })), shadow_blur: if chosen { 3.0 } else { 0.0 },
             shadow_alpha: if chosen { 0.12 } else { 0.0 }, border_w: if chosen { 0.7 } else { 0.0 }, border: .Some(ui_rgb(p.line)) })
         v.rect("switch", ui.Box { w: .Fixed(width), h: .Fixed(32.0), style })
+        if chosen { mark(mut v, (width - 24.0) * 0.5, 28.5, 24.0, 2.0, p.accent, 1.0) }
         v.on_click(action.clone())
         v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, text)
         if action is .Layout(layout) {
@@ -226,8 +227,9 @@ priv fn overlay_label(mut v: ui.View<UiMsg>, key: str, x: f32, y: f32, w: f32, l
     let error = action == .DismissNotice && label.starts_with("Couldn’t")
     let fitted = fit_text(mut v, label, font(13.0, true), w - 24.0)
     v.stack(key, point_box(x, y, w, 32.0)) { mut v =>
-        let style = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ui_rgb(if error { 0xb73640 } else { 0x242b39 })),
+        let style = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ui_rgb(if error { 0xc2202b } else { 0x1e1c1a })),
             shadow_blur: 8.0, shadow_alpha: 0.18, radius: 9.0,
+            border_w: 0.7, border: .Some(ui_rgb(if error { 0xe8556a } else { 0x3a3632 })),
             color: .Some(ui_rgb(0xffffff)), font: font(13.0, true), text_align: .Some(.Center), text_trim: .Cap, pad: ui.Insets.zero() })
         if action == .Idle {
             v.stack("bubble", ui.Box { w: .Fixed(w), h: .Fixed(32.0), style }) { mut v =>

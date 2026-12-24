@@ -145,6 +145,7 @@ priv fn Bloodroot.legend_view(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32) {
 priv fn chart_choice(mut v: ui.View<UiMsg>, key: str, mode: ChartType, current: ChartType, x: f32, p: Palette) {
     let on = mode == current
     hot_area(mut v, key, x, 3.0, 34.0, 28.0, if on { p.base } else { p.control }, p.hover, .Chart(mode))
+    if on { mark(mut v, x + 7.0, 29.0, 20.0, 2.0, p.accent, 1.0) }
     v.stack("$key-glyph", point_box(x + 10.0, 10.0, 14.0, 14.0)) { mut v =>
         chart_icon(mut v, mode, if on { p.text } else { p.dim })
     }

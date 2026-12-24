@@ -32,6 +32,7 @@ pub fn Bloodroot.load_preferences(mut a: Bloodroot) needs { Platform, std.sys.En
             "split" => a.nav.layout = .Split
             "outline" => a.nav.layout = .Outline
             "dark" => a.nav.dark = true
+            "light" => a.nav.dark = false
             "collapsed" => a.nav.collapsed = true
             _ => {}
         }
@@ -42,7 +43,7 @@ pub fn Bloodroot.save_preferences(a: Bloodroot) needs { Platform, std.sys.Env } 
     if a.capture { return }
     let dir = state_dir() ?? return
     let prefs = match a.nav.layout { .Orbit => "orbit", .Split => "split", .Outline => "outline" }
-    if a.nav.dark { prefs.push("\ndark") }
+    prefs.push(if a.nav.dark { "\ndark" } else { "\nlight" })
     if a.nav.collapsed { prefs.push("\ncollapsed") }
     std.sys.Fs.make_dir_all(dir) ?? return
     std.sys.write_text(join_rel(dir, "appearance"), prefs) ?? return

@@ -150,7 +150,7 @@ pub fn Bloodroot.panel(a: Bloodroot, mut v: ui.View<UiMsg>) {
     }
     let x = if panel == .Colour { a.sidebar_width() + a.map_width() / 2.0 - 44.0 } else { (a.width - w) * 0.5 }
     let y = if panel == .Colour { a.height - FOOTER - OPTIONS - h } else { std.num.max(33.0, (a.height - h) * 0.40) }
-    let scrim = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x101b30, if panel == .Colour { 0.035 } else { 0.23 })), blocks_input: true })
+    let scrim = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x050505, if panel == .Colour { 0.04 } else { 0.32 })), blocks_input: true })
     v.rect("backdrop", ui.Box { w: .Fill, h: .Fill, style: scrim })
     v.on_click(.Panel(.Closed))
     v.decorative()

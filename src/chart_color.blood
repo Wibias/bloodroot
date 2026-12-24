@@ -54,16 +54,16 @@ pub fn Tint.rgb(t: Tint) -> u32 {
 // Descendants keep the hue of their branch and lighten with depth.
 pub fn branch_color(group: u64) -> u32 {
     match group % 10 {
-        0 => 0x407af2
-        1 => 0x12b99f
-        2 => 0xee8960
-        3 => 0xeb6e94
-        4 => 0x9b72eb
-        5 => 0xe7b24c
-        6 => 0x5bb7dc
-        7 => 0x7793c5
-        8 => 0x76b688
-        _ => 0xc28eaf
+        0 => 0xdc1f3a
+        1 => 0xf0703c
+        2 => 0xe8a33d
+        3 => 0xd45d79
+        4 => 0xb23a8a
+        5 => 0x8d5bd6
+        6 => 0x4f7fd0
+        7 => 0x2f9e8f
+        8 => 0x6fa35a
+        _ => 0xa08a72
     }
 }
 
@@ -75,12 +75,12 @@ pub fn branch_tint(group: u64, depth: u64) -> Tint {
 
 priv fn folder_color(sector: Sector, group: u64) -> Tint {
     if sector.hit is .Small {
-        if sector.depth == 0 { return Tint { hue: 0.60, saturation: 0.18, lightness: 0.65, alpha: 0.5 } }
+        if sector.depth == 0 { return Tint { lightness: 0.55, alpha: 0.5 } }
         let tint = branch_tint(group, sector.depth)
         tint.alpha = 0.65
         return tint
     }
-    if sector.kind == .Other { return tint_from_rgb(0x8695a9) }
+    if sector.kind == .Other { return tint_from_rgb(0x8c8c8c) }
     branch_tint(group, sector.depth)
 }
 

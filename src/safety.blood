@@ -2,10 +2,10 @@ namespace bloodroot
 
 pub fn safety_color(safety: Option<Safety>) -> u32 {
     match safety {
-        .Some(.Safe) => 0x3fb950,
-        .Some(.Review) => 0xd29922,
-        .Some(.ManageInApp) => 0xa371f7,
-        .None => 0x5c5f66,
+        .Some(.Safe) => 0x45a862,
+        .Some(.Review) => 0xd9a441,
+        .Some(.ManageInApp) => 0x7f9fe6,
+        .None => 0x6c6c6c,
     }
 }
 

@@ -45,7 +45,7 @@ pub struct Chart {
     visible: Set<FileKind> = Set.new()
 }
 
-pub fn Chart.swatch(c: Chart, ix: u64) -> u32 { c.swatches.lookup(ix) ?? 0x5287f6 }
+pub fn Chart.swatch(c: Chart, ix: u64) -> u32 { c.swatches.lookup(ix) ?? 0xdc1f3a }
 pub fn Chart.kind_of(c: Chart, ix: u64) -> FileKind {
     let .Some(i) = c.category_parts.lookup(ix) else { return .Mixed }
     c.parts[i].category ?? .Mixed

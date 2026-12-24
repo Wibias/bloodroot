@@ -36,13 +36,16 @@ pub fn apply_changes(_tree: Tree, _fresh: Vec<Fresh>) -> u64 { 0 }
 priv const NO_LIVE: u64 = std.u64.MAX
 priv const MAX_SCAN_DEPTH: u64 = 256
 
+@derive(Copy, Eq, Hash)
+priv struct FileKey { dev: u64, low: u64, high: u64 }
+
 fn child_path(path: str, name: str) -> str {
     if path.ends_with("/") { "${path}${name}" } else { "${path}/${name}" }
 }
 
 fn scan_dir(path: str, ix: u64, depth: u64, live: u64,
             progress: std.sync.Mutex<Progress>, cancelled: std.sync.Atomic<bool>,
-            mode: ScanMode, mut nodes: Vec<Node>) -> (u64, u64) needs { Platform } {
+            mode: ScanMode, mut nodes: Vec<Node>, mut seen: Set<FileKey>) -> (u64, u64) needs { Platform } {
     if cancelled.load(.Relaxed) || depth > MAX_SCAN_DEPTH { return (0u64, 0u64) }
     let entries = std.sys.Fs.list(path) catch {
         std.sys.IoError { .. } => {
@@ -67,7 +70,7 @@ fn scan_dir(path: str, ix: u64, depth: u64, live: u64,
             let child_live = if mode == .Live && live != NO_LIVE && depth < LIVE_DEPTH {
                 progress.with { mut p => live_node(mut p, next_path.clone(), .Some(live)) }
             } else { live }
-            let (size, count) = scan_dir(next_path.clone(), child, depth + 1, child_live, progress, cancelled, mode, mut nodes)
+            let (size, count) = scan_dir(next_path.clone(), child, depth + 1, child_live, progress, cancelled, mode, mut nodes, mut seen)
             nodes[child].size = size
             nodes[child].items = count
             nodes[ix].size += size
@@ -75,10 +78,6 @@ fn scan_dir(path: str, ix: u64, depth: u64, live: u64,
             progress.with { mut p =>
                 p.dirs += 1
                 p.current = next_path.clone()
-                if child_live == live && live != NO_LIVE {
-                    p.live[live].size += size
-                    p.live[live].items += count
-                }
                 if child_live != NO_LIVE && child_live != live { p.done[child_live] = true }
             }
         } else if entry.kind is std.sys.FileKind.File {
@@ -88,7 +87,13 @@ fn scan_dir(path: str, ix: u64, depth: u64, live: u64,
                     continue
                 }
             }
-            let size = st.len
+            // Hard links share one file's bytes; count them once at their first path.
+            let size = if st.nlink > 1 {
+                if std.sys.Stat.file_id(st) is .Some(id) {
+                    let key = FileKey { dev: id.dev, low: id.low, high: id.high }
+                    if !seen.insert(key) { 0 } else { st.len }
+                } else { st.len }
+            } else { st.len }
             let child = nodes.len()
             nodes.push(Node {
                 name, size, kind: .File, parent: .Some(ix), children: [], items: 1,
@@ -120,7 +125,8 @@ pub fn scan_progress(root: str, progress: std.sync.Mutex<Progress>,
     let root_live = if mode == .Live {
         progress.with { mut p => live_node(mut p, root, .None) }
     } else { NO_LIVE }
-    let (size, count) = scan_dir(root, 0, 0, root_live, progress, cancelled, mode, mut nodes)
+    let seen: Set<FileKey> = Set.new()
+    let (size, count) = scan_dir(root, 0, 0, root_live, progress, cancelled, mode, mut nodes, mut seen)
     nodes[0].size = size
     nodes[0].items = count
     let (errors, cloud_only, unreadable) = progress.with { mut p =>

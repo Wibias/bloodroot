@@ -46,6 +46,13 @@ pub fn run_app_loop(initial: Option<str>, worker: Worker) -> u8 needs { UiServic
         std.sys.Stdio.eprintln("Bloodroot couldn't open a window.")
         return 2
     }
+    // Blood uses a monospace voice; Cascadia Mono ships with Windows 11, Consolas with Windows 10.
+    let mono = sh.font(ui.FACE_USER, "Cascadia Mono", 0)
+    if !mono { mono = sh.font(ui.FACE_USER, "Consolas", 0) }
+    if mono {
+        let bold = sh.font(ui.FACE_USER + 1, "Cascadia Mono", 3)
+        if !bold { bold = sh.font(ui.FACE_USER + 1, "Consolas", 3) }
+    }
     defer sh.close()
     a.access = .Granted
     a.launch_timing = if std.sys.Env.var("BLOODROOT_TIMING").is_some() { .Some(launched) } else { .None }

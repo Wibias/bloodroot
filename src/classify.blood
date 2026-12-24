@@ -25,15 +25,15 @@ pub fn kind_label(kind: FileKind) -> str {
 
 pub fn kind_color(kind: FileKind) -> u32 {
     match kind {
-        .Apps => 0xd95926,
-        .Downloads => 0x3987e5,
-        .Developer => 0x008300,
-        .Caches => 0x199e70,
-        .Media => 0xd55181,
-        .Documents => 0xc98500,
-        .AppData => 0x9085e9,
-        .System => 0x5b5e66,
-        .Mixed => 0x454850,
+        .Apps => 0xdc1f3a,
+        .Downloads => 0xf0703c,
+        .Developer => 0x8d5bd6,
+        .Caches => 0xe0ae57,
+        .Media => 0xd96b9b,
+        .Documents => 0xb8946a,
+        .AppData => 0x5d8fd9,
+        .System => 0x7a7a7a,
+        .Mixed => 0x555555,
     }
 }
 

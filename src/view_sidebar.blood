@@ -99,6 +99,7 @@ priv fn nav_item(mut v: ui.View<UiMsg>, key: str, y: f32, w: f32, name: str, ico
                 hot_area(mut v, "link", 0.0, 0.0, width, NAV_ROW, if selected { p.selected } else { p.side },
                     if selected { p.selected } else { p.hover }, action)
                 v.describe(if selected || current { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, name)
+                if selected { mark(mut v, 0.0, 8.0, 3.0, NAV_ROW - 16.0, p.accent, 1.5) }
             }
             glyph(mut v, "icon", 9.0, 8.0, 22.0, icon, 15.0, if current || selected { p.accent } else if action == .Idle { p.muted } else { p.dim })
             let badge: f32 = if count > 0 { 39.0 } else { 15.0 }
@@ -142,14 +143,14 @@ pub fn Bloodroot.sidebar(a: Bloodroot, mut v: ui.View<UiMsg>) {
             }
         }
         icon_button(mut v, "toggle", w - 46.0, 13.0, "sidebar.left", .ToggleSidebar, p, p.side, p.dim, .Sidebar)
-        caption(mut v, "workspace", 24.0, NAV_TOP - 26.0, w - 40.0, 22.0, "Workspace", 12.0, true, p.dim, .Left)
+        caption(mut v, "workspace", 24.0, NAV_TOP - 26.0, w - 40.0, 22.0, "WORKSPACE", 11.0, true, p.dim, .Left)
         nav_item(mut v, "explore", NAV_TOP, w, "Explore", "safari", if ready { .Page(.Explore) } else if active { .Idle } else { .Open },
             active && page == .Explore, false, 0, p)
         nav_item(mut v, "findings", NAV_TOP + NAV_ROW, w, "Findings", "sparkles", if ready { .Page(.Findings) } else { .Idle },
             page == .Findings, false, s.findings.len(), p)
         nav_item(mut v, "collector", NAV_TOP + 2.0 * NAV_ROW, w, "Collector", "tray", if ready { .Page(.Collector) } else { .Idle },
             page == .Collector || drop, false, s.collector.len(), p)
-        caption(mut v, "locations", 24.0, PLACES_TOP - 26.0, w - 40.0, 22.0, "Locations", 12.0, true, p.dim, .Left)
+        caption(mut v, "locations", 24.0, PLACES_TOP - 26.0, w - 40.0, 22.0, "LOCATIONS", 11.0, true, p.dim, .Left)
         nav_item(mut v, "disks", PLACES_TOP, w, "All disks", "externaldrive", .Disks, !active, false, 0, p)
         let is_home = ready && s.shown_path(s.focus) == a.home
         nav_item(mut v, "home", PLACES_TOP + NAV_ROW, w, "Home", "house", if a.home.is_empty() { .Idle } else { .Home }, false, is_home, 0, p)

@@ -19,14 +19,21 @@ Initial Bloodroot release, built from Petal 0.7.0 and Leech for Windows.
 - Coupled worktree findings in the Findings workspace: Bloodroot shows the total
   size and copies per-repository `git worktree list` commands without offering
   removal.
-- Pure-VM tests for Windows paths, project classification, GitHub origin
-  validation, PR parsing, linked-gitdir parsing and CLI argument handling.
+- Tests for Windows paths, live snapshot accounting, hard-link deduplication,
+  project classification, GitHub origin validation, PR parsing, linked-gitdir
+  parsing and CLI argument handling.
+- Blood visual language theme: near-black default dark theme with crimson
+  accents, monospace Cascadia Mono/Consolas typography and restrained warm
+  chart inks, plus a matching light paper theme.
 - Bloodroot-specific crimson sunburst app icon and a Windows screenshot.
 
 ### Changed
 
-- Root package now targets Windows x64 with Blood 0.0.21; macOS/Petal sources,
+- Root package now targets Windows x64 with Blood 0.0.22; macOS/Petal sources,
   packaging scripts and tests are preserved under `legacy/macos/`.
+- Hard links are detected with `Stat.nlink` and the complete Windows file
+  identity from `Stat.file_id()`.
+- Live progress now counts folders below `LIVE_DEPTH` once instead of twice.
 - Replaced AppKit, Objective-C, Darwin and APFS platform modules with Windows
   filesystem, Recycle Bin and PowerShell-backed desktop adapter implementations.
 - Recycle Bin moves use Windows PowerShell's Microsoft.VisualBasic file-system

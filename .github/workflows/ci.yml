@@ -22,7 +22,7 @@ jobs:
           $dest = Join-Path $env:RUNNER_TEMP $archive
           Invoke-WebRequest -Uri $url -OutFile $dest
           $hash = (Get-FileHash $dest -Algorithm SHA256).Hash.ToLowerInvariant()
-          $expected = '14a9f40f751ad9c623b910f37febeb1b6077b25432b237b0650890751e27f664'
+          $expected = '52292dd17861f8f33edab7b8f395e52487d184c5da01c6e2392d2cb2132cfbff'
           if ($hash -ne $expected) { throw "Blood archive checksum mismatch: $hash" }
           $dir = Join-Path $env:RUNNER_TEMP 'blood'
           Expand-Archive -Path $dest -DestinationPath $dir -Force
