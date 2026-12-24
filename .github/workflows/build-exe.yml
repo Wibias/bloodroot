@@ -1,0 +1,73 @@
+name: Build Windows exe
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-exe:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - name: Install the pinned Blood compiler
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path package.blood -Pattern 'toolchain:\s*"([^"]+)"').Matches[0].Groups[1].Value
+          $archive = "blood-$version-windows-x86_64.zip"
+          $url = "https://github.com/anomalyco/blood/releases/download/v$version/$archive"
+          $dest = Join-Path $env:RUNNER_TEMP $archive
+          Invoke-WebRequest -Uri $url -OutFile $dest
+          $hash = (Get-FileHash $dest -Algorithm SHA256).Hash.ToLowerInvariant()
+          $expected = '52292dd17861f8f33edab7b8f395e52487d184c5da01c6e2392d2cb2132cfbff'
+          if ($hash -ne $expected) { throw "Blood archive checksum mismatch: $hash" }
+          $dir = Join-Path $env:RUNNER_TEMP 'blood'
+          Expand-Archive -Path $dest -DestinationPath $dir -Force
+          $exe = Get-ChildItem -Path $dir -Recurse -Filter blood.exe | Select-Object -First 1
+          if (-not $exe) { throw 'blood.exe missing from archive' }
+          $exe.Directory.FullName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Build bloodroot.exe
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw 'Visual Studio C++ Build Tools not found' }
+          $devCmd = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
+          cmd /c "call `"$devCmd`" -arch=x64 -host_arch=x64 >nul && set" | ForEach-Object {
+            if ($_ -match '^([^=]+)=(.*)$') { Set-Item -Path ("Env:" + $matches[1]) -Value $matches[2] }
+          }
+          $env:BLOOD_CC = if (Test-Path 'C:\Program Files\LLVM\bin\clang.exe') {
+            'C:\Program Files\LLVM\bin\clang.exe'
+          } else { (Get-Command clang.exe).Source }
+          node scripts/sync-version.mjs --check
+          blood --version
+          blood pkg fetch
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          blood build bloodroot.main -o dist/bloodroot.exe
+          & .\dist\bloodroot.exe --version
+      - name: Upload bloodroot.exe
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bloodroot-windows-x64
+          path: dist/bloodroot.exe
+          if-no-files-found: error
+      - name: Publish tagged release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --title "Bloodroot $tag" --generate-notes
+          }
+          gh release upload $tag dist/bloodroot.exe --clobber
+
