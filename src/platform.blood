@@ -1,50 +1,7 @@
 namespace bloodroot
 
-// Darwin ABI used by the volume inspector. These records are written by the OS.
-// Keep the trailing reserved bytes: getfsstat uses sizeof(struct statfs) as its stride.
-@repr(C)
-pub struct MountInfo {
-    pub block_size: u32 = 0
-    pub io_size: i32 = 0
-    pub blocks: u64 = 0
-    pub free: u64 = 0
-    pub available: u64 = 0
-    pub files: u64 = 0
-    pub files_free: u64 = 0
-    pub ids_and_flags: [u32; 6] = [0; 6]
-    pub fs_type: [u8; 16] = [0; 16]
-    pub mount: [u8; 1024] = [0; 1024]
-    pub device: [u8; 1024] = [0; 1024]
-    pub reserved: [u32; 8] = [0; 8]
-}
-
-@repr(C) @derive(Copy)
-pub struct VolumeAttrs {
-    pub count: u16 = 5
-    pub reserved: u16 = 0
-    pub common: u32 = 0
-    pub volume: u32 = 0
-    pub rest: [u32; 3] = [0; 3]
-}
-
-pub shareable extern service Darwin {
-    fn uid() -> u32 = "getuid"
-    fn user_dir(key: i32, mut buf: [u8]) -> u64 = "confstr"
-    fn statfs(path: std.ffi.CStr, mut info: MountInfo) -> i32 = "statfs"
-    fn mounts(@ptr mut records: [MountInfo], size: i32, flags: i32) -> i32 = "getfsstat"
-    fn attributes(path: std.ffi.CStr, mut attrs: VolumeAttrs, mut buf: [u8], flags: u64) -> i32 = "getattrlist"
-    fn snapshots(fd: i32, mut attrs: VolumeAttrs, mut buf: [u8], flags: u32) -> i32 = "fs_snapshot_list"
-    fn directory(path: std.ffi.CStr, flags: i32, ...mode: u32) -> i32 = "open"
-    fn close(fd: i32) -> i32 = "close"
-    fn url(allocator: u64, path: [u8], directory: u8) -> u64 = "CFURLCreateFromFileSystemRepresentation"
-    fn key(allocator: u64, text: std.ffi.CStr, encoding: u32) -> u64 = "CFStringCreateWithCString"
-    fn property(url: u64, key: u64, mut result: u64, error: u64) -> u8 = "CFURLCopyResourcePropertyForKey"
-    fn number(number: u64, kind: i64, mut value: i64) -> u8 = "CFNumberGetValue"
-    fn release(object: u64) = "CFRelease"
-}
-
-// Take a single environment snapshot at launch. Unlike process-wide getenv,
-// reading this value on a worker never races a change to the environment.
+// Windows platform services. Paths use forward slashes internally because
+// Win32 accepts them and the chart/tree code keeps its compact path format.
 pub shareable service Home {
     fn path() -> str
 }
@@ -53,35 +10,47 @@ pub layer UserHome(move home: str): Home {
     fn path() -> str { home.clone() }
 }
 
-pub bundle Platform = { Darwin, TimeControl, Home, std.sys.Fs, std.sys.Clock, std.os.Libc }
+pub bundle Platform = { TimeControl, Home, std.sys.Fs, std.sys.Clock, std.os.Libc }
 
 pub fn home_path() -> str needs { Platform } { Home.path() }
 
+pub fn join_rel(base: str, rel: str) -> str {
+    let b = normalize_path(base)
+    let r = normalize_path(rel)
+    if r.is_empty() { return b }
+    if r.starts_with("/") || (r.len() >= 2 && r.byte(1) == ':') { return r }
+    if b.ends_with("/") { "${b}${r}" } else { "${b}/${r}" }
+}
+
+pub fn normalize_path(path: str) -> str {
+    let out = path.replace("\\", "/")
+    if out.starts_with("//?/") || out.starts_with("//./") {
+        return out[4..out.len()].clone()
+    }
+    out
+}
+
 pub fn canonical_path(path: str) -> Option<str> needs { Platform } {
-    if !(std.sys.Fs.exists(path) ?? false) { return .None }
-    let resolved = std.sys.Fs.resolve(path) ?? return .None
-    .Some(resolved)
+    let p = normalize_path(path)
+    if !(std.sys.Fs.exists(p) ?? false) { return .None }
+    let resolved = std.sys.Fs.resolve(p) ?? return .None
+    .Some(normalize_path(resolved))
 }
 
 pub fn owned_by_user(path: str) -> bool needs { Platform } {
-    let info = std.os.lstat(path) ?? return false
-    std.sys.stat_uid(info) == Darwin.uid()
+    let p = std.text.lower(normalize_path(path))
+    for root in ["c:/windows", "c:/program files", "c:/program files (x86)", "c:/programdata", "c:/system volume information", "c:/$$recycle.bin"] {
+        if p == root || (p.starts_with(root) && p.byte(root.len()) == '/') { return false }
+    }
+    true
 }
 
-pub fn nul_text(buf: [u8]) -> str {
-    let n = for i in 0..buf.len() {
-        if buf[i] == 0 { break i }
-    } else { buf.len() }
-    std.text.from_utf8_lossy(buf[0..n])
-}
-
-// The Chrome code-signing cache lives next to DARWIN_USER_DIR, not in TMPDIR.
 pub fn user_temp_dir() -> Option<str> needs { Platform } {
-    let buf: [u8; 1024] = [0; 1024]
-    let n = Darwin.user_dir(0x10000, mut buf)
-    if n == 0 || n > buf.len() { return .None }
-    let dir = canonical_path(nul_text(buf))?
-    .Some(std.path.parent(dir) ?? return .None)
+    let home = home_path()
+    if home.is_empty() { return .None }
+    let temp = join_rel(home, "AppData/Local/Temp")
+    if std.sys.Fs.exists(temp) ?? false { .Some(normalize_path(canonical_path(temp) ?? temp)) }
+    else { .None }
 }
 
 pub fn snapshot_date(created: i64) -> str needs { std.sys.Clock } {
@@ -90,4 +59,23 @@ pub fn snapshot_date(created: i64) -> str needs { std.sys.Clock } {
     let months: Vec<str> = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
     let text = "${d.day.to_u64()} ${months[d.month.to_u64() - 1]}"
     if d.year == year { text } else { "$text ${d.year}" }
+}
+
+pub fn powershell_exe() -> str {
+    "C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+}
+
+pub fn powershell_run(script: str) -> (bool, str) needs { Platform, std.sys.Process } {
+    let cmd = std.sys.command(powershell_exe())
+    std.sys.timeout(mut cmd, 60_000_000_000)
+    for arg in ["-NoProfile", "-NonInteractive", "-STA", "-Command", script.clone()] {
+        std.sys.arg(mut cmd, arg)
+    }
+    try {
+        let out = std.sys.Process.run_status(cmd)?
+        let ok = out.status is .Code { code: 0 }
+        if ok { (true, out.stdout.trim()) }
+        else if !out.stderr.trim().is_empty() { (false, out.stderr.trim()) }
+        else { (false, "PowerShell did not report a reason.") }
+    } catch { std.sys.IoError { .. } => (false, "PowerShell did not start.") }
 }

@@ -100,8 +100,8 @@ pub fn Bloodroot.selection_detail(a: Bloodroot, ix: u64, items: Suggestions) -> 
     if s.tree.nodes[ix].kind == .Other {
         let name = s.tree.nodes[ix].name
         if name == NOT_READABLE { return ("Not readable with current permissions", p.warn) }
-        if name == SNAPSHOTS_AND_UNREADABLE { return ("Held by APFS snapshots or not readable", p.warn) }
-        return ("Reported by APFS", p.dim)
+        if name == SNAPSHOTS_AND_UNREADABLE { return ("Held by system snapshots or not readable", p.warn) }
+        return ("Reported by the filesystem", p.dim)
     }
     if s.labels.of(s.tree, ix) is .Some(label) {
         return ("${label.title}  ·  ${safety_label(label.safety)}", safety_ink(p, label.safety))
@@ -143,7 +143,7 @@ pub fn Bloodroot.selection_bar(a: Bloodroot, mut v: ui.View<UiMsg>) {
         caption(mut v, "detail", 80.0 + offset, 42.0, available - offset, 22.0, detail, 13.0, ink != p.dim, ink, .Left)
         if open { button(mut v, "open", w - 233.0, 22.0, 88.0, 38.0, "Open  ↗", .Navigate(ix), p, p.base) }
         else if n.kind != .Other {
-            button(mut v, "reveal", w - 233.0, 22.0, 88.0, 38.0, "Finder  ↗", .Reveal(ix), p, p.base)
+            button(mut v, "reveal", w - 233.0, 22.0, 88.0, 38.0, "Explorer  ↗", .Reveal(ix), p, p.base)
         }
         button(mut v, "action", w - 136.0, 22.0, 108.0, 38.0, label, action, p, if added { p.base } else { p.button })
     }

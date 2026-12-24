@@ -216,7 +216,7 @@ pub fn Session.splice(mut s: Session, move read: FoldersRead, volumes: Option<St
     for issue in move read.unreadable {
         if !s.tree.unreadable.contains(issue) { s.tree.unreadable.push(move issue) }
     }
-    let changed = apply_changes(mut s.tree, move read.fresh)
+    let changed = apply_changes(s.tree, read.fresh)
     if volumes is .Some(current) { refresh_volume_slices(mut s.tree, current) }
     if changed == 0 && volumes.is_none() { return }
     if !s.tree.is_attached(s.focus) {

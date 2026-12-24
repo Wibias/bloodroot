@@ -1,0 +1,18 @@
+namespace bloodroot
+
+test "windows paths normalize to the app's forward-slash form" {
+    assert normalize_path("C:\\Users\\me\\AppData") == "C:/Users/me/AppData"
+    assert normalize_path("\\\\?\\C:\\Users\\me") == "C:/Users/me"
+    assert normalize_path("//./C:/Users/me") == "C:/Users/me"
+    assert join_rel("C:/Users/me", "AppData/Local") == "C:/Users/me/AppData/Local"
+    assert join_rel("C:/", "Users") == "C:/Users"
+    assert join_rel("C:/Users/me", "\\\\?\\D:\\other") == "D:/other"
+    assert powershell_exe().ends_with("/powershell.exe")
+}
+
+test "linked git file parsing accepts forward and backward separators" {
+    assert linked_gitdir("gitdir: C:\\repo\\.git\\worktrees\\side\n")
+    assert linked_gitdir("gitdir: C:/repo/.git/worktrees/side")
+    assert !linked_gitdir("gitdir: C:/repo/.git/modules/sub")
+    assert !linked_gitdir("gitdir: C:/repo/.git/worktrees/")
+}

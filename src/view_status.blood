@@ -36,13 +36,13 @@ pub fn Bloodroot.start_page(a: Bloodroot, mut v: ui.View<UiMsg>) {
             for i in 0..a.disks.len() { disk_card(mut v, a.disks[i], i, w, p) }
             v.stack("actions", ui.Box.fixed(w, 62.0)) { mut v =>
                 if !a.home.is_empty() { button(mut v, "home", w / 2.0 - 172.0, 10.0, 156.0, 37.0, "Scan Home Folder", .Home, p, p.base) }
-                button(mut v, "open", if a.home.is_empty() { (w - 178.0) / 2.0 } else { w / 2.0 }, 10.0, 178.0, 37.0, "Open folder…    ⌘O", .Open, p, p.base)
+                button(mut v, "open", if a.home.is_empty() { (w - 178.0) / 2.0 } else { w / 2.0 }, 10.0, 178.0, 37.0, "Open folder…    Ctrl+O", .Open, p, p.base)
             }
             if show_tip {
                 v.stack("privacy", ui.Box.fixed(w, 62.0)) { mut v =>
-                    caption(mut v, "note", 0.0, 0.0, w, 24.0, "Full Disk Access lets Bloodroot include protected folders like Mail and Messages.", 13.0, false, p.dim, .Center)
+                    caption(mut v, "note", 0.0, 0.0, w, 24.0, "Bloodroot reads only the folders you choose and never changes files while scanning.", 13.0, false, p.dim, .Center)
                     hot_area(mut v, "settings", w / 2.0 - 118.0, 28.0, 236.0, 28.0, p.base, p.hover, .Settings)
-                    caption(mut v, "link", 0.0, 28.0, w, 28.0, "Open Privacy & Security  ↗", 13.0, true, p.accent, .Center)
+                    caption(mut v, "link", 0.0, 28.0, w, 28.0, "Windows privacy settings  ↗", 13.0, true, p.accent, .Center)
                 }
             }
         }

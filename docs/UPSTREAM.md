@@ -10,11 +10,16 @@ Both upstream copyright notices are kept in the root LICENSE file.
 - Base version: 0.7.0
 - Base commit: 128c4cb317525ba689d3272bafe36d0164d01177
 
-Petal supplies the main application architecture: the Blood + Metal desktop
-UI, live and incremental scanning, APFS allocation and clone accounting, exact
-deletion estimates, snapshots and purgeable space, the Orbit/Split/Outline
-layouts, sunburst/icicle/treemap projections, search, Collector, Trash safety,
-administrator helper, path classifier, CLI and JSON schema.
+Petal supplies the application structure and visual language: Orbit/Split/Outline,
+sunburst/icicle/treemap projections, Collector and cleanup workflow, findings
+model, path classifier, CLI JSON conventions and the Blood UI architecture.
+
+For this Windows-first release, the macOS-specific Petal modules (AppKit/Objective-C
+menus, Darwin/APFS scanning, snapshot and administrator helper code, macOS
+packaging and tests) were moved unchanged into `legacy/macos/`. That directory is
+reference material and is not compiled by the root package. The Windows scanner
+in `src/win_scan.blood` and platform services in `src/platform.blood` replace the
+Darwin-backed layer.
 
 ## Leech — transferred capabilities
 
@@ -40,13 +45,9 @@ Not transferred in this initial slice:
 - Leech's per-worktree review card in the desktop UI; the review engine is
   available through `bloodroot worktrees` and its summary appears in Findings.
 
-## Performance notes
+## Asset and benchmark note
 
-`docs/PERFORMANCE.md` is retained from Petal and records historical Petal scanner benchmarks, not Bloodroot 0.1.0 measurements.
-
-## Asset note
-
-The app icon has been redrawn as a crimson Bloodroot sunburst. The existing
-screenshots/video under `docs/` are retained from the Petal base for provenance
-and reference; replace them after a macOS capture pass so the public
-presentation matches the Bloodroot name.
+The app icon is a Bloodroot-specific crimson sunburst. `docs/bloodroot-windows.png`
+is a Windows capture of the current port. The other screenshots/video under
+`docs/` are retained from Petal for provenance. `docs/PERFORMANCE.md` records
+historical Petal scanner benchmarks and does not measure Bloodroot 0.1.0.

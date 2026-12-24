@@ -1,90 +1,42 @@
 namespace bloodroot
 
-// File names are data. Finder gets a fixed AppleScript with literal, escaped
-// POSIX paths on stdin. Never interpolate a path into a shell command.
-priv fn finder_script(paths: Vec<str>) -> str {
-    let items: Vec<str> = []
+pub bundle DialogServices = { std.sys.Process }
+
+priv fn ps_literal(text: str) -> str {
+    let body = text.replace("'", "''")
+    "'${body}'"
+}
+
+priv fn recycle_script(path: str) -> str {
+    let p = ps_literal(normalize_path(path))
+    "Add-Type -AssemblyName Microsoft.VisualBasic; if ([System.IO.Directory]::Exists($p)) { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($p, 'OnlyErrorDialogs', 'SendToRecycleBin') } elseif ([System.IO.File]::Exists($p)) { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($p, 'OnlyErrorDialogs', 'SendToRecycleBin') } else { exit 3 }"
+}
+
+pub fn confirm_action(title: str, detail: str, _action: str) -> bool needs { Platform, std.sys.Process } {
+    let script = "Add-Type -AssemblyName System.Windows.Forms; if ([System.Windows.Forms.MessageBox]::Show(${ps_literal(detail)}, ${ps_literal(title)}, 'YesNo', 'Warning', 'Button2') -eq 'Yes') { exit 0 } else { exit 1 }"
+    powershell_run(script).0
+}
+
+pub fn trash_via_manager(path: str) -> bool needs { Platform, std.sys.Process } {
+    powershell_run(recycle_script(path)).0
+}
+
+pub fn via_finder(paths: Vec<str>) -> str needs { Platform, std.sys.Process } {
     for path in paths {
-        let escaped = path.replace("\\", "\\\\").replace("\"", "\\\"")
-        items.push("POSIX file \"$escaped\"")
-    }
-    let list = std.text.join(items, ", ")
-    "tell application \"Finder\" to delete { $list }"
-}
-
-priv fn via_finder(paths: Vec<str>) -> str needs { std.sys.Process } {
-    let cmd = std.sys.command("/usr/bin/osascript")
-    let child = std.sys.spawn_stdin(cmd) ?? return "Couldn’t start Finder automation."
-    let written = try child.write_all(finder_script(paths))
-    let out = std.sys.PipeChild.close(move child) ?? return "Couldn’t get a reply from Finder."
-    if written.is_ok() && out.status == .Code(0) { return "" }
-    if out.stderr.trim().is_empty() { return "Finder could not move the selection." }
-    out.stderr.trim()
-}
-
-pub bundle DialogServices = { AppKit, objc.AutoreleasePool, objc.Runtime, objc.ObjcArc }
-
-// Cancel is the default button. An ordinary Return should never authorize a move.
-priv fn confirm_action(title: str, detail: str, action: str) -> bool needs { DialogServices } {
-    provide { std.mem.Arena } {
-        let a = std.ffi.CStr.from_str(title) ?? return false
-        let b = std.ffi.CStr.from_str(detail) ?? return false
-        let c = std.ffi.CStr.from_str(action) ?? return false
-        let alert = AppKit.create(AppKit.alert_class(), selector(c"new"))
-        defer objc.release(move alert)
-        objc.with_id(alert) { box =>
-            let cls = AppKit.string_class()
-            let heading = AppKit.string(cls, selector(c"stringWithUTF8String:"), a)
-            defer objc.end_autoreleased(move heading)
-            let body = AppKit.string(cls, selector(c"stringWithUTF8String:"), b)
-            defer objc.end_autoreleased(move body)
-            let cancel = AppKit.string(cls, selector(c"stringWithUTF8String:"), c"Cancel")
-            defer objc.end_autoreleased(move cancel)
-            let label = AppKit.string(cls, selector(c"stringWithUTF8String:"), c)
-            defer objc.end_autoreleased(move label)
-            AppKit.send_object(box, selector(c"setMessageText:"), heading)
-            AppKit.send_object(box, selector(c"setInformativeText:"), body)
-            let first = AppKit.button(box, selector(c"addButtonWithTitle:"), cancel)
-            defer objc.end_autoreleased(move first)
-            let second = AppKit.button(box, selector(c"addButtonWithTitle:"), label)
-            defer objc.end_autoreleased(move second)
-            AppKit.run(box, selector(c"runModal")) == 1001
+        let (ok, message) = powershell_run(recycle_script(path))
+        if !ok {
+            let clean = message.trim()
+            if clean.is_empty() { return "Couldn't move $path to the Recycle Bin." }
+            return clean
         }
     }
+    ""
 }
 
-priv fn trash_via_manager(path: str) -> bool needs { DialogServices } {
-    provide { std.mem.Arena } {
-        let c = std.ffi.CStr.from_str(path) ?? return false
-        let name = AppKit.string(AppKit.string_class(), selector(c"stringWithUTF8String:"), c)
-        defer objc.end_autoreleased(move name)
-        let url = AppKit.file_url(AppKit.url_class(), selector(c"fileURLWithPath:"), name)
-        defer objc.end_autoreleased(move url)
-        let manager = AppKit.singleton(AppKit.file_class(), selector(c"defaultManager"))
-        defer objc.end_autoreleased(move manager)
-        AppKit.trash(manager, selector(c"trashItemAtURL:resultingItemURL:error:"), url, 0, 0)
-    }
-}
-
-// Finder can succeed for a prefix of the request. Only ENOENT proves an item
-// has gone. Keep inaccessible items in the Collector and surface the failure.
-priv fn still_there(path: str) -> Result<bool, str> needs { std.sys.Fs } {
-    let _ = std.sys.Fs.lstat(path) catch {
+pub fn still_there(path: str) -> Result<bool, str> needs { Platform } {
+    let present = std.sys.Fs.exists(normalize_path(path)) catch {
         std.sys.IoError { kind: .NotFound, .. } => return .Ok(false)
         std.sys.IoError { kind, .. } => return .Err("$path: $kind")
     }
-    .Ok(true)
-}
-
-test "Finder literals quote backslashes and double quotes" {
-    assert finder_script(["/a/plain", "/b/say \"hi\"\\now"]) ==
-        "tell application \"Finder\" to delete { POSIX file \"/a/plain\", POSIX file \"/b/say \\\"hi\\\"\\\\now\" }"
-}
-
-test "missing files are distinguished from items still awaiting Trash" {
-    provide { std.sys.MemFs } {
-        std.sys.write_text("/here", "test")?
-        assert still_there("/here") == .Ok(true)
-        assert still_there("/gone") == .Ok(false)
-    }
+    .Ok(present)
 }

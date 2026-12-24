@@ -159,7 +159,7 @@ pub fn Session.trash_path(s: Session, ix: u64) -> Option<str> needs { Platform }
     let expected = if s.root == "/" { path.clone() } else {
         let tail = path[s.tree.root_path.len()..path.len()]
         if tail.is_empty() { s.resolved_root.clone() }
-        else { std.path.join(s.resolved_root, tail[1..tail.len()].clone()) }
+        else { join_rel(s.resolved_root, tail[1..tail.len()].clone()) }
     }
     if canonical_path(path)? != expected || path_in_bundle(expected) { return .None }
     .Some(std.path.join(expected, s.tree.nodes[ix].name))
@@ -184,17 +184,17 @@ pub fn Session.trash_collector(mut s: Session) needs { Platform, DialogServices 
         else { "${format_count(s.collector.len())} items" }
     let amount = if s.collector_frees is .Some(n) { format_size(n) }
         else { "up to ${format_size(s.collected_size())} (still checking shared blocks)" }
-    let detail = "Emptying the Trash will free $amount. You can put items back in Finder before then."
-    if confirm_action("Move $what to the Trash?", detail, "Move to Trash") {
+    let detail = "Emptying the Recycle Bin will free $amount. You can restore items from the Recycle Bin before then."
+    if confirm_action("Move $what to the Recycle Bin?", detail, "Move to Recycle Bin") {
         s.trashing = true
         s.trash_due = true
     }
 }
 
-priv fn trash_remaining(path: str, finder_error: str) -> str needs { std.sys.Fs, DialogServices } {
+priv fn trash_remaining(path: str, finder_error: str) -> str needs { Platform, DialogServices } {
     match still_there(path) {
         .Ok(false) => ""
-        .Ok(true) => if trash_via_manager(path) { "" } else { "Finder and macOS couldn’t move $path. $finder_error" }
+        .Ok(true) => if trash_via_manager(path) { "" } else { "Windows couldn’t move $path to the Recycle Bin. $finder_error" }
         .Err(error) => error.clone()
     }
 }
@@ -223,7 +223,7 @@ pub fn Session.trash_result(mut s: Session, finder_error: str) needs { Platform,
     s.selection_changed()
     s.rebuild_findings()
     s.revision += 1
-    s.notice = if !reason.is_empty() { "Couldn’t move to Trash: $reason" }
-        else if moved == 1 { "Moved 1 item to the Trash." }
-        else { "Moved $moved items to the Trash." }
+    s.notice = if !reason.is_empty() { "Couldn’t move to the Recycle Bin: $reason" }
+        else if moved == 1 { "Moved 1 item to the Recycle Bin." }
+        else { "Moved $moved items to the Recycle Bin." }
 }

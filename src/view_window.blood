@@ -21,26 +21,26 @@ priv fn tip(mut v: ui.View<UiMsg>, id: Tooltip) { attach_tip(mut v, id, false) }
 
 priv fn tip_text(id: Tooltip) -> str {
     match id {
-        .Sunburst => "Sunburst · rings around the folder (⌥⌘1)"
-        .Icicle => "Icicle · rows falling from the folder (⌥⌘2)"
-        .Treemap => "Treemap · boxes sized by space (⌥⌘3)"
-        .Sidebar => "Toggle sidebar (⌃⌘S)"
-        .Back => "Back (⌘[)"
-        .Forward => "Forward (⌘])"
-        .Search => "Search this scan (⌘F)"
+        .Sunburst => "Sunburst · rings around the folder (Ctrl+Alt+1)"
+        .Icicle => "Icicle · rows falling from the folder (Ctrl+Alt+2)"
+        .Treemap => "Treemap · boxes sized by space (Ctrl+Alt+3)"
+        .Sidebar => "Toggle sidebar (Ctrl+Shift+S)"
+        .Back => "Back (Ctrl+[)"
+        .Forward => "Forward (Ctrl+])"
+        .Search => "Search this scan (Ctrl+F)"
         .Theme => "Switch between light and dark"
         .Info => "Scan details and disk access"
-        .Details => "Show details (⌘I)"
-        .Orbit => "Orbit (⌘1)"
-        .Split => "Split (⌘2)"
-        .Outline => "Outline (⌘3)"
+        .Details => "Show details (Ctrl+I)"
+        .Orbit => "Orbit (Ctrl+1)"
+        .Split => "Split (Ctrl+2)"
+        .Outline => "Outline (Ctrl+3)"
         .Open => "Open folder (Return)"
         .Close => "Close (Esc)"
-        .Picker => "Choose a folder to scan (⌘O)"
-        .Up => "Enclosing Folder (⌘↑)"
-        .Rescan => "Scan this folder again (⌘R)"
-        .Disks => "Back to the list of disks (⇧⌘D)"
-        .Reveal => "Reveal in Finder"
+        .Picker => "Choose a folder to scan (Ctrl+O)"
+        .Up => "Enclosing folder (Ctrl+Up)"
+        .Rescan => "Scan this folder again (Ctrl+R)"
+        .Disks => "Back to the list of disks (Ctrl+Shift+D)"
+        .Reveal => "Reveal in File Explorer"
         .Path => "Copy Path"
         .Add => "Add to Collector"
         .Remove => "Remove from Collector"
@@ -299,6 +299,5 @@ pub fn Bloodroot.draw_window(a: Bloodroot, mut v: ui.View<UiMsg>) {
             let width = v.measure_text(label, font(13.0, true)) + 28.0
             overlay_label(mut v, "tooltip", std.num.min(x + 10.0, w - width - 8.0), std.num.min(y + 18.0, h - 36.0), width, label, .Idle)
         } else { a.map_hint(mut v) }
-        if a.capture { decorate_frame(mut v, a.cursor, a.now) }
     }
 }

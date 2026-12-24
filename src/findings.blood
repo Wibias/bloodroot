@@ -112,7 +112,9 @@ pub struct Early {
 }
 
 priv fn at_or_under(path: str, base: str) -> bool {
-    path == base || (path.starts_with(base) && (base.ends_with("/") || path.byte(base.len()) == '/'))
+    let p = std.text.lower(path)
+    let b = std.text.lower(base)
+    p == b || (p.starts_with(b) && (b.ends_with("/") || p.byte(b.len()) == '/'))
 }
 
 /// Count nested locations (e.g. Homebrew in App caches) only once.
@@ -162,10 +164,11 @@ pub struct Bases {
 }
 
 priv fn in_scan(root: str, path: str) -> Option<str> needs { Platform } {
-    if !path.starts_with("/") { return .None }
-    if at_or_under(path, root) { return .Some(path.clone()) }
-    let mapped = std.path.join(root, path[1..path.len()].clone())
-    if canonical_path(mapped).is_some() { return .Some(mapped) }
+    let p = normalize_path(path)
+    let r = normalize_path(root)
+    let absolute = p.starts_with("/") || (p.len() >= 2 && p.byte(1) == ':')
+    if !absolute { return .None }
+    if at_or_under(p, r) { return .Some(p) }
     .None
 }
 
@@ -182,11 +185,7 @@ pub fn Bases.for_root(root: str) -> Bases needs { Platform } {
 }
 
 priv fn bases_with_home(root: str, home: str) -> Bases needs { Platform } {
-    let paths: Vec<str> = ["/Applications", "/System", "/Library"]
-    if !home.is_empty() {
-        paths.push(std.path.join(home, "Applications"))
-        paths.push(std.path.join(home, "Library"))
-    }
+    let paths: Vec<str> = ["C:/Windows", "C:/Program Files", "C:/Program Files (x86)", "C:/ProgramData"]
     let visible = visible_root(root)
     if path_in_bundle(visible) { return Bases {} }
     let bases = Bases { home: in_scan(root, home) }
@@ -205,7 +204,7 @@ priv fn bases_with_home(root: str, home: str) -> Bases needs { Platform } {
 pub fn Bases.locate(b: Bases, category: Category) -> Option<str> {
     let base = match category.base { .Home => b.home.clone(), .UserTemp => b.user_temp.clone() }
     let .Some(path) = base else { return .None }
-    .Some(std.path.join(path, category.path))
+    .Some(join_rel(path, category.path))
 }
 
 priv fn off_limits(bases: Bases, path: str) -> bool {
@@ -242,7 +241,9 @@ pub fn is_inside_bundle(tree: Tree, ix: u64) -> bool {
 }
 
 priv fn excluded_area(name: str) -> bool {
-    name.starts_with(".") || name == "Library" || name == "Applications" || is_bundle(name)
+    name.starts_with(".") || name == "Library" || name == "Applications" || name == "Windows"
+        || name == "Program Files" || name == "Program Files (x86)" || name == "ProgramData"
+        || name == "System Volume Information" || is_bundle(name)
 }
 
 priv fn project_root_allowed(tree: Tree, bases: Bases) -> bool needs { Platform } {

@@ -18,16 +18,6 @@ Lock {
       path: "pkg/motion"
     }
     LockedDep {
-      name: "objc"
-      url: "https://github.com/anomalyco/blood.git"
-      version: "0.1.0"
-      ref: "refs/tags/v0.0.21"
-      commit: "37743b769c9addf5c6ed0357caede6d6e8979992"
-      hash: "blake3:9f8e7f918dbb615251dd5bb8f165d82ffb7492c7c6e02a16a8bd43fad2d0d489"
-      path: "pkg/objc"
-      allow_ffi: true
-    }
-    LockedDep {
       name: "ui"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
@@ -46,16 +36,6 @@ Lock {
       commit: "37743b769c9addf5c6ed0357caede6d6e8979992"
       hash: "blake3:becf2daec2b004e53ab3c192eceb6ccd186e99515ea31cfb2519bf11d78dea8c"
       path: "pkg/ui/authority"
-    }
-    LockedDep {
-      name: "ui.desktop"
-      url: "https://github.com/anomalyco/blood.git"
-      version: "0.1.0"
-      ref: "refs/tags/v0.0.21"
-      commit: "37743b769c9addf5c6ed0357caede6d6e8979992"
-      hash: "blake3:c74a918528898863b0671ac7ab470b7f3ba3f426d1c44539a01eabdd112fffd3"
-      path: "pkg/ui/desktop"
-      allow_ffi: true
     }
     LockedDep {
       name: "ui.doc"

@@ -23,7 +23,7 @@ priv fn Bloodroot.details(a: Bloodroot, mut v: ui.View<UiMsg>, ix: u64, w: f32) 
     let detail = if virtual { "Volume accounting" } else { fit_path(mut v, a.shorten(s.shown_path(ix)), w - 108.0) }
     caption(mut v, "path", 82.0, 94.0, w - 106.0, 23.0, detail, 12.0, false, p.dim, .Left)
     caption(mut v, "summary", 24.0, 163.0, w - 48.0, 24.0, label, 14.0, true, ink, .Left)
-    let note = if virtual { "Open scan details to check permissions and APFS snapshots." }
+    let note = if virtual { "Open scan details to check permissions and unreadable folders." }
         else if ix == 0 { "Bloodroot keeps the scan root in place. Choose a file or folder inside it to collect." }
         else if is_inside_bundle(s.tree, ix) { "Part of an app. Collect the whole app to avoid breaking it." }
         else if s.labels.of(s.tree, ix) is .Some(l) {
@@ -39,7 +39,7 @@ priv fn Bloodroot.details(a: Bloodroot, mut v: ui.View<UiMsg>, ix: u64, w: f32) 
         return
     }
     button(mut v, "copy", 24.0, 270.0, 100.0, 36.0, "Copy path", .CopyPath(ix), p, p.base)
-    button(mut v, "reveal", 132.0, 270.0, 130.0, 36.0, "Show in Finder", .Reveal(ix), p, p.base)
+    button(mut v, "reveal", 132.0, 270.0, 130.0, 36.0, "Show in Explorer", .Reveal(ix), p, p.base)
     if !items.indices.is_empty() {
         button(mut v, "review", 270.0, 270.0, 99.0, 36.0, "Review", .Review(ix, .None, .None), p, p.base)
     }
@@ -65,33 +65,15 @@ priv fn Bloodroot.scan_info(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32) {
     if a.unreadable_size > 0 { cloud.push(" (${format_size(a.unreadable_size)})") }
     if t.purgeable is .Some(bytes) { cloud.push("   ·   ${format_size(bytes)} purgeable") }
     caption(mut v, "volume", 24.0, 109.0, room, 20.0, cloud, 13.0, false, p.dim, .Left)
-    let live = if s.out_of_date { "Folder monitoring is incomplete. Rescan to refresh." } else { "Watching for changes in this scan." }
+    let live = if s.out_of_date { "Folder monitoring is incomplete. Rescan to refresh." } else { "Rescan to refresh changes in this scan." }
     caption(mut v, "watch", 24.0, 132.0, room, 20.0, live, 13.0, false, if s.out_of_date { p.warn } else { p.dim }, .Left)
-    let missing = a.access == .Missing || a.access == .Dismissed
-    let admin = !missing && !t.unreadable.is_empty() && !s.admin_done
-    let heading = if missing { "Full Disk Access" } else if admin { "Protected folders" } else { "Full Disk Access is on" }
-    caption(mut v, "access", 24.0, 179.0, room, 25.0, heading, 16.0, true, p.text, .Left)
-    let explanation = if missing { "To include Mail, Messages and other private folders, turn on Bloodroot in System Settings. Add Bloodroot with the + button if needed." }
-        else if admin { "${format_count(t.unreadable.len())} folders could not be read. You can ask macOS to read them as an administrator." }
-        else if a.access == .Changed { "Rescan to include previously private folders." }
-        else { "Some folders may still be restricted by macOS." }
+    caption(mut v, "access", 24.0, 179.0, room, 25.0, "Windows permissions", 16.0, true, p.text, .Left)
+    let explanation = if t.unreadable.is_empty() { "Every scanned folder was readable." }
+        else { "${format_count(t.unreadable.len())} folders could not be read. Choose another folder or check its permissions in Windows." }
     paragraph(mut v, explanation, 24.0, 207.0, room, 2, p)
-    if missing {
-        button(mut v, "settings", 24.0, 256.0, 152.0, 34.0, "Open Settings…", .Settings, p, p.button)
-        if a.access == .Missing { button(mut v, "later", 185.0, 256.0, 108.0, 34.0, "Not now", .HideAccess, p, p.base) }
-    } else if admin {
-        button(mut v, "admin", 24.0, 256.0, 208.0, 34.0, if s.admin_reading { "Reading…" } else { "Read as administrator…" },
-            if s.admin_reading { .Idle } else { .Admin }, p, p.button)
-        if !a.hide_admin { button(mut v, "later", 242.0, 256.0, 106.0, 34.0, "Not now", .HideAdmin, p, p.base) }
-    } else { button(mut v, "rescan", 24.0, 256.0, 110.0, 34.0, "Rescan", .Rescan, p, p.base) }
-    let title = if t.snapshots.is_empty() { "APFS snapshots" } else { "APFS snapshots (${t.snapshots.len()})" }
-    caption(mut v, "apfs", 24.0, 320.0, room, 25.0, title, 16.0, true, p.text, .Left)
-    let summary = if t.snapshots.is_empty() { "No local snapshots reported by this scan." } else { a.snapshot_summary.clone() }
-    caption(mut v, "summary", 24.0, 347.0, room, 22.0, summary, 13.0, false, p.dim, .Left)
-    if a.time_machine {
-        button(mut v, "delete", 24.0, 380.0, 255.0, 35.0, if s.deleting_snapshots { "Deleting…" } else { "Delete Time Machine snapshots…" },
-            if s.deleting_snapshots { .Idle } else { .DeleteSnapshots }, p, p.base)
-    }
+    button(mut v, "rescan", 24.0, 256.0, 110.0, 34.0, "Rescan", .Rescan, p, p.base)
+    caption(mut v, "fs-info", 24.0, 320.0, room, 25.0, "Windows file sizes", 16.0, true, p.text, .Left)
+    caption(mut v, "summary", 24.0, 347.0, room, 22.0, "Sizes are logical file sizes; Recycle Bin emptying is handled by Windows.", 13.0, false, p.dim, .Left)
 }
 
 priv fn Bloodroot.path_panel(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, h: f32) {
@@ -195,7 +177,7 @@ pub fn Bloodroot.panel(a: Bloodroot, mut v: ui.View<UiMsg>) {
                             }
                         }
                     }
-                    button(mut v, "open", w - 200.0, h - 60.0, 176.0, 36.0, "Open folder…    ⌘O", .Open, p, p.base)
+                    button(mut v, "open", w - 200.0, h - 60.0, 176.0, 36.0, "Open folder…    Ctrl+O", .Open, p, p.base)
                     button(mut v, "home", 24.0, h - 60.0, 142.0, 36.0, "Home folder", .Home, p, p.base)
                 }
                 .Search => a.search_panel(mut v, w, h)

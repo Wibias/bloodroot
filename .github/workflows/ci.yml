@@ -9,37 +9,45 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    runs-on: macos-15
+  windows:
+    runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v6
-      - name: Install the pinned Blood compiler and standard library
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Install the pinned Blood compiler
+        shell: pwsh
         run: |
-          test "$(uname -m)" = arm64
-          version=$(awk -F'"' '/^[[:space:]]*toolchain:/ {print $2; exit}' package.blood)
-          archive="blood-$version-macos-arm64.tar.gz"
-          # SHA-256 from the immutable v0.0.21 release. Update with the toolchain pin.
-          checksum=6e9ab48ee402bbec2d22ac5fcf414ab01d2fe5faec5a52c6204df1d299245f5a
-          cd "$RUNNER_TEMP"
-          curl -fsSL --retry 3 "https://github.com/anomalyco/blood/releases/download/v$version/$archive" -o "$archive"
-          echo "$checksum  $archive" | shasum -a 256 -c -
-          mkdir blood
-          tar -xzf "$archive" -C blood
-          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
-      - name: Fetch locked packages and check Bloodroot
+          $version = (Select-String -Path package.blood -Pattern 'toolchain:\s*"([^"]+)"').Matches[0].Groups[1].Value
+          $archive = "blood-$version-windows-x86_64.zip"
+          $url = "https://github.com/anomalyco/blood/releases/download/v$version/$archive"
+          $dest = Join-Path $env:RUNNER_TEMP $archive
+          Invoke-WebRequest -Uri $url -OutFile $dest
+          $hash = (Get-FileHash $dest -Algorithm SHA256).Hash.ToLowerInvariant()
+          $expected = '14a9f40f751ad9c623b910f37febeb1b6077b25432b237b0650890751e27f664'
+          if ($hash -ne $expected) { throw "Blood archive checksum mismatch: $hash" }
+          $dir = Join-Path $env:RUNNER_TEMP 'blood'
+          Expand-Archive -Path $dest -DestinationPath $dir -Force
+          $exe = Get-ChildItem -Path $dir -Recurse -Filter blood.exe | Select-Object -First 1
+          if (-not $exe) { throw 'blood.exe missing from archive' }
+          $exe.Directory.FullName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Check, test and build on Windows
+        shell: pwsh
         run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw 'Visual Studio C++ Build Tools not found' }
+          $devCmd = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
+          cmd /c "call `"$devCmd`" -arch=x64 -host_arch=x64 >nul && set" | ForEach-Object {
+            if ($_ -match '^([^=]+)=(.*)$') { Set-Item -Path ("Env:" + $matches[1]) -Value $matches[2] }
+          }
+          $env:BLOOD_CC = if (Test-Path 'C:\Program Files\LLVM\bin\clang.exe') {
+            'C:\Program Files\LLVM\bin\clang.exe'
+          } else { (Get-Command clang.exe).Source }
           node scripts/sync-version.mjs --check
           blood --version
           blood pkg fetch
-          blood check src tools
-          blood lint src tools
-      - name: Test the app, scanner and trainer
-        run: |
-          blood test --release
-          blood run --release bloodroot.trainer.main -- eval
-      - name: Build and verify an ad hoc release bundle
-        env:
-          BLOODROOT_BUILD_NUMBER: ${{ github.run_number }}
-        run: |
-          scripts/bundle.sh --dmg
-          scripts/verify-dmg.sh dist/Bloodroot.dmg
+          blood check src
+          blood lint src
+          blood test
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          blood build bloodroot.main -o dist/bloodroot.exe
+          & .\dist\bloodroot.exe --version

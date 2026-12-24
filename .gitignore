@@ -1,8 +1,10 @@
-bench/bloodroot-*
 dist/
-.DS_Store
+.blood/
+*.exe
+*.obj
+*.pdb
+*.log
 node_modules/
 __pycache__/
 *.pyc
-.blood/
-/bloodroot
+.DS_Store

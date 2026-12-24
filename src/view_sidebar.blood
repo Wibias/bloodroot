@@ -9,8 +9,7 @@ pub fn Bloodroot.access_card(a: Bloodroot) -> bool {
 }
 
 pub fn Bloodroot.admin_card(a: Bloodroot) -> bool {
-    a.results() && a.session.focus == 0 && a.access == .Granted && !a.hide_admin
-        && !a.session.admin_done && !a.session.tree.unreadable.is_empty()
+    false
 }
 
 // Resolve a Home shortcut against the mounted Data volume without rescanning.

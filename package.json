@@ -2,12 +2,5 @@
   "name": "bloodroot",
   "version": "0.1.0",
   "private": true,
-  "description": "Release notes and version management for the Bloodroot macOS app.",
-  "scripts": {
-    "changeset": "changeset",
-    "version": "changeset version && node scripts/sync-version.mjs"
-  },
-  "devDependencies": {
-    "@changesets/cli": "^3.0.3"
-  }
+  "description": "A native Windows disk-space explorer written in Blood."
 }

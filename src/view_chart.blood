@@ -27,8 +27,8 @@ pub fn Bloodroot.chart_labels(a: Bloodroot) -> (str, Vec<str>) {
                         .Dir => file_count(n.items)
                         .File => "file"
                         .Other if n.name == NOT_READABLE => "not readable without more access"
-                        .Other if n.name == SNAPSHOTS_AND_UNREADABLE => "held by APFS snapshots, or not readable"
-                        .Other => "exact, from APFS"
+                        .Other if n.name == SNAPSHOTS_AND_UNREADABLE => "held by system snapshots, or not readable"
+                        .Other => "reported by the filesystem"
                     }
                     let lines: Vec<str> = [format_size(n.size), detail]
                     if n.kind != .Other {

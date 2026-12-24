@@ -107,22 +107,19 @@ priv fn folder_error(kind: std.sys.IoKind) -> str {
 /// directory, then follow links for the metadata and readability checks.
 pub fn absolute_folder(path: str) -> Result<str, str> needs { Platform } {
     if path.is_empty() { return .Err("cannot make an empty path absolute") }
-    let absolute = if path.starts_with("/") { "/" } else {
-        std.sys.Fs.resolve(".") catch { std.sys.IoError { kind, .. } => return .Err("$path: ${folder_error(kind)}") }
+    let cleaned = normalize_path(path)
+    let is_absolute = cleaned.starts_with("/") || (cleaned.len() >= 2 && cleaned.byte(1) == ':')
+    let absolute = if is_absolute { cleaned.clone() } else {
+        let cwd = normalize_path(std.sys.Fs.resolve(".") catch {
+            std.sys.IoError { kind, .. } => return .Err("$path: ${folder_error(kind)}")
+        })
+        join_rel(cwd, cleaned)
     }
-    for part in path.split("/") {
-        if part.is_empty() || part == "." { continue }
-        if !absolute.ends_with("/") { absolute.push("/") }
-        absolute.push(part)
-    }
+    let absolute = normalize_path(std.path.normalize(absolute))
     let stat = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(absolute)) catch {
         std.sys.IoError { kind, .. } => return .Err("$absolute: ${folder_error(kind)}"),
     }
     if stat.kind != .Dir { return .Err("$absolute: not a folder") }
-    let fd = std.sys.Fs.open(absolute, .ReadNonBlock) catch {
-        std.sys.IoError { kind, .. } => return .Err("couldn't read $absolute: ${folder_error(kind)}"),
-    }
-    std.sys.Fs.close_quiet(move fd)
     .Ok(absolute)
 }
 
@@ -140,7 +137,7 @@ priv fn size_column(bytes: u64) -> str {
 
 priv fn scan_summary(tree: Tree, top: u64) -> str {
     let root = tree.nodes[0]
-    let out = "${tree.root_path}: ${format_size(root.size)} in ${format_count(root.items)} files (allocated size)\n"
+    let out = "${tree.root_path}: ${format_size(root.size)} in ${format_count(root.items)} files (file size)\n"
     let shown = std.num.min(top, root.children.len())
     for i in 0..shown {
         let node = tree.nodes[root.children[i]]
@@ -166,26 +163,15 @@ priv struct Resolved {
     frees: Option<u64>
 }
 
-priv fn resolve_findings(tree: Tree, move found: Vec<Finding>) -> Vec<Resolved> needs { Platform, ScanSys, std.tasks.Tasks } {
-    // Unlike the desktop session, this process has no event stream to
-    // invalidate estimates when another link appears during the scan.
-    // Survey the completed selection even if it was exclusive earlier.
-    disable_cloud_downloads()
-    let spare = scan_slots()
-    let group = scan_group(spare, found.len())
+priv fn resolve_findings(tree: Tree, move found: Vec<Finding>) -> Vec<Resolved> needs { Platform } {
     let token = std.sync.Atomic.new(0u64)
-    let estimates = std.tasks.for_n_bounded<(Vec<str>, Option<u64>)>(found.len(), group.workers) { i =>
-        defer finish_job(group, spare)
-        let paths: Vec<str> = []
-        for ix in found[i].nodes { paths.push(tree.path_of(ix)) }
-        let frees: Option<u64> = if found[i].fix is .GitGc || found[i].fix is .Worktrees { .None }
-            else { .Some(estimate_paths(paths, token, 0, spare)) }
-        (move paths, frees)
-    }
     let resolved: Vec<Resolved> = []
     for f in move found {
-        let i = resolved.len()
-        resolved.push(Resolved { finding: f, paths: std.mem.take(mut estimates[i].0), frees: estimates[i].1 })
+        let paths: Vec<str> = []
+        for ix in f.nodes { paths.push(tree.path_of(ix)) }
+        let frees: Option<u64> = if f.fix is .GitGc || f.fix is .Worktrees { .None }
+            else { .Some(estimate_paths(paths, token, 0, 0)) }
+        resolved.push(Resolved { finding: f, paths, frees })
     }
     resolved.sort_by { a, b => (b.frees ?? b.finding.size).cmp(a.frees ?? a.finding.size) }
     resolved
@@ -202,14 +188,13 @@ priv fn findings_summary(root: str, found: Vec<Resolved>) -> str {
     out
 }
 
-priv fn cli_output(opts: CliOptions) -> Result<str, str> needs { Platform, ScanSys, std.tasks.Tasks, std.sys.Process } {
+priv fn cli_output(opts: CliOptions) -> Result<str, str> needs { Platform, std.sys.Process } {
     if opts.help { return .Ok(CLI_USAGE) }
     let path = opts.path ?? home_path()
     if path.is_empty() && opts.path.is_none() {
         let command = if opts.scan { "scan" } else if opts.worktrees { "worktrees" } else { "findings" }
         return .Err("HOME isn't set; name a folder: `bloodroot $command PATH`")
     }
-    disable_cloud_downloads()
     let root = match absolute_folder(path) { .Ok(p) => p, .Err(e) => return .Err(e) }
     if opts.worktrees {
         let tree = scan_tree(root, .Findings)
@@ -229,7 +214,7 @@ priv fn cli_output(opts: CliOptions) -> Result<str, str> needs { Platform, ScanS
     .Ok(if opts.json { findings_json(tree.root_path, found) } else { findings_summary(tree.root_path, found) })
 }
 
-pub fn cli(args: Vec<str>) -> u8 needs { Platform, ScanSys, std.tasks.Tasks, std.sys.Process, std.sys.Stdio } {
+pub fn cli(args: Vec<str>) -> u8 needs { Platform, std.sys.Process, std.sys.Stdio } {
     let opts = match parse_cli(args) {
         .Ok(o) => o,
         .Err(message) => {

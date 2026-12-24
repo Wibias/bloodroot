@@ -1,6 +1,6 @@
 namespace bloodroot
 
-pub bundle UiServices = { Platform, std.sys.Env, AppKit, objc.AutoreleasePool, objc.ObjcArc, objc.Runtime, std.sys.Process, std.sys.Stdio, ui.WindowHost, ui.desktop.Host }
+pub bundle UiServices = { Platform, std.sys.Env, std.sys.Process, std.sys.Stdio, ui.WindowHost }
 
 // Input callbacks only queue values. Bloodroot.tick commits them before it
 // accepts worker updates, so every click refers to the tree that was drawn.
@@ -35,7 +35,6 @@ priv struct Grab {
 pub struct Bloodroot {
     launch_timing: Option<u64> = .None
     capture: bool = false
-    cursor: CursorOverlay = CursorOverlay {}
     session: Session = Session {}
     chart: Chart = Chart {}
     nav: Explorer = Explorer {}
@@ -89,6 +88,7 @@ pub fn Bloodroot.begin(mut a: Bloodroot, path: str) needs { Platform } {
     a.banner_until = 0
     a.unreadable_size = 0
     a.hide_admin = false
+    a.session.admin_done = true
     a.notice = ""
     if a.access == .Changed { a.access = .Granted }
     if path.is_empty() {
@@ -180,13 +180,6 @@ pub fn Bloodroot.fix(mut a: Bloodroot, sh: ui.Window, i: u64) needs { ui.WindowH
     }
 }
 
-priv fn desktop_error(error: ui.desktop.Error) -> str {
-    match error {
-        .InvalidUrl(message) | .Failed(message) | .InvalidInput(message) => message.clone()
-        .Unsupported => "Unavailable on this computer."
-    }
-}
-
 pub fn Bloodroot.action(mut a: Bloodroot, sh: ui.Window, msg: UiMsg) needs { UiServices } {
     if !(msg is .Tip(_, _, _)) { a.tip = .None }
     if a.capture {
@@ -233,13 +226,7 @@ pub fn Bloodroot.action(mut a: Bloodroot, sh: ui.Window, msg: UiMsg) needs { UiS
         }
         .Shortcut(i) => a.shortcut(i)
         .Open => {
-            let chosen = ui.desktop.open_files(ui.desktop.OpenFileOptions {
-                title: .Some("Choose a folder to scan"), prompt: .Some("Scan"), can_choose_files: false, can_choose_directories: true
-            }) catch { error => {
-                a.session.notice = "Couldn’t open the folder picker. ${desktop_error(error)}"
-                .None
-            } }
-            if chosen is .Some(paths) && !paths.is_empty() { a.begin(paths[0]) }
+            if pick_folder() is .Some(path) { a.begin(path) }
         }
         .Home => {
             let path = a.home.clone()
@@ -295,8 +282,8 @@ pub fn Bloodroot.action(mut a: Bloodroot, sh: ui.Window, msg: UiMsg) needs { UiS
         .Remove(ix) => a.request_remove(ix)
         .Reveal(ix) => {
             if a.results() && ix < a.session.tree.nodes.len() {
-                ui.desktop.reveal_file(a.session.tree.path_of(ix)) catch {
-                    error => a.session.notice = "Couldn’t reveal this item in Finder. ${desktop_error(error)}"
+                if !reveal_path(a.session.tree.path_of(ix)) {
+                    a.session.notice = "Couldn’t reveal this item in File Explorer."
                 }
             }
         }

@@ -1,58 +1,34 @@
 namespace bloodroot
 
-// Opening the database is enough. Never read any TCC records.
-pub fn has_full_disk_access() -> bool needs { Platform } {
-    let file = std.sys.Fs.open("/Library/Application Support/com.apple.TCC/TCC.db", .Read) catch {
-        std.sys.IoError { kind: .NotFound, .. } => {
-            let home = home_path()
-            if home.is_empty() { return false }
-            let _ = std.sys.Fs.list(std.path.join(home, "Library/Safari")) ?? return false
-            return true
-        }
-        std.sys.IoError { .. } => return false
-    }
-    std.sys.Fs.close_quiet(move file)
-    true
-}
+pub fn has_full_disk_access() -> bool { true }
 
-pub fn open_access_settings() needs { std.sys.Process } {
-    let cmd = std.sys.command("/usr/bin/open")
-    cmd.args.push("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
-    let _ = std.sys.Process.run_status(cmd) ?? return
-}
+pub fn open_access_settings() {}
 
 priv fn state_dir() -> Option<str> needs { Platform, std.sys.Env } {
-    if std.sys.Env.var("BLOODROOT_STATE_DIR") is .Some(dir) { return .Some(dir) }
-    let home = home_path()
-    if home.is_empty() { return .None }
-    .Some(std.path.join(home, "Library/Application Support/Bloodroot"))
+    if std.sys.Env.var("BLOODROOT_STATE_DIR") is .Some(dir) { return .Some(normalize_path(dir)) }
+    let base = std.sys.Env.var("LOCALAPPDATA") ?? home_path()
+    if base.is_empty() { return .None }
+    .Some(join_rel(base, "Bloodroot"))
 }
 
 pub fn is_first_run() -> bool needs { Platform, std.sys.Env } {
     let dir = state_dir() ?? return false
-    !(std.sys.Fs.exists(std.path.join(dir, "first-run-done")) ?? true)
+    !(std.sys.Fs.exists(join_rel(dir, "first-run-done")) ?? true)
 }
 
 pub fn mark_first_run_done() needs { Platform, std.sys.Env } {
     let dir = state_dir() ?? return
     std.sys.Fs.make_dir_all(dir) ?? return
-    std.sys.write_text(std.path.join(dir, "first-run-done"), "") ?? return
-}
-
-test "first launch is remembered in the application state folder" {
-    provide { Darwin, RealTime, UserHome("/home/test"), std.sys.MemFs, std.sys.Clock.Fixed, std.os.Libc, std.sys.Env.Fixed(std.sys.EnvMap.empty()) } {
-        assert is_first_run()
-        mark_first_run_done()
-        assert !is_first_run()
-    }
+    std.sys.write_text(join_rel(dir, "first-run-done"), "") ?? return
 }
 
 pub fn Bloodroot.load_preferences(mut a: Bloodroot) needs { Platform, std.sys.Env } {
     if a.capture { return }
     let dir = state_dir() ?? return
-    let prefs = std.sys.Fs.read_text(std.path.join(dir, "appearance")) ?? return
+    let prefs = std.sys.Fs.read_text(join_rel(dir, "appearance")) ?? return
     for value in prefs.split("\n") {
-        match value {
+        let line = value.trim()
+        match line {
             "split" => a.nav.layout = .Split
             "outline" => a.nav.layout = .Outline
             "dark" => a.nav.dark = true
@@ -69,35 +45,23 @@ pub fn Bloodroot.save_preferences(a: Bloodroot) needs { Platform, std.sys.Env } 
     if a.nav.dark { prefs.push("\ndark") }
     if a.nav.collapsed { prefs.push("\ncollapsed") }
     std.sys.Fs.make_dir_all(dir) ?? return
-    std.sys.write_text(std.path.join(dir, "appearance"), prefs) ?? return
+    std.sys.write_text(join_rel(dir, "appearance"), prefs) ?? return
 }
 
-test "layout, theme and sidebar persist across launches without recording scan state" {
-    provide { Darwin, RealTime, UserHome("/home/test"), std.sys.MemFs, std.sys.Clock.Fixed, std.os.Libc, std.sys.Env.Fixed(std.sys.EnvMap.empty()) } {
-        let first = Bloodroot {}
-        first.load_preferences()
-        assert first.nav.layout == .Orbit && !first.nav.dark && !first.nav.collapsed
-        first.nav.layout = .Outline
-        first.nav.dark = true
-        first.nav.collapsed = true
-        first.nav.selected = 418
-        first.nav.page = .Collector
-        first.save_preferences()
-        let capture = Bloodroot { capture: true }
-        capture.load_preferences()
-        assert capture.nav.layout == .Orbit && !capture.nav.dark && !capture.nav.collapsed
-        capture.save_preferences()
-        let next = Bloodroot {}
-        next.load_preferences()
-        assert next.nav.layout == .Outline && next.nav.dark && next.nav.collapsed
-        assert next.nav.page == .Explore && next.nav.selected == 0
-        next.nav.layout = .Split
-        next.nav.dark = false
-        next.nav.collapsed = false
-        next.save_preferences()
-        let third = Bloodroot {}
-        third.load_preferences()
-        assert third.nav.layout == .Split && !third.nav.dark && !third.nav.collapsed
-        assert is_first_run()
-    }
+pub fn pick_folder() -> Option<str> needs { Platform, std.sys.Process } {
+    let script = "Add-Type -AssemblyName System.Windows.Forms; $$d = New-Object System.Windows.Forms.FolderBrowserDialog; $$d.Description = 'Choose a folder to scan'; if ($$d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($$d.SelectedPath); exit 0 } else { exit 4 }"
+    let (ok, out) = powershell_run(script)
+    if !ok || out.is_empty() { return .None }
+    .Some(normalize_path(out))
+}
+
+pub fn reveal_path(path: str) -> bool needs { Platform, std.sys.Process } {
+    let native = normalize_path(path).replace("/", "\\")
+    let cmd = std.sys.command("explorer.exe")
+    std.sys.timeout(mut cmd, 10_000_000_000)
+    std.sys.arg(mut cmd, "/select,${native}")
+    try {
+        let _ = std.sys.Process.run_status(cmd)?
+        true
+    } catch { std.sys.IoError { .. } => false }
 }

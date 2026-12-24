@@ -1,6 +1,5 @@
 #!/usr/bin/env node
-// Changesets owns package.json. Keep the Blood manifest, CLI, app bundle,
-// npm lockfile and download links on that same release.
+// Keep the Blood manifest, source version constant and package metadata in step.
 import { readFileSync, writeFileSync } from "node:fs";
 
 const root = new URL("../", import.meta.url);
@@ -19,13 +18,6 @@ function update(file, pattern, replacement) {
 const updates = new Map();
 update("package.blood", /^(\s*version: )"[^"]+"/m, `$1"${version}"`);
 update("src/version.blood", /^(pub const BLOODROOT_VERSION: str = )"[^"]+"/m, `$1"${version}"`);
-update("README.md", /Bloodroot \d+\.\d+\.\d+( \(DMG)/g, `Bloodroot ${version}$1`);
-update("README.md", /Bloodroot-\d+\.\d+\.\d+\.dmg/g, `Bloodroot-${version}.dmg`);
-
-const lock = JSON.parse(read("package-lock.json"));
-lock.version = version;
-lock.packages[""].version = version;
-updates.set("package-lock.json", JSON.stringify(lock, null, 2) + "\n");
 
 for (const [file, text] of updates) {
   if (text === read(file)) continue;

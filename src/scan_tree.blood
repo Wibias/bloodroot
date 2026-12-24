@@ -3,6 +3,9 @@ namespace bloodroot
 @derive(Copy, Eq, std.Json)
 pub enum Kind { Dir, File, Other }
 
+@derive(Copy, Eq, Hash, std.Json)
+pub struct Inode { dev: u64, ino: u64 }
+
 @derive(std.Json)
 pub struct Node {
     name: str, size: u64, kind: Kind, parent: Option<u64> = .None,

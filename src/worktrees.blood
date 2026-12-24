@@ -26,7 +26,7 @@ priv fn command_output(cmd: std.sys.Command) -> Option<str> needs { std.sys.Proc
 }
 
 priv fn git_at(path: str, args: Vec<str>) -> Option<str> needs { std.sys.Process } {
-    let cmd = std.sys.command("/usr/bin/git")
+    let cmd = std.sys.command("git")
     std.sys.timeout(mut cmd, 6_000_000_000)
     for arg in ["--no-optional-locks", "--no-lazy-fetch", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-C", path.clone()] {
         std.sys.arg(mut cmd, arg)
@@ -88,7 +88,7 @@ pub fn pr_status(rows: str, head: str) -> str {
 
 /// True only for a `.git` file pointing into another repository's worktrees/.
 pub fn linked_gitdir(text: str) -> bool {
-    let line = text.trim()
+    let line = text.trim().replace("\\", "/")
     if !line.starts_with("gitdir: ") || line.contains("\n") { return false }
     let parts = line.split("/")
     parts.len() >= 3 && parts[parts.len() - 2] == "worktrees" && !parts[parts.len() - 1].is_empty()
@@ -156,6 +156,13 @@ priv fn audit_one(path: str, shown: str, online: bool) -> WorktreeResult needs {
     else if r.pr.starts_with("Open") { r.verdict = "Keep · PR in progress" }
     else if r.remote.contains("ahead") { r.verdict = "Keep · commits ahead" }
     else if r.pr.starts_with("Merged") && (git_at(path, ["rev-parse", "HEAD"]) ?? "") == head { r.verdict = "Review for removal · merged" }
+    if r.verdict == "Keep · incomplete checks" {
+        if online {
+            if r.pr.starts_with("GitHub unavailable") { r.verdict = "Keep · GitHub check unavailable" }
+            else if r.pr.starts_with("No PR") { r.verdict = "Keep · no PR for HEAD" }
+            else { r.verdict = "Keep · not merged" }
+        } else { r.verdict = "Keep · local review only" }
+    }
     r
 }
 
