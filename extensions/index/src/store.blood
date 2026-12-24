@@ -1,0 +1,121 @@
+namespace bloodroot_index
+
+// Persistent index storage: %LOCALAPPDATA%\Bloodroot\index\<drive>.bri
+// (BLOODROOT_STATE_DIR overrides the base directory). The file is written
+// atomically; the reader validates magic, version, counts and arena bounds
+// before trusting any offset.
+
+priv const INDEX_MAGIC: u32 = 0x58495242u32 // "BRIX"
+priv const INDEX_VERSION: u32 = 2u32
+
+pub fn index_dir() -> Option<str> needs { std.sys.Env } {
+    if std.sys.Env.var("BLOODROOT_STATE_DIR") is .Some(dir) {
+        return .Some(join_rel(normalize_path(dir), "index"))
+    }
+    let base = std.sys.Env.var("LOCALAPPDATA") ?? std.sys.Env.var("USERPROFILE") ?? ""
+    if base.is_empty() { return .None }
+    .Some(join_rel(join_rel(normalize_path(base), "Bloodroot"), "index"))
+}
+
+pub fn index_file_name(root: str) -> str {
+    let letter = ""
+    for i in 0..root.len() {
+        let c = root.byte(i)
+        if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
+            letter.push(root[i..i + 1u64])
+        }
+        if c == ':' || c == '/' { break }
+    }
+    if letter.is_empty() { letter = "root" }
+    "${std.text.lower(letter)}.bri"
+}
+
+pub fn index_path(root: str) -> Option<str> needs { std.sys.Env } {
+    let dir = index_dir() ?? return .None
+    .Some(join_rel(dir, index_file_name(root)))
+}
+
+pub fn save_index(idx: NtfsIndex) -> bool needs { std.sys.Env, std.sys.Fs } {
+    let dir = index_dir() ?? return false
+    std.sys.Fs.make_dir_all(dir) ?? return false
+    let out = std.bytes.Bytes.new()
+    out.push_u32_le(INDEX_MAGIC)
+    out.push_u32_le(INDEX_VERSION)
+    out.push_u32_le(idx.root.len().to_u32())
+    out.push_str(idx.root)
+    out.push_u64_le(idx.journal_id)
+    out.push_u64_le(idx.next_usn)
+    out.push_u64_le(idx.built_at)
+    out.push_u64_le(idx.files)
+    out.push_u64_le(idx.dirs)
+    out.push_u64_le(idx.links)
+    out.push_u64_le(idx.bytes)
+    out.push_byte(idx.source)
+    out.push_u64_le(idx.entries.len())
+    out.push_u64_le(idx.names.len())
+    for e in idx.entries {
+        out.push_u64_le(e.file_ref)
+        out.push_u64_le(e.parent_ref)
+        out.push_u64_le(e.size)
+        out.push_u32_le(e.attrs)
+        out.push_u32_le(e.name_off)
+        out.push_u16_le(e.name_len)
+        out.push_byte(e.kind)
+        out.push_byte(e.link)
+    }
+    out.push_bytes(idx.names.view_of())
+    std.sys.Fs.write_atomic(join_rel(dir, index_file_name(idx.root)), out.view_of()) catch { std.sys.IoError { .. } => return false }
+    true
+}
+
+pub fn load_index(root: str) -> Option<NtfsIndex> needs { std.sys.Env, std.sys.Fs } {
+    let dir = index_dir() ?? return .None
+    let path = join_rel(dir, index_file_name(root))
+    if !(std.sys.Fs.exists(path) ?? false) { return .None }
+    let data = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return .None }
+    let bytes: [u8] = data.view_of()
+    let n = bytes.len
+    if n < 64u64 { return .None }
+    let at: u64 = 0u64
+    if std.bytes.load_u32_le(bytes, 0u64) != INDEX_MAGIC { return .None }
+    if std.bytes.load_u32_le(bytes, 4u64) != INDEX_VERSION { return .None }
+    let root_len = std.bytes.load_u32_le(bytes, 8u64).to_u64()
+    at = 12u64
+    if at + root_len + 8u64 * 6u64 + 1u64 + 16u64 > n { return .None }
+    let stored_root = std.text.from_utf8_lossy(bytes[at..at + root_len])
+    at += root_len
+    let journal_id = std.bytes.load_u64_le(bytes, at); at += 8u64
+    let next_usn = std.bytes.load_u64_le(bytes, at); at += 8u64
+    let built_at = std.bytes.load_u64_le(bytes, at); at += 8u64
+    let files = std.bytes.load_u64_le(bytes, at); at += 8u64
+    let dirs = std.bytes.load_u64_le(bytes, at); at += 8u64
+    let links = std.bytes.load_u64_le(bytes, at); at += 8u64
+    let total_bytes = std.bytes.load_u64_le(bytes, at); at += 8u64
+    let source = bytes[at]; at += 1u64
+    let count = std.bytes.load_u64_le(bytes, at); at += 8u64
+    let names_len = std.bytes.load_u64_le(bytes, at); at += 8u64
+    if count > 100_000_000u64 || names_len > 4_000_000_000u64 { return .None }
+    let entries_bytes = count.checked_mul(36u64) ?? return .None
+    if at + entries_bytes + names_len > n { return .None }
+    let entries: Vec<IndexEntry> = Vec.with_capacity(count)
+    for _ in 0..count {
+        let file_ref = std.bytes.load_u64_le(bytes, at)
+        let parent_ref = std.bytes.load_u64_le(bytes, at + 8u64)
+        let size = std.bytes.load_u64_le(bytes, at + 16u64)
+        let attrs = std.bytes.load_u32_le(bytes, at + 24u64)
+        let name_off = std.bytes.load_u32_le(bytes, at + 28u64)
+        let name_len = std.bytes.load_u16_le(bytes, at + 32u64)
+        let kind = bytes[at + 34u64]
+        let link = bytes[at + 35u64]
+        if name_off.to_u64() + name_len.to_u64() > names_len { return .None }
+        entries.push(IndexEntry { file_ref, parent_ref, size, attrs, name_off, name_len, kind, link })
+        at += 36u64
+    }
+    let names: Vec<u8> = Vec.with_capacity(names_len)
+    names.push_bytes(bytes[at..at + names_len])
+    .Some(NtfsIndex {
+        root: if stored_root.is_empty() { root.clone() } else { stored_root },
+        names, entries, journal_id, next_usn, built_at, files, dirs, links, bytes: total_bytes, source,
+    })
+}
+

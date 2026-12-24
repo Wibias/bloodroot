@@ -32,12 +32,13 @@
   0.22 s. Finding estimates use the same listing.
 - Real volume usage on the start page cards and the sidebar meter via
   `GetDiskFreeSpaceExW` instead of "0 bytes available".
-- Bloodroot Index extension (`bloodroot-index.exe`, `src/index_entry.blood`,
-  `src/index_cli.blood`, `src/ntfs_index.blood`, `native/ntfs.c`): optional
+- Bloodroot Index extension, a separate Blood project in `extensions/index`
+  (`package.blood`, `src/{main,sys,util,model,build,update,store,cli,commands,tests}.blood`,
+  `native/{win_list,ntfs.h,ntfs_volume,ntfs_record,ntfs_usn}.c`): optional
   read-only NTFS index built from the Master File Table via Blood FFI with
   USN journal updates, sorted entries plus a UTF-8 name arena, instant
   case-insensitive search (`search`, `--json`), `build`/`update`/`watch`/`info`
-  commands and a `bloodroot search QUERY` entry in the main executable. The MFT
+  and `verify` commands. It depends only on std and builds as its own exe. The MFT
   path needs an elevated terminal; `--walk` builds the same index from the
   directory lister without elevation. All record, run and USN parsing is
   bounds-checked and failures fall back to the normal scanner. Every non-DOS
@@ -45,7 +46,10 @@
   without counting bytes twice), `verify` compares top-level index totals with
   a real directory scan, the watch heartbeat rebuilds from the MFT on a stale
   journal instead of stopping, and the name arena is compacted after updates.
-  CI builds and releases both executables as raw artifacts. Tests 24 -> 30.
+  CI builds and releases both executables as raw artifacts. Tests 24 -> 29
+  (24 app + 5 extension). The app source stays flat in `src/`; the extension
+  was split by responsibility (ffi, model, build, update, store, cli, commands)
+  and its C helper by concern (volume, record, usn, lister).
 - Advanced CodeQL analysis for Python and JavaScript/TypeScript and Dependabot
   updates for pinned GitHub Actions.
 

@@ -1,6 +1,6 @@
-namespace bloodroot
+namespace bloodroot_index
 
-// Tests for the optional NTFS index extension: the MFT record parser is
+// Tests for the Bloodroot Index extension: the MFT record parser is
 // exercised on synthetic records (no elevation needed) and the index
 // structure is exercised through the directory-walk builder and update merge.
 
@@ -130,7 +130,7 @@ test "MFT record parser reads name, parent, size and kind" {
 }
 
 test "directory-walk index searches names and applies updates" {
-    provide { std.sys.Host, std.os.Libc, UserHome("C:/Users/Public"), RealTime, WinListSys, NtfsSys } {
+    provide { std.sys.Host, std.os.Libc, WinListSys, NtfsSys } {
         let temp = std.r#test.TempDir.with_prefix("bloodroot-index")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let root = normalize_path(temp.path())
@@ -182,37 +182,8 @@ test "index file names are per drive" {
     assert index_file_name("d") == "d.bri"
 }
 
-test "scanner and index agree on files, hard links and sizes" {
-    provide { std.sys.Host, std.os.Libc, UserHome("C:/Users/Public"), RealTime, WinListSys, NtfsSys } {
-        let temp = std.r#test.TempDir.with_prefix("bloodroot-agree")?
-        defer std.r#test.TempDir.close_quiet(move temp)
-        let root = normalize_path(temp.path())
-        std.sys.Fs.make_dir_all("$root/a/b")?
-        std.sys.write_text("$root/top.bin", "12345")?
-        std.sys.write_text("$root/a/one.bin", "1234567")?
-        std.sys.write_text("$root/a/b/deep.bin", "12345678901234567890")?
-        std.sys.write_text("$root/a/empty.bin", "")?
-        std.sys.Fs.link_os(std.path.OsPath.from_str("$root/a/one.bin"), std.path.OsPath.from_str("$root/a/b/link.bin"))?
-        let progress = std.sync.Mutex.new(Progress {})
-        let tree = scan_progress(root, progress, std.sync.Atomic.new(false), .Full)
-        let _ = std.sync.Mutex.into_inner(move progress)
-        let idx = build_dir_index(root)
-        // The scanner counts every name as an item; the index keeps primary
-        // files and hard-link names apart. Bytes are counted once in both.
-        assert tree.nodes[0].size == idx.bytes
-        assert tree.nodes[0].items == idx.files + idx.links
-        assert idx.links == 1u64
-        let first = idx.search("one.bin", .Files, 10u64)
-        let second = idx.search("link.bin", .Files, 10u64)
-        assert first.len() == 1u64 && second.len() == 1u64
-        assert first[0].size == 7u64 && second[0].size == 7u64
-        assert first[0].path == "$root/a/one.bin"
-        assert second[0].path == "$root/a/b/link.bin"
-    }
-}
-
 test "updates replace all hard-link names and compaction shrinks the arena" {
-    provide { std.sys.Host, std.os.Libc, UserHome("C:/Users/Public"), RealTime, WinListSys, NtfsSys } {
+    provide { std.sys.Host, std.os.Libc, WinListSys, NtfsSys } {
         let temp = std.r#test.TempDir.with_prefix("bloodroot-links-update")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let root = normalize_path(temp.path())
@@ -274,7 +245,7 @@ test "updates replace all hard-link names and compaction shrinks the arena" {
 }
 
 test "top totals group files under their top-level folder" {
-    provide { std.sys.Host, std.os.Libc, UserHome("C:/Users/Public"), RealTime, WinListSys, NtfsSys } {
+    provide { std.sys.Host, std.os.Libc, WinListSys, NtfsSys } {
         let temp = std.r#test.TempDir.with_prefix("bloodroot-totals")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let root = normalize_path(temp.path())

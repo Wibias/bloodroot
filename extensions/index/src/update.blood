@@ -1,0 +1,147 @@
+namespace bloodroot_index
+
+// USN journal updates for the index: one linear merge replaces changed records
+// (all of their names) and removes deleted ones, refreshes come from the MFT,
+// and the name arena is compacted so a long-running watch loop stays bounded.
+
+priv fn sort_entries_by_record(mut entries: Vec<IndexEntry>) {
+    entries.sort_by { a, b => a.record_of().cmp(b.record_of()) }
+}
+
+/// Applies changed records and deleted record numbers to the sorted index in
+/// one linear merge pass. A record may own several name entries (hard links):
+/// all old entries of a refreshed record are replaced by all new ones.
+pub fn apply_updates(mut idx: NtfsIndex, mut changed: Vec<IndexEntry>, mut deleted: Vec<u64>) {
+    if changed.is_empty() && deleted.is_empty() { return }
+    sort_entries_by_record(mut changed)
+    deleted.sort_by { a, b => a.cmp(b) }
+    let out: Vec<IndexEntry> = Vec.with_capacity(idx.entries.len() + changed.len())
+    let files: u64 = 0u64
+    let dirs: u64 = 0u64
+    let links: u64 = 0u64
+    let bytes: u64 = 0u64
+    let i: u64 = 0u64
+    let j: u64 = 0u64
+    let k: u64 = 0u64
+    let old = idx.entries
+    while i < old.len() || j < changed.len() {
+        let next_old = if i < old.len() { old[i].record_of() } else { std.u64.MAX }
+        let next_new = if j < changed.len() { changed[j].record_of() } else { std.u64.MAX }
+        let rec = std.num.min(next_old, next_new)
+        if rec == std.u64.MAX { break }
+        while k < deleted.len() && deleted[k] < rec { k += 1u64 }
+        let dead = k < deleted.len() && deleted[k] == rec
+        if next_new <= next_old {
+            while j < changed.len() && changed[j].record_of() == rec {
+                let e = changed[j]
+                j += 1u64
+                if dead { continue }
+                if e.link != 0u8 { links += 1u64 } else if e.kind == 1u8 { dirs += 1u64 } else { files += 1u64; bytes += e.size }
+                out.push(e)
+            }
+            while i < old.len() && old[i].record_of() == rec { i += 1u64 }
+        } else {
+            let e = old[i]
+            i += 1u64
+            if dead { continue }
+            if e.link != 0u8 { links += 1u64 } else if e.kind == 1u8 { dirs += 1u64 } else { files += 1u64; bytes += e.size }
+            out.push(e)
+        }
+    }
+    idx.entries = move out
+    idx.files = files
+    idx.dirs = dirs
+    idx.links = links
+    idx.bytes = bytes
+}
+
+/// Rebuilds the name arena from live entries so a long-running watch loop
+/// does not keep names of renamed or deleted files forever.
+pub fn compact_names(mut idx: NtfsIndex) {
+    let live: u64 = 0u64
+    for e in idx.entries { live += e.name_len.to_u64() }
+    if idx.names.len() <= live * 2u64 + 65536u64 { return }
+    let old: [u8] = idx.names.view_of()
+    let arena: Vec<u8> = Vec.with_capacity(live)
+    let entries: Vec<IndexEntry> = Vec.with_capacity(idx.entries.len())
+    for i in 0..idx.entries.len() {
+        let e = idx.entries[i]
+        let start = e.name_off.to_u64()
+        let off = arena.len().to_u32()
+        arena.push_bytes(old[start..start + e.name_len.to_u64()])
+        let updated = IndexEntry {
+            file_ref: e.file_ref, parent_ref: e.parent_ref, size: e.size, attrs: e.attrs,
+            name_off: off, name_len: e.name_len, kind: e.kind, link: e.link,
+        }
+        entries.push(updated)
+    }
+    idx.names = move arena
+    idx.entries = move entries
+}
+
+/// Applies USN journal changes since the index was built. Each changed file
+/// reference is refreshed from its MFT record (read-only); a record that is no
+/// longer in use is removed. Returns the number of processed USN records.
+pub fn update_index(mut idx: NtfsIndex) -> Result<u64, u32> needs { NtfsSys } {
+    if idx.source != 0u8 || idx.journal_id == 0u64 { return .Err(7u32) }
+    let wide = std.utf16.utf8_to_utf16(idx.root)
+    let units: [u16] = wide.view_of()
+    let err = 0i32
+    let h = NtfsSys.open_volume(units, mut err)
+    if h == 0u64 { return .Err(if err > 0 { err.to_u32() } else { 1u32 }) }
+    defer NtfsSys.close_volume(h)
+    let st = UsnState { journal_id: idx.journal_id, next_usn: idx.next_usn }
+    let buf: Vec<u8> = Vec.filled(INDEX_BATCH, 0u8)
+    let recbuf: Vec<u8> = Vec.filled(INDEX_RECORD_BUF, 0u8)
+    let changed: Vec<IndexEntry> = []
+    let deleted: Vec<u64> = []
+    let processed: u64 = 0u64
+    loop {
+        let e = 0i32
+        let dst: [u8] = buf.slice_mut(0u64, INDEX_BATCH)
+        let r = NtfsSys.usn_changes(h, mut st, mut dst, mut e)
+        if r == -1i64 { return .Err(3u32) }
+        if r < 0i64 { return .Err(if e > 0 { e.to_u32() } else { 4u32 }) }
+        if r == 0i64 { break }
+        let used = r.to_u64()
+        let at: u64 = 0u64
+        while at + INDEX_USN_HEADER <= used {
+            let file_ref = std.bytes.load_u64_le(dst, at)
+            let name_len = std.bytes.load_u16_le(dst, at + 24u64).to_u64()
+            if at + INDEX_USN_HEADER + name_len > used { break }
+            let re = 0i32
+            let rbuf: [u8] = recbuf.slice_mut(0u64, INDEX_RECORD_BUF)
+            let n = NtfsSys.record(h, file_ref, mut rbuf, mut re)
+            if n > 0i64 {
+                let rused = n.to_u64()
+                let rat: u64 = 0u64
+                while rat + INDEX_MFT_HEADER <= rused {
+                    let rname_len = std.bytes.load_u16_le(rbuf, rat + 36u64).to_u64()
+                    if rat + INDEX_MFT_HEADER + rname_len > rused { break }
+                    let name_off = idx.names.len().to_u32()
+                    idx.names.push_bytes(rbuf[rat + INDEX_MFT_HEADER..rat + INDEX_MFT_HEADER + rname_len])
+                    changed.push(IndexEntry {
+                        file_ref: std.bytes.load_u64_le(rbuf, rat + 8u64),
+                        parent_ref: std.bytes.load_u64_le(rbuf, rat + 16u64),
+                        size: std.bytes.load_u64_le(rbuf, rat + 24u64),
+                        attrs: std.bytes.load_u32_le(rbuf, rat + 32u64),
+                        name_off, name_len: rname_len.to_u16(),
+                        kind: rbuf[rat + 4u64], link: rbuf[rat + 5u64],
+                    })
+                    rat += INDEX_MFT_HEADER + rname_len
+                }
+            } else if n == 0i64 {
+                deleted.push(file_ref & INDEX_RECORD_MASK)
+            }
+            processed += 1u64
+            at += INDEX_USN_HEADER + name_len
+        }
+        if used + 2048u64 < INDEX_BATCH { break }
+    }
+    apply_updates(mut idx, mut changed, mut deleted)
+    compact_names(mut idx)
+    idx.journal_id = st.journal_id
+    idx.next_usn = st.next_usn
+    .Ok(processed)
+}
+

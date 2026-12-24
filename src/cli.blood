@@ -12,15 +12,12 @@ Usage:
   bloodroot scan PATH [--json] [--depth N] [--top N]
   bloodroot findings [PATH] [--json]
   bloodroot worktrees [PATH] [--json] [--online]
-  bloodroot search QUERY [--limit N] [--json]
 
   scan        how much space PATH and the folders in it take
   findings    well-known space hogs under PATH (default: your home folder), whether
               they're safe to delete, and exactly what deleting them frees
   worktrees   linked Git worktrees under PATH (default: your home folder) and
               read-only local/remote checks; --online also asks GitHub via gh
-  search      instant case-insensitive file search in the Bloodroot Index
-              (build it with bloodroot-index build; see bloodroot-index --help)
   --json      print JSON instead of a summary (the README describes the schema)
   --depth N   levels of folders to list below PATH (default 2)
   --top N     largest items to list in each folder; the rest are added up into one

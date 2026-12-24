@@ -53,7 +53,12 @@ jobs:
           blood build bloodroot.main -o dist/bloodroot.exe
           python scripts/postbuild.py dist/bloodroot.exe
           & .\dist\bloodroot.exe --version
-          blood build bloodroot_index.main -o dist/bloodroot-index.exe
+          Push-Location extensions/index
+          blood check
+          blood lint
+          blood test
+          blood build bloodroot_index.main -o ..\..\dist\bloodroot-index.exe
+          Pop-Location
           & .\dist\bloodroot-index.exe --help | Select-Object -First 1
       - name: Upload bloodroot.exe
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

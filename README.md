@@ -32,7 +32,7 @@ That prints the folder total and its largest items, largest first. Open the nati
 - **Collector and Recycle Bin.** Stage paths in the Collector and move the selection to the Windows Recycle Bin after confirmation. Restoring a mistaken item stays a Windows Recycle Bin operation.
 - **Read-only Git worktree review.** Inspect linked worktrees without fetching, pushing or deleting anything. Local Git checks run with hooks, fsmonitor and optional locks disabled, ignore user and system Git config, and read attributes from the empty tree so a repository's `.gitattributes` filters cannot run. Run Git checks only on repositories you trust. `--online` optionally asks GitHub for branch and pull-request state through an authenticated `gh`.
 - **Local CLI and JSON.** `scan`, `findings`, `worktrees` and `search` work without opening a window.
-- **Bloodroot Index (optional extension).** A separate console app, `bloodroot-index.exe`, builds a read-only NTFS index straight from the Master File Table and keeps it fresh from the USN journal, so whole-drive name search is instant. `bloodroot-index build C:` needs an elevated prompt and never writes to the volume; `--walk` builds the same index through the directory lister without elevation. `search`, `update`, `watch` and `info` work on the saved index; the main executable also exposes `bloodroot search QUERY`. The MFT parser is bounds-checked and any failure falls back to the normal scanner.
+- **Bloodroot Index (optional extension).** A separate console app, `bloodroot-index.exe`, builds a read-only NTFS index straight from the Master File Table and keeps it fresh from the USN journal, so whole-drive name search is instant. `bloodroot-index build C:` needs an elevated prompt and never writes to the volume; `--walk` builds the same index through the directory lister without elevation. `search`, `update`, `watch`, `info` and `verify` work on the saved index. The extension is its own Blood project in `extensions/index` (own `package.blood`, `src/`, `native/` and tests, depending only on std), so the repository is a small monorepo of two separate projects. The MFT parser is bounds-checked and any failure falls back to the normal scanner.
 
 ## Requirements
 
@@ -53,7 +53,10 @@ blood lint src
 blood test
 blood build bloodroot.main -o dist/bloodroot.exe
 python scripts/postbuild.py dist/bloodroot.exe
-blood build bloodroot_index.main -o dist/bloodroot-index.exe
+Push-Location extensions/index
+blood test
+blood build bloodroot_index.main -o ..\..\dist\bloodroot-index.exe
+Pop-Location
 .\dist\bloodroot.exe "$env:USERPROFILE"
 ```
 
@@ -71,7 +74,6 @@ bloodroot PATH                open the app and scan PATH
 bloodroot scan PATH [--json] [--depth N] [--top N]
 bloodroot findings [PATH] [--json]
 bloodroot worktrees [PATH] [--json] [--online]
-bloodroot search QUERY [--limit N] [--json]
 ```
 
 Examples:
@@ -104,8 +106,9 @@ JSON documents use `schema_version: 1` and `bloodroot_version`. The `worktrees` 
 .\dist\bloodroot-index.exe watch C: --interval 2000
 .\dist\bloodroot-index.exe info C:
 .\dist\bloodroot-index.exe verify C:
-.\dist\bloodroot.exe search report
 ```
+
+The extension lives in its own project folder, `extensions/index`, with its own `package.blood`, `src/`, `native/` and tests; run `blood check`, `blood lint`, `blood test` and `blood build bloodroot_index.main` from that folder. It depends only on std and can be built, tested and released on its own.
 
 - **Read-only by construction.** The volume is opened with `GENERIC_READ` only; nothing is written to the disk. The index lives in `%LOCALAPPDATA%\Bloodroot\index\<drive>.bri` and is written atomically.
 - **Bounded parsing.** Every NTFS record, attribute, data run and USN entry is length-checked before it is read; malformed data fails the call and the directory lister remains the fallback. The MFT/USN path requires NTFS and an elevated terminal; without elevation `build` explains the requirement and `--walk` builds the same index from directories.
@@ -113,7 +116,7 @@ JSON documents use `schema_version: 1` and `bloodroot_version`. The `worktrees` 
 - **Hard links are recorded by name.** Every non-DOS `$FILE_NAME` of a record is indexed: the primary name counts its bytes once (files, folders, bytes stats) and extra names stay searchable link entries carrying the real size, so any hard-link path finds the file without double-counting space.
 - **Verification.** `bloodroot-index verify C:` compares the index totals of every top-level folder with a real directory scan and reports any file-count or byte mismatch or missing path.
 - **Index layout.** Entries are sorted by MFT record number, names live in a UTF-8 arena, and path resolution follows parent references with a 256-step cycle guard. A walk-built index reports its source as "directory walk (fallback)" and cannot be USN-updated.
-- **Tests.** `src/index_tests.blood` covers the MFT record parser on synthetic records (name, parent, size, kind, hard-link names, garbage), directory-walk indexing, search filters, the update merge (rename, delete, hard links), name compaction, top-level totals and scanner/index agreement.
+- **Tests.** `extensions/index/src/tests.blood` covers the MFT record parser on synthetic records (name, parent, size, kind, hard-link names, garbage), directory-walk indexing, search filters, the update merge (rename, delete, hard links), name compaction and top-level totals. The app keeps its own scanner and bulk-listing tests in `src/windows_tests.blood`.
 
 ## Windows details and current limits
 

@@ -1,0 +1,58 @@
+namespace bloodroot_index
+
+// Small self-contained helpers for the Index extension: byte formatting,
+// path joining and timing. Keeping them local keeps this package independent
+// from the app package (which depends on this one for its search command).
+
+pub fn format_size(bytes: u64) -> str {
+    if bytes < 1000u64 { return "${bytes} bytes" }
+    let units: Vec<str> = ["KB", "MB", "GB", "TB", "PB"]
+    let value = bytes.to_f64() / 1000.0
+    let unit: u64 = 0u64
+    while value >= 1000.0 && unit + 1u64 < units.len() {
+        value /= 1000.0
+        unit += 1u64
+    }
+    let digits: u64 = if value >= 100.0 { 0u64 } else if value >= 10.0 { 1u64 } else { 2u64 }
+    "${std.text.fmt_f64_fixed_ties_even(value, digits)} ${units[unit]}"
+}
+
+pub fn format_count(n: u64) -> str {
+    let digits = "${n}"
+    let out = ""
+    for i in 0..digits.len() {
+        if i > 0u64 && (digits.len() - i) % 3u64 == 0u64 { out.push(",") }
+        out.push(digits[i..i + 1u64])
+    }
+    out
+}
+
+pub fn elapsed_text(ms: u64) -> str {
+    if ms == 0u64 { return "<1 ms" }
+    if ms < 100u64 { return "${ms} ms" }
+    let tenths = (ms + 50u64) / 100u64
+    "${tenths / 10u64}.${tenths % 10u64} s"
+}
+
+pub fn normalize_path(path: str) -> str {
+    let out = path.replace("\\", "/")
+    if out.starts_with("//?/") || out.starts_with("//./") {
+        return out[4..out.len()].clone()
+    }
+    out
+}
+
+pub fn join_rel(base: str, rel: str) -> str {
+    let b = normalize_path(base)
+    let r = normalize_path(rel)
+    if r.is_empty() { return b }
+    if r.starts_with("/") || (r.len() >= 2u64 && r.byte(1u64) == ':') { return r }
+    if b.ends_with("/") { "${b}${r}" } else { "${b}/${r}" }
+}
+
+pub fn child_path(path: str, name: str) -> str {
+    if path.ends_with("/") { "${path}${name}" } else { "${path}/${name}" }
+}
+
+pub fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000u64 }
+

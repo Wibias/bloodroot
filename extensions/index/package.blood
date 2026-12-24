@@ -1,0 +1,18 @@
+/// bloodroot_index: optional read-only NTFS index extension for Bloodroot.
+/// It stands on its own (depends only on std) and builds as bloodroot-index.exe.
+Package {
+    name: "bloodroot_index"
+    version: "0.2.0"
+    src: "src"
+    entry: "bloodroot_index.main"
+    toolchain: "0.0.22"
+    ffi: Ffi {
+        symbols: ["bloodroot_list_dir", "bloodroot_ntfs_*"]
+        windows: Link {
+            c_sources: ["native/win_list.c", "native/ntfs_volume.c", "native/ntfs_record.c", "native/ntfs_usn.c"]
+            c_flags: ["-std=c11", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE"]
+            libs: ["kernel32"]
+        }
+    }
+}
+

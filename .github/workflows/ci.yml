@@ -52,5 +52,10 @@ jobs:
           blood build bloodroot.main -o dist/bloodroot.exe
           python scripts/postbuild.py dist/bloodroot.exe
           & .\dist\bloodroot.exe --version
-          blood build bloodroot_index.main -o dist/bloodroot-index.exe
+          Push-Location extensions/index
+          blood check
+          blood lint
+          blood test
+          blood build bloodroot_index.main -o ..\..\dist\bloodroot-index.exe
+          Pop-Location
           & .\dist\bloodroot-index.exe --help | Select-Object -First 1
