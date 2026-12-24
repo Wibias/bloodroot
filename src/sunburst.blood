@@ -26,6 +26,7 @@ pub struct Sector {
     depth: u64
     start: f32
     end: f32
+    tone: u8
 }
 
 pub fn Sector.owner(sector: Sector) -> u64 {
@@ -39,12 +40,20 @@ pub fn Sector.owner(sector: Sector) -> u64 {
 priv fn partition(t: Tree, focus: u64, limit: u64) -> Vec<Sector> {
     let out: Vec<Sector> = []
     if limit > 0 && focus < t.nodes.len() {
-        divide_sector(t, focus, 0, limit, 0.0, 1.0, mut out)
+        divide_sector(t, focus, 0, limit, 0.0, 1.0, 0, mut out)
     }
     out
 }
 
-priv fn divide_sector(t: Tree, parent: u64, depth: u64, limit: u64, start: f32, end: f32, mut out: Vec<Sector>) {
+// A sibling's tone rotates through the palette from its parent's tone, so
+// adjacent wedges at every level get different hues instead of shades of the
+// first ring's colour. Depth zero keeps the child index so the outline rows
+// and the chart agree on the same ink.
+priv fn child_tone(parent_tone: u64, index: u64) -> u64 {
+    (parent_tone * 3u64 + index * 5u64 + 1u64) % 12u64
+}
+
+priv fn divide_sector(t: Tree, parent: u64, depth: u64, limit: u64, start: f32, end: f32, parent_tone: u64, mut out: Vec<Sector>) {
     let node = t.nodes[parent]
     if node.size == 0 { return }
     let unit = (end - start).to_f64() / node.size.to_f64()
@@ -68,17 +77,20 @@ priv fn divide_sector(t: Tree, parent: u64, depth: u64, limit: u64, start: f32, 
             let size = bytes - before
             if size.to_f64() * unit >= MIN_TURNS * 0.5 {
                 let hi = start + (bytes.to_f64() * unit).to_f32()
+                let tone = (if depth == 0 { from } else { child_tone(parent_tone, from) }).to_u8()
                 out.push(Sector { hit: .Small { parent, count: i - from, size }, first,
-                    kind: .File, depth, start: lo, end: hi })
+                    kind: .File, depth, start: lo, end: hi, tone })
             }
             continue
         }
         bytes += child.size
+        let index = i
         i += 1
         let hi = start + (bytes.to_f64() * unit).to_f32()
-        out.push(Sector { hit: .Node(first), first, kind: child.kind, depth, start: lo, end: hi })
+        let tone = (if depth == 0 { index } else { child_tone(parent_tone, index) }).to_u8()
+        out.push(Sector { hit: .Node(first), first, kind: child.kind, depth, start: lo, end: hi, tone })
         if child.kind == .Dir && depth + 1 < limit {
-            divide_sector(t, first, depth + 1, limit, lo, hi, mut out)
+            divide_sector(t, first, depth + 1, limit, lo, hi, tone.to_u64(), mut out)
         }
     }
 }

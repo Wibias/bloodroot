@@ -78,7 +78,7 @@ pub fn Bloodroot.reset_hover(mut a: Bloodroot) {
     a.tip = .None
 }
 
-pub fn Bloodroot.begin(mut a: Bloodroot, path: str) needs { Platform } {
+pub fn Bloodroot.begin(mut a: Bloodroot, path: str) needs { Platform, WinDiskSys } {
     if a.session.trashing || a.session.deleting_snapshots { return }
     a.reset_hover()
     a.scroll = 0.0
@@ -180,7 +180,7 @@ pub fn Bloodroot.fix(mut a: Bloodroot, sh: ui.Window, i: u64) needs { ui.WindowH
     }
 }
 
-pub fn Bloodroot.action(mut a: Bloodroot, sh: ui.Window, msg: UiMsg) needs { UiServices } {
+pub fn Bloodroot.action(mut a: Bloodroot, sh: ui.Window, msg: UiMsg) needs { UiServices, WinDiskSys } {
     if !(msg is .Tip(_, _, _)) { a.tip = .None }
     if a.capture {
         match msg {
@@ -404,7 +404,7 @@ pub fn Bloodroot.snapshots(mut a: Bloodroot) needs { Platform } {
     a.snapshot_summary = "${std.text.join(labels, ", ")} · oldest $date"
 }
 
-pub fn Bloodroot.tick(mut a: Bloodroot, worker: Worker, sh: ui.Window) -> bool needs { UiServices } {
+pub fn Bloodroot.tick(mut a: Bloodroot, worker: Worker, sh: ui.Window) -> bool needs { UiServices, WinDiskSys } {
     let before = a.now
     a.now = now_ms()
     let changed = !a.messages.is_empty()
@@ -414,6 +414,9 @@ pub fn Bloodroot.tick(mut a: Bloodroot, worker: Worker, sh: ui.Window) -> bool n
     let scanning = a.session.scanning
     let finding_order = a.session.finding_order
     if a.session.poll(worker) { changed = true }
+    // Persist a finished scan once so the next launch shows it without
+    // walking the disk again. Only an explicit Rescan or Scan starts over.
+    if scanning && !a.session.scanning && a.results() { save_scan(a.session) }
     if a.launch_timing is .Some(start) && !a.session.tree.nodes.is_empty() {
         std.sys.Stdio.eprintln("timing: first live chart ${a.now.saturating_sub(start)} ms after launch")
         a.launch_timing = .None

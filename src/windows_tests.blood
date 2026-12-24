@@ -18,7 +18,7 @@ test "linked git file parsing accepts forward and backward separators" {
 }
 
 test "live snapshot totals count folders below LIVE_DEPTH once" {
-    provide { std.sys.Host, std.os.Libc, UserHome("C:/Users/Public"), RealTime } {
+    provide { std.sys.Host, std.os.Libc, UserHome("C:/Users/Public"), RealTime, WinListSys } {
         let temp = std.r#test.TempDir.with_prefix("bloodroot-live")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let root = normalize_path(temp.path())
@@ -41,7 +41,7 @@ test "live snapshot totals count folders below LIVE_DEPTH once" {
 }
 
 test "hard-linked files count their bytes once" {
-    provide { std.sys.Host, std.os.Libc, UserHome("C:/Users/Public"), RealTime } {
+    provide { std.sys.Host, std.os.Libc, UserHome("C:/Users/Public"), RealTime, WinListSys } {
         let temp = std.r#test.TempDir.with_prefix("bloodroot-links")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let root = normalize_path(temp.path())
@@ -54,5 +54,50 @@ test "hard-linked files count their bytes once" {
         assert tree.errors == 0
         assert tree.nodes[0].size == 20
         assert tree.nodes[0].items == 2
+    }
+}
+
+test "drive roots keep their separator after normalization" {
+    provide { std.sys.Host, std.os.Libc, UserHome("C:/Users/Public"), RealTime, WinListSys, WinDiskSys } {
+        match absolute_folder("C:/") {
+            .Ok(root) => assert root == "C:/",
+            .Err(_) => assert false,
+        }
+        match absolute_folder("C:\\") {
+            .Ok(root) => assert root == "C:/",
+            .Err(_) => assert false,
+        }
+        match disk_space("C:/") {
+            .Some(space) => assert space.total > 0u64 && space.free <= space.total,
+            .None => assert false,
+        }
+    }
+}
+
+test "bulk directory listing carries sizes and file ids" {
+    provide { std.sys.Host, std.os.Libc, UserHome("C:/Users/Public"), RealTime, WinListSys } {
+        let temp = std.r#test.TempDir.with_prefix("bloodroot-list")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = normalize_path(temp.path())
+        std.sys.write_text("$root/alpha.bin", "12345")?
+        std.sys.write_text("$root/beta.bin", "1234567")?
+        std.sys.Fs.make_dir_all("$root/sub")?
+        let scratch: Vec<u8> = Vec.new()
+        let listed: Vec<ListEntry> = match list_dir(root, mut scratch) {
+            .Ok(entries) => move entries,
+            .Err(_) => Vec.new(),
+        }
+        assert listed.len() == 3
+        let sizes: Map<str, u64> = Map.new()
+        for entry in listed {
+            if entry.kind is .Dir {
+                assert entry.name == "sub"
+            } else {
+                sizes.insert(entry.name.clone(), entry.size)
+                assert entry.file_id != 0u64
+            }
+        }
+        assert (sizes.lookup("alpha.bin") ?? 0) == 5
+        assert (sizes.lookup("beta.bin") ?? 0) == 7
     }
 }

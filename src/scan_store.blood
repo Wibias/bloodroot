@@ -1,0 +1,187 @@
+namespace bloodroot
+
+// The last finished scan is stored under %LOCALAPPDATA%\Bloodroot\last-scan.bin
+// so reopening the app shows the previous result immediately. A fresh scan
+// runs only when the user asks for one: Scan, Rescan, Open folder or a PATH
+// argument on the command line.
+
+priv const SCAN_MAGIC: u32 = 0x31535242u32 // "BRS1" little-endian
+priv const SCAN_VERSION: u32 = 1u32
+priv const SCAN_FILE: str = "last-scan.bin"
+
+pub struct SavedScan {
+    root: str
+    resolved_root: str
+    saved_at: u64
+    elapsed: u64
+    tree: Tree
+}
+
+priv fn put_text(mut out: std.bytes.Bytes, s: str) {
+    out.push_u32_le(s.len().to_u32())
+    out.push_str(s)
+}
+
+pub fn save_scan(s: Session) needs { Platform, std.sys.Env } {
+    if s.scanning || s.tree.nodes.is_empty() || s.tree.root_path.is_empty() { return }
+    let dir = state_dir() ?? return
+    std.sys.Fs.make_dir_all(dir) ?? return
+    let out = std.bytes.Bytes.new()
+    out.push_u32_le(SCAN_MAGIC)
+    out.push_u32_le(SCAN_VERSION)
+    put_text(mut out, s.root)
+    put_text(mut out, s.resolved_root)
+    put_text(mut out, s.tree.root_path)
+    out.push_u64_le(now_ms())
+    out.push_u64_le(s.elapsed)
+    out.push_u64_le(s.tree.errors)
+    out.push_u64_le(s.tree.cloud_only)
+    let nodes = s.tree.nodes
+    out.push_u64_le(nodes.len())
+    for n in nodes {
+        put_text(mut out, n.name)
+        out.push_byte(match n.kind { .Dir => 0u8, .File => 1u8, .Other => 2u8 })
+        out.push_u64_le(n.parent ?? std.u64.MAX)
+        out.push_u64_le(n.size)
+        out.push_u64_le(n.items)
+        out.push_u32_le(n.children.len().to_u32())
+        for c in n.children { out.push_u64_le(c) }
+    }
+    let bad = s.tree.unreadable
+    out.push_u32_le(bad.len().to_u32())
+    for u in bad {
+        put_text(mut out, u.path)
+        out.push_byte(if u.whole { 1u8 } else { 0u8 })
+        out.push_u64_le(u.errors)
+    }
+    std.sys.Fs.write_atomic(join_rel(dir, SCAN_FILE), out.view_of()) catch { std.sys.IoError { .. } => return }
+}
+
+@derive(Copy)
+priv struct ScanReader { b: [u8], at: u64 = 0u64 }
+
+priv fn ScanReader.u32(mut r: ScanReader) -> Option<u32> {
+    if r.at + 4u64 > r.b.len { return .None }
+    let v = std.bytes.load_u32_le(r.b, r.at)
+    r.at += 4u64
+    .Some(v)
+}
+
+priv fn ScanReader.u64(mut r: ScanReader) -> Option<u64> {
+    if r.at + 8u64 > r.b.len { return .None }
+    let v = std.bytes.load_u64_le(r.b, r.at)
+    r.at += 8u64
+    .Some(v)
+}
+
+priv fn ScanReader.byte(mut r: ScanReader) -> Option<u8> {
+    if r.at + 1u64 > r.b.len { return .None }
+    let v = r.b[r.at]
+    r.at += 1u64
+    .Some(v)
+}
+
+priv fn ScanReader.text(mut r: ScanReader) -> Option<str> {
+    let len = match r.u32() { .Some(v) => v.to_u64(), .None => return .None }
+    if r.at + len > r.b.len { return .None }
+    let s = std.text.from_utf8_lossy(r.b[r.at..r.at + len])
+    r.at += len
+    .Some(move s)
+}
+
+pub fn load_scan() -> Option<SavedScan> needs { Platform, std.sys.Env } {
+    let dir = state_dir() ?? return .None
+    let path = join_rel(dir, SCAN_FILE)
+    if !(std.sys.Fs.exists(path) ?? false) { return .None }
+    let data = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return .None }
+    let bytes: [u8] = data.view_of()
+    if bytes.len < 12u64 { return .None }
+    if std.bytes.load_u32_le(bytes, 0u64) != SCAN_MAGIC { return .None }
+    if std.bytes.load_u32_le(bytes, 4u64) != SCAN_VERSION { return .None }
+    let r = ScanReader { b: bytes, at: 8u64 }
+    let root = match r.text() { .Some(v) => v, .None => return .None }
+    let resolved = match r.text() { .Some(v) => v, .None => return .None }
+    let root_path = match r.text() { .Some(v) => v, .None => return .None }
+    let saved_at = match r.u64() { .Some(v) => v, .None => return .None }
+    let elapsed = match r.u64() { .Some(v) => v, .None => return .None }
+    let errors = match r.u64() { .Some(v) => v, .None => return .None }
+    let cloud_only = match r.u64() { .Some(v) => v, .None => return .None }
+    let count = match r.u64() { .Some(v) => v, .None => return .None }
+    if count == 0u64 || count > 80_000_000u64 || root.is_empty() || root_path.is_empty() { return .None }
+    let nodes: Vec<Node> = Vec.with_capacity(count)
+    for _ in 0..count {
+        let name = match r.text() { .Some(v) => v, .None => return .None }
+        let kind = match r.byte() {
+            .Some(0u8) => Kind.Dir,
+            .Some(1u8) => Kind.File,
+            .Some(2u8) => Kind.Other,
+            _ => return .None,
+        }
+        let parent_raw = match r.u64() { .Some(v) => v, .None => return .None }
+        let parent: Option<u64> = if parent_raw == std.u64.MAX { .None } else { .Some(parent_raw) }
+        let size = match r.u64() { .Some(v) => v, .None => return .None }
+        let items = match r.u64() { .Some(v) => v, .None => return .None }
+        let child_count = match r.u32() { .Some(v) => v.to_u64(), .None => return .None }
+        if child_count > count { return .None }
+        let children: Vec<u64> = Vec.with_capacity(child_count)
+        for _ in 0..child_count {
+            let c = match r.u64() { .Some(v) => v, .None => return .None }
+            if c >= count { return .None }
+            children.push(c)
+        }
+        if parent is .Some(p) { if p >= count { return .None } }
+        nodes.push(Node { name, size, kind, parent, children, items })
+    }
+    let bad_count = match r.u32() { .Some(v) => v.to_u64(), .None => return .None }
+    if bad_count > 5_000_000u64 { return .None }
+    let unreadable: Vec<Unreadable> = Vec.with_capacity(bad_count)
+    for _ in 0..bad_count {
+        let path = match r.text() { .Some(v) => v, .None => return .None }
+        let whole = match r.byte() { .Some(v) => v != 0u8, .None => return .None }
+        let errs = match r.u64() { .Some(v) => v, .None => return .None }
+        unreadable.push(Unreadable { path, whole, errors: errs })
+    }
+    let tree = Tree {
+        root_path, nodes, errors, cloud_only, unreadable,
+        hardlinks: [], snapshots: [], purgeable: .None,
+    }
+    .Some(SavedScan { root, resolved_root: resolved, saved_at, elapsed, tree })
+}
+
+pub fn Session.restore(mut s: Session, move saved: SavedScan) needs { Platform } {
+    s.stop()
+    s.root = saved.root.clone()
+    s.resolved_root = saved.resolved_root.clone()
+    s.root_in_bundle = path_in_bundle(s.resolved_root)
+    s.tree = move saved.tree
+    s.scanning = false
+    s.elapsed = saved.elapsed
+    s.saved_at = saved.saved_at
+    s.restored = true
+    s.files = s.tree.nodes[0].items
+    s.bytes = s.tree.nodes[0].size
+    s.focus = 0
+    s.findings = from_tree(s.tree, Bases.for_root(s.tree.root_path))
+    s.labels = Labels.new(s.findings)
+    s.surveys_due = true
+    s.fraction = 1.0
+    s.revision += 1
+}
+
+pub fn Bloodroot.resume_saved(mut a: Bloodroot, move saved: SavedScan, now: u64) needs { Platform } {
+    a.reset_hover()
+    a.scroll = 0.0
+    a.nav.reset()
+    a.places.clear()
+    a.preview = Chart {}
+    a.banner_until = 0
+    a.unreadable_size = 0
+    a.hide_admin = false
+    a.session.admin_done = true
+    a.notice = ""
+    a.session.restore(move saved)
+    a.snapshots()
+    a.refresh_places()
+    a.sync_selection()
+    a.now = now
+}

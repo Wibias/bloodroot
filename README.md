@@ -24,7 +24,10 @@ That prints the folder total and its largest items, largest first. Open the nati
 
 - **Native Windows interface.** Built with Blood's `ui` package (DirectComposition/D3D12), with Orbit, Split and Outline layouts, sunburst/icicle/treemap projections, sidebar navigation, search and scan details.
 - **Blood visual language.** A near-black dark theme with crimson accents and monospace typography is the default; a warm paper light theme stays one click away in the toolbar. Surfaces, tinted badges, underline tabs and red ink markers follow Blood's site and `ui.kit` design language.
-- **Live recursive scan.** Open a folder from the command line, choose **Open folder…**, or start from your home folder. The map fills in as the worker scans. Hard-linked files share one copy of their bytes and are counted once.
+- **Live recursive scan.** Open a folder from the command line, choose **Open folder…**, or start from your home folder. The map fills in as the worker scans. Hard-linked files share one copy of their bytes and are counted once by file id. The same listing speeds up cleanup estimates.
+- **Saved scans.** A finished scan is saved to `%LOCALAPPDATA%\Bloodroot\last-scan.bin` and restored when the app reopens, so launching Bloodroot shows the last result immediately. A fresh walk of the disk only starts when you ask for one: **Scan**, **Rescan** (Ctrl+R), **Open folder** or a `PATH` argument on the command line.
+- **Orbit breakdown.** The Orbit view pairs the sunburst with a right-hand breakdown column that names every slice of the current folder with its colour, size and share. Branches rotate through a 12-ink palette and each child derives its ink from its parent and sibling slot, so large folders such as `Users` break into distinct hues instead of one flat colour; the Outline rows and inspector preview use the same inks.
+- **Blood identity.** Dark near-black surfaces, crimson accents, Cascadia Mono/Consolas typography, a crimson sunburst wordmark in the sidebar, and an embedded app icon that appears in the title bar, taskbar and File Explorer. The executable is a GUI-subsystem program, so starting it opens no extra console window.
 - **Cleanup findings.** Leech-derived project detectors find rebuildable artifacts inside normal project folders: `node_modules`, Rust `target` trees, web build caches, Flutter builds, Java/Gradle/Maven outputs, Python virtual environments and caches, CMake build trees, CocoaPods dependencies and Terraform providers. Package caches include Go, Cargo, npm, pnpm, Gradle, Maven, Bun and Dart, alongside AI model folders, app caches, Claude Code/Codex histories and unpacked Git objects.
 - **Collector and Recycle Bin.** Stage paths in the Collector and move the selection to the Windows Recycle Bin after confirmation. Restoring a mistaken item stays a Windows Recycle Bin operation.
 - **Read-only Git worktree review.** Inspect linked worktrees without fetching, pushing or deleting anything. Local Git checks run with hooks, fsmonitor and optional locks disabled, ignore user and system Git config, and read attributes from the empty tree so a repository's `.gitattributes` filters cannot run. Run Git checks only on repositories you trust. `--online` optionally asks GitHub for branch and pull-request state through an authenticated `gh`.
@@ -48,12 +51,15 @@ blood check src
 blood lint src
 blood test
 blood build bloodroot.main -o dist/bloodroot.exe
+python scripts/postbuild.py dist/bloodroot.exe
 .\dist\bloodroot.exe "$env:USERPROFILE"
 ```
 
+`scripts/postbuild.py` finishes the linked executable: it marks the PE as a Windows GUI program (no console window on launch, CLI output reattaches to a parent terminal) and embeds `packaging/AppIcon.ico` as the executable and window icon. Run `python scripts/make-icon.py packaging` after changing the icon artwork; it writes both `AppIcon.png` and the multi-size `AppIcon.ico`.
+
 If Visual Studio is not already initialized in your shell, call its `VsDevCmd.bat -arch=x64` before running Blood. The CI workflow shows the complete environment setup.
 
-GitHub Actions builds and publishes the executable: the **Build and release** workflow runs on pull requests and pushes, uploads `dist/bloodroot.exe` as the `bloodroot-windows-x64` artifact, and, when the version in `package.blood` changes on `main`, creates the matching `v<version>` tag and a GitHub Release with `bloodroot.exe` attached. CodeQL analysis and Dependabot version updates run alongside it.
+GitHub Actions builds and publishes the executable: the **Build and release** workflow runs on pull requests and pushes, uploads the raw, unzipped `dist/bloodroot.exe` as the `bloodroot-windows-x64` artifact, and, when the version in `package.blood` changes on `main`, creates the matching `v<version>` tag and a GitHub Release with `bloodroot.exe` attached directly for download (no ZIP archive). CodeQL analysis and Dependabot version updates run alongside it.
 
 ## Command line
 
@@ -74,6 +80,10 @@ Examples:
 ```
 
 `scan` reports folder totals using logical file sizes on Windows. `findings` lists known cleanup opportunities and estimates what deleting the paths would free. `worktrees` reports each linked worktree's branch, local state, cached remote state, optional GitHub PR state and a conservative keep/review verdict.
+
+Bloodroot is a GUI-subsystem executable so the window opens without a console. In Windows PowerShell, pipe CLI output when capturing it (`... --json | Set-Content out.json` or `... --json | Out-String`), because PowerShell does not wait for GUI programs when using `>` redirection; `cmd /c` redirection waits as usual.
+
+Bloodroot is a GUI-subsystem executable so the window opens without a console. In Windows PowerShell, pipe CLI output when capturing it (`... --json | Set-Content out.json` or `... --json | Out-String`), because PowerShell does not wait for GUI programs when using `>` redirection; `cmd /c` redirection waits as usual.
 
 JSON documents use `schema_version: 1` and `bloodroot_version`. The `worktrees` action is `worktree_list`; its commands only list worktrees and its `frees_bytes` is always null.
 
@@ -99,6 +109,7 @@ blood check src
 blood lint src
 blood test
 blood build bloodroot.main -o dist/bloodroot.exe
+python scripts/postbuild.py dist/bloodroot.exe
 ```
 
 Upstream provenance and the feature transfer map are in [docs/UPSTREAM.md](docs/UPSTREAM.md).

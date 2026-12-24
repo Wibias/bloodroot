@@ -53,12 +53,32 @@ pub fn startup_layout(_name: str) -> Option<DiskLayout> { .None }
 
 pub fn startup_disk_name() -> str needs { Platform } { "C:" }
 
-pub fn volumes() -> Vec<Volume> needs { Platform } {
+@repr(C) @derive(Copy)
+pub struct DiskSpace { total: u64, free: u64 }
+
+extern service WinDiskSys {
+    fn disk_space(path: [u16], mut out: DiskSpace) -> i32 = "bloodroot_disk_space";
+}
+
+pub fn disk_space(path: str) -> Option<DiskSpace> needs { WinDiskSys } {
+    let wide = std.utf16.utf8_to_utf16(path)
+    let units: [u16] = wide.view_of()
+    let out = DiskSpace { total: 0, free: 0 }
+    if WinDiskSys.disk_space(units, mut out) != 0 { .Some(out) } else { .None }
+}
+
+pub fn volumes() -> Vec<Volume> needs { Platform, WinDiskSys } {
     let out: Vec<Volume> = []
     for letter in ["C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z"] {
         let path = "${letter}:/"
         if std.sys.Fs.exists(path) ?? false {
-            out.push(Volume { name: "${letter}:", path: path.clone(), total: 0, free: 0, purgeable: .None })
+            let space = disk_space(path)
+            out.push(Volume {
+                name: "${letter}:", path: path.clone(),
+                total: if space is .Some(s) { s.total } else { 0u64 },
+                free: if space is .Some(s) { s.free } else { 0u64 },
+                purgeable: .None,
+            })
         }
     }
     out

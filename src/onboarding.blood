@@ -4,7 +4,7 @@ pub fn has_full_disk_access() -> bool { true }
 
 pub fn open_access_settings() {}
 
-priv fn state_dir() -> Option<str> needs { Platform, std.sys.Env } {
+pub fn state_dir() -> Option<str> needs { Platform, std.sys.Env } {
     if std.sys.Env.var("BLOODROOT_STATE_DIR") is .Some(dir) { return .Some(normalize_path(dir)) }
     let base = std.sys.Env.var("LOCALAPPDATA") ?? home_path()
     if base.is_empty() { return .None }

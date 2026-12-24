@@ -50,4 +50,5 @@ jobs:
           blood test
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           blood build bloodroot.main -o dist/bloodroot.exe
+          python scripts/postbuild.py dist/bloodroot.exe
           & .\dist\bloodroot.exe --version

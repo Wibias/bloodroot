@@ -118,7 +118,7 @@ priv fn append_children(mut pending: Vec<TreeRow>, tree: Tree, parent: u64, dept
     let i = children.len()
     while i > 0 {
         i -= 1
-        pending.push(TreeRow { ix: children[i], depth, group: if depth == 0 { i } else { group } })
+        pending.push(TreeRow { ix: children[i], depth, group: if depth == 0 { i } else { (group * 3u64 + i * 5u64 + 1u64) % 12u64 } })
     }
     if order != .Size {
         let end = pending.len()

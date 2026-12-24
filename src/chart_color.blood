@@ -50,44 +50,49 @@ pub fn Tint.rgb(t: Tint) -> u32 {
     (to_byte(r + m) << 16) | (to_byte(g + m) << 8) | to_byte(b + m)
 }
 
-// Root children carry the same ink in the chart, outline and inspector.
-// Descendants keep the hue of their branch and lighten with depth.
-pub fn branch_color(group: u64) -> u32 {
-    match group % 10 {
-        0 => 0xdc1f3a
-        1 => 0xf0703c
-        2 => 0xe8a33d
-        3 => 0xd45d79
-        4 => 0xb23a8a
-        5 => 0x8d5bd6
-        6 => 0x4f7fd0
-        7 => 0x2f9e8f
-        8 => 0x6fa35a
-        _ => 0xa08a72
+// The chart, outline and inspector share one ink per slice. Every branch
+// rotates through a 12-ink palette and each child's tone comes from its
+// parent's tone plus its sibling slot, so a huge folder such as Users does
+// not collapse into one flat wash: its children are distinct hues and deeper
+// rings lighten gently.
+pub fn branch_color(tone: u64) -> u32 {
+    match tone % 12 {
+        0 => 0xff4d5e
+        1 => 0xff8f3f
+        2 => 0xf2c14e
+        3 => 0xa6d44f
+        4 => 0x4fc978
+        5 => 0x2ec4b0
+        6 => 0x3db6ec
+        7 => 0x5b8ff5
+        8 => 0x8b7bf0
+        9 => 0xb86cf0
+        10 => 0xe765c4
+        _ => 0xf27a9a
     }
 }
 
-pub fn branch_tint(group: u64, depth: u64) -> Tint {
-    let tint = tint_from_rgb(branch_color(group))
-    tint.lightness = std.num.min(0.91, tint.lightness + 0.061 * depth.to_f32())
+pub fn branch_tint(tone: u64, depth: u64) -> Tint {
+    let tint = tint_from_rgb(branch_color(tone))
+    tint.lightness = std.num.min(0.88, tint.lightness + 0.048 * depth.to_f32())
     tint
 }
 
-priv fn folder_color(sector: Sector, group: u64) -> Tint {
+priv fn folder_color(sector: Sector) -> Tint {
     if sector.hit is .Small {
         if sector.depth == 0 { return Tint { lightness: 0.55, alpha: 0.5 } }
-        let tint = branch_tint(group, sector.depth)
+        let tint = branch_tint(sector.tone.to_u64(), sector.depth)
         tint.alpha = 0.65
         return tint
     }
     if sector.kind == .Other { return tint_from_rgb(0x8c8c8c) }
-    branch_tint(group, sector.depth)
+    branch_tint(sector.tone.to_u64(), sector.depth)
 }
 
-priv fn color_for(s: Session, sector: Sector, by: ColorBy, kind: Option<FileKind>, group: u64) -> Tint {
-    if s.scanning || by == .Folder { return folder_color(sector, group) }
+priv fn color_for(s: Session, sector: Sector, by: ColorBy, kind: Option<FileKind>) -> Tint {
+    if s.scanning || by == .Folder { return folder_color(sector) }
     let base = if by == .Kind {
-        let .Some(k) = kind else { return folder_color(sector, group) }
+        let .Some(k) = kind else { return folder_color(sector) }
         kind_color(k)
     } else {
         let label = s.labels.of(s.tree, sector.owner())

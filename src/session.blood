@@ -15,6 +15,8 @@ pub struct Session {
     settled: Vec<Option<u64>> = []
     started: u64 = 0
     elapsed: u64 = 0
+    saved_at: u64 = 0
+    restored: bool = false
     expected: Option<u64> = .None
     expected_items: Option<u64> = .None
     files: u64 = 0

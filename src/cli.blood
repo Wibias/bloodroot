@@ -116,6 +116,10 @@ pub fn absolute_folder(path: str) -> Result<str, str> needs { Platform } {
         join_rel(cwd, cleaned)
     }
     let absolute = normalize_path(std.path.normalize(absolute))
+    // std.path.normalize is the POSIX flavour: it drops the separator after a
+    // drive letter ("C:/" -> "C:"), which Windows resolves to that drive's
+    // current directory instead of its root.
+    let absolute = if absolute.len() == 2 && absolute.byte(1) == ':' { "${absolute}/" } else { absolute }
     let stat = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(absolute)) catch {
         std.sys.IoError { kind, .. } => return .Err("$absolute: ${folder_error(kind)}"),
     }
@@ -163,7 +167,7 @@ priv struct Resolved {
     frees: Option<u64>
 }
 
-priv fn resolve_findings(tree: Tree, move found: Vec<Finding>) -> Vec<Resolved> needs { Platform } {
+priv fn resolve_findings(tree: Tree, move found: Vec<Finding>) -> Vec<Resolved> needs { Platform, WinListSys } {
     let token = std.sync.Atomic.new(0u64)
     let resolved: Vec<Resolved> = []
     for f in move found {
@@ -188,7 +192,7 @@ priv fn findings_summary(root: str, found: Vec<Resolved>) -> str {
     out
 }
 
-priv fn cli_output(opts: CliOptions) -> Result<str, str> needs { Platform, std.sys.Process, std.sys.Env } {
+priv fn cli_output(opts: CliOptions) -> Result<str, str> needs { Platform, std.sys.Process, std.sys.Env, WinListSys } {
     if opts.help { return .Ok(CLI_USAGE) }
     let path = opts.path ?? home_path()
     if path.is_empty() && opts.path.is_none() {
@@ -214,7 +218,7 @@ priv fn cli_output(opts: CliOptions) -> Result<str, str> needs { Platform, std.s
     .Ok(if opts.json { findings_json(tree.root_path, found) } else { findings_summary(tree.root_path, found) })
 }
 
-pub fn cli(args: Vec<str>) -> u8 needs { Platform, std.sys.Process, std.sys.Stdio, std.sys.Env } {
+pub fn cli(args: Vec<str>) -> u8 needs { Platform, std.sys.Process, std.sys.Stdio, std.sys.Env, WinListSys } {
     let opts = match parse_cli(args) {
         .Ok(o) => o,
         .Err(message) => {

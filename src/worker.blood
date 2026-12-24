@@ -87,7 +87,7 @@ pub fn Worker.send_update(w: Worker, id: u64, move result: Update) {
     let _ = w.updates.send(Reply { id, result })
 }
 
-pub fn Worker.perform(w: Worker, id: u64, move action: Operation) -> Update needs { AdminServices } {
+pub fn Worker.perform(w: Worker, id: u64, move action: Operation) -> Update needs { AdminServices, WinListSys } {
     match move action {
         .Scan(path) => {
             w.progress.with { mut p => p = Progress {} }
@@ -122,7 +122,7 @@ pub fn Worker.perform(w: Worker, id: u64, move action: Operation) -> Update need
     }
 }
 
-priv fn process_requests(w: Worker, background: bool) needs { AdminServices } {
+priv fn process_requests(w: Worker, background: bool) needs { AdminServices, WinListSys } {
     loop {
         let work = if background { w.surveys.recv() ?? break } else { w.requests.recv() ?? break }
         if work.id != w.generation.load(.Acquire) { continue }
@@ -176,7 +176,7 @@ priv fn watch_roots(w: Worker) needs { Platform } {
     }
 }
 
-pub fn run_app(initial: Option<str>) -> u8 needs { UiServices, AdminServices } {
+pub fn run_app(initial: Option<str>) -> u8 needs { UiServices, AdminServices, WinListSys, WinIconSys, WinDiskSys } {
     let w = Worker.new()
     let status = scope {
         let scanner = fork { process_requests(w, false) }
