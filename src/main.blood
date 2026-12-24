@@ -1,8 +1,9 @@
 namespace bloodroot
 
-priv fn dispatch(args: Vec<str>) -> u8 needs { UiServices, AdminServices, WinListSys, WinIconSys, WinDiskSys } {
+priv fn dispatch(args: Vec<str>) -> u8 needs { UiServices, AdminServices, WinListSys, WinIconSys, WinDiskSys, NtfsSys } {
     let first = args.get_cloned(0) ?? ""
     match first {
+        "search" => return index_cli(args)
         "scan" | "findings" | "worktrees" | "--help" | "-h" | "help" => return cli(args)
         "--version" => {
             std.sys.Stdio.write_out("bloodroot ${BLOODROOT_VERSION}\n") ?? return 1
@@ -20,7 +21,7 @@ priv fn dispatch(args: Vec<str>) -> u8 needs { UiServices, AdminServices, WinLis
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, ui.WindowHost, WinListSys, WinIconSys, WinConsoleSys, WinDiskSys } {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, ui.WindowHost, WinListSys, WinIconSys, WinConsoleSys, WinDiskSys, NtfsSys } {
         attach_parent_console()
         let home = normalize_path(std.sys.Env.var("USERPROFILE") ?? std.sys.Env.var("HOME") ?? "")
         let args = std.os.args()

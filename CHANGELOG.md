@@ -32,6 +32,16 @@
   0.22 s. Finding estimates use the same listing.
 - Real volume usage on the start page cards and the sidebar meter via
   `GetDiskFreeSpaceExW` instead of "0 bytes available".
+- Bloodroot Index extension (`bloodroot-index.exe`, `src/index_entry.blood`,
+  `src/index_cli.blood`, `src/ntfs_index.blood`, `native/ntfs.c`): optional
+  read-only NTFS index built from the Master File Table via Blood FFI with
+  USN journal updates, sorted entries plus a UTF-8 name arena, instant
+  case-insensitive search (`search`, `--json`), `build`/`update`/`watch`/`info`
+  commands and a `bloodroot search QUERY` entry in the main executable. The MFT
+  path needs an elevated terminal; `--walk` builds the same index from the
+  directory lister without elevation. All record, run and USN parsing is
+  bounds-checked and failures fall back to the normal scanner. CI builds and
+  releases both executables as raw artifacts. Tests 24 -> 27.
 - Advanced CodeQL analysis for Python and JavaScript/TypeScript and Dependabot
   updates for pinned GitHub Actions.
 

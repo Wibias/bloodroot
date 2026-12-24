@@ -9,9 +9,9 @@ Package {
         Dep { name: "motion", source: .Blood },
     ]
     ffi: Ffi {
-        symbols: ["bloodroot_list_dir", "bloodroot_set_window_icon", "bloodroot_attach_console", "bloodroot_disk_space"]
+        symbols: ["bloodroot_list_dir", "bloodroot_set_window_icon", "bloodroot_attach_console", "bloodroot_disk_space", "bloodroot_ntfs_*"]
         windows: Link {
-            c_sources: ["native/win_list.c", "native/win_icon.c", "native/win_console.c", "native/win_disk.c"]
+            c_sources: ["native/win_list.c", "native/win_icon.c", "native/win_console.c", "native/win_disk.c", "native/ntfs.c"]
             c_flags: ["-std=c11", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE"]
             libs: ["kernel32"]
         }
