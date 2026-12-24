@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Finish the Bloodroot executable after `blood build`.
+
+1. Marks the PE as a Windows GUI program (subsystem 2), so starting the app
+   does not open an extra console window. The CLI commands keep working when
+   stdout/stderr are redirected or inherited from a terminal.
+2. Embeds packaging/AppIcon.ico as the executable's icon resource (group icon
+   id 1): Explorer shows it and native/win_icon.c loads it for the window.
+
+Usage: scripts/postbuild.py dist/bloodroot.exe
+"""
+import ctypes
+import os
+import struct
+import sys
+
+PE_SUBSYSTEM_OFFSET = 0x5C  # e_lfanew + PE signature + COFF header + OptionalHeader.Subsystem
+IMAGE_SUBSYSTEM_WINDOWS_GUI = 2
+IMAGE_SUBSYSTEM_WINDOWS_CUI = 3
+RT_ICON = 3
+RT_GROUP_ICON = 14
+GROUP_ICON_ID = 1
+
+
+def patch_subsystem(path):
+    with open(path, "r+b") as exe:
+        dos = exe.read(0x40)
+        if len(dos) < 0x40 or dos[:2] != b"MZ":
+            raise SystemExit(f"{path} is not a PE executable")
+        pe = struct.unpack_from("<I", dos, 0x3C)[0]
+        exe.seek(pe)
+        if exe.read(4) != b"PE\0\0":
+            raise SystemExit(f"{path} has no PE signature")
+        exe.seek(pe + PE_SUBSYSTEM_OFFSET)
+        current = struct.unpack("<H", exe.read(2))[0]
+        if current == IMAGE_SUBSYSTEM_WINDOWS_GUI:
+            return "gui (already)"
+        if current != IMAGE_SUBSYSTEM_WINDOWS_CUI:
+            raise SystemExit(f"{path} has unexpected PE subsystem {current}")
+        exe.seek(pe + PE_SUBSYSTEM_OFFSET)
+        exe.write(struct.pack("<H", IMAGE_SUBSYSTEM_WINDOWS_GUI))
+        return "console -> gui"
+
+
+def read_ico(path):
+    raw = open(path, "rb").read()
+    reserved, kind, count = struct.unpack_from("<HHH", raw, 0)
+    if reserved != 0 or kind != 1 or count == 0:
+        raise SystemExit(f"{path} is not a Windows icon")
+    images = []
+    for i in range(count):
+        width, height, colors, unused, planes, bits, size, offset = struct.unpack_from("<BBBBHHII", raw, 6 + 16 * i)
+        if offset + size > len(raw):
+            raise SystemExit(f"{path} has a truncated image")
+        images.append((width, height, colors, unused, planes, bits, raw[offset:offset + size]))
+    return images
+
+
+def embed_icon(path, images):
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.BeginUpdateResourceW.argtypes = [ctypes.c_wchar_p, ctypes.c_bool]
+    k32.BeginUpdateResourceW.restype = ctypes.c_void_p
+    k32.UpdateResourceW.argtypes = [
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+        ctypes.c_ushort, ctypes.c_void_p, ctypes.c_uint,
+    ]
+    k32.UpdateResourceW.restype = ctypes.c_bool
+    k32.EndUpdateResourceW.argtypes = [ctypes.c_void_p, ctypes.c_bool]
+    k32.EndUpdateResourceW.restype = ctypes.c_bool
+
+    update = k32.BeginUpdateResourceW(os.path.abspath(path), False)
+    if not update:
+        raise OSError(ctypes.get_last_error(), "BeginUpdateResourceW failed")
+    ok = False
+    try:
+        group = bytearray(struct.pack("<HHH", 0, 1, len(images)))
+        for index, (width, height, colors, unused, planes, bits, blob) in enumerate(images):
+            icon_id = index + 1
+            data = ctypes.create_string_buffer(blob, len(blob))
+            if not k32.UpdateResourceW(update, RT_ICON, icon_id, 0, data, len(blob)):
+                raise OSError(ctypes.get_last_error(), "UpdateResourceW(RT_ICON) failed")
+            group += struct.pack("<BBBBHHIH", width, height, colors, unused, planes, bits, len(blob), icon_id)
+        data = ctypes.create_string_buffer(bytes(group), len(group))
+        if not k32.UpdateResourceW(update, RT_GROUP_ICON, GROUP_ICON_ID, 0, data, len(group)):
+            raise OSError(ctypes.get_last_error(), "UpdateResourceW(RT_GROUP_ICON) failed")
+        if not k32.EndUpdateResourceW(update, False):
+            raise OSError(ctypes.get_last_error(), "EndUpdateResourceW failed")
+        ok = True
+    finally:
+        if not ok:
+            k32.EndUpdateResourceW(update, True)
+
+
+def main():
+    exe = sys.argv[1] if len(sys.argv) > 1 else os.path.join("dist", "bloodroot.exe")
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    ico = os.path.join(root, "packaging", "AppIcon.ico")
+    if not os.path.isfile(exe):
+        raise SystemExit(f"missing {exe}; build it first")
+    if not os.path.isfile(ico):
+        raise SystemExit(f"missing {ico}; run scripts/make-icon.py packaging")
+    images = read_ico(ico)
+    subsystem = patch_subsystem(exe)
+    embed_icon(exe, images)
+    print(f"postbuild: subsystem {subsystem}; embedded {len(images)} icon sizes from {os.path.basename(ico)}")
+
+
+if __name__ == "__main__":
+    main()

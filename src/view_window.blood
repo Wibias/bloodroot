@@ -164,6 +164,7 @@ priv fn Bloodroot.explorer_heading(a: Bloodroot, mut v: ui.View<UiMsg>) {
     let detail = "${file_count(n.items)}   ·   ${format_size(n.size)}"
     if s.out_of_date { detail.push("   ·   Rescan for changes") }
     else if a.now < a.banner_until { detail.push("   ·   Scanned in ${elapsed_text(s.elapsed)}") }
+    else if s.restored { detail.push("   ·   Saved scan · Rescan to refresh") }
     v.stack("heading", ui.Box { h: .Fixed(HEADER) }) { mut v =>
         mark(mut v, x, 28.0, 272.0, 38.0, p.control, 10.0)
         a.heading(mut v, title, detail, 282.0)

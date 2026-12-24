@@ -1,0 +1,65 @@
+namespace bloodroot
+
+// Windows bulk directory listing. std.sys.Fs.list returns only names and
+// kinds and drops the metadata the kernel already handed over in the same
+// FILE_ID_BOTH_DIR_INFO batch, so the scanner used to call std.sys.Fs.stat
+// for every file (CreateFileW + GetFileInformationByHandle + CloseHandle).
+// native/win_list.c keeps sizes, file ids and reparse tags from that batch.
+
+@derive(Copy, Eq)
+pub enum ListKind { Dir, File }
+
+pub struct ListEntry {
+    name: str
+    kind: ListKind
+    size: u64
+    file_id: u64
+}
+
+priv const LIST_HEADER: u64 = 24u64
+priv const LIST_START: u64 = 65536u64
+priv const LIST_MAX: u64 = 268435456u64
+
+shareable extern service WinListSys {
+    fn list_dir(path: [u16], mut out: [u8]) -> i64 = "bloodroot_list_dir";
+}
+
+/// Lists one folder with sizes and file ids in a single pass. `scratch` is
+/// reused across calls so a scan allocates one buffer instead of one per
+/// folder. On failure the error is the Win32 code from the kernel.
+pub fn list_dir(path: str, mut scratch: Vec<u8>) -> Result<Vec<ListEntry>, u32> needs { WinListSys } {
+    let wide = std.utf16.utf8_to_utf16(path)
+    let units: [u16] = wide.view_of()
+    let cap: u64 = if scratch.len() >= LIST_START { scratch.len() } else { LIST_START }
+    loop {
+        if scratch.len() < cap {
+            let grown: Vec<u8> = Vec.filled(cap, 0u8)
+            scratch = move grown
+        }
+        let dst: [u8] = scratch.slice_mut(0u64, cap)
+        let r: i64 = WinListSys.list_dir(units, mut dst)
+        if r == -1i64 {
+            if cap >= LIST_MAX { return .Err(0u32) }
+            cap = std.num.min(cap * 4u64, LIST_MAX)
+            continue
+        }
+        if r < 0i64 { return .Err((-2i64 - r).to_u32()) }
+        let used: u64 = r.to_u64()
+        let entries: Vec<ListEntry> = []
+        let at: u64 = 0u64
+        while at + LIST_HEADER <= used {
+            let name_len: u64 = std.bytes.load_u32_le(dst, at).to_u64()
+            let kind_byte: u8 = dst[at + 4u64]
+            let size: u64 = std.bytes.load_u64_le(dst, at + 8u64)
+            let file_id: u64 = std.bytes.load_u64_le(dst, at + 16u64)
+            let name_at: u64 = at + LIST_HEADER
+            if name_at + name_len > used { break }
+            let name: str = std.text.from_utf8_lossy(dst[name_at..name_at + name_len])
+            entries.push(ListEntry {
+                name, kind: if kind_byte == 0u8 { .Dir } else { .File }, size, file_id,
+            })
+            at = name_at + name_len
+        }
+        return .Ok(move entries)
+    }
+}

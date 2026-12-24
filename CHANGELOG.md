@@ -1,5 +1,61 @@
 # Changelog
 
+## 0.2.0 - 2026-12-24
+
+### Added
+
+- Automatic build and release workflow. Every pull request and push builds
+  `bloodroot.exe` as the `bloodroot-windows-x64` artifact; when the version in
+  `package.blood` changes on `main`, the workflow creates the matching
+  `v<version>` tag and a GitHub Release with the raw `bloodroot.exe` attached
+  directly for download. The artifact is uploaded unarchived (`archive: false`),
+  so no ZIP is involved.
+- Saved scans. The last finished scan is stored in
+  `%LOCALAPPDATA%\Bloodroot\last-scan.bin` and restored at launch; the disk is
+  only walked again on a manual Scan, Rescan (Ctrl+R), Open folder or a `PATH`
+  argument. The header and breakdown say when a restored scan is shown.
+- Orbit breakdown column. Every child of the current folder gets a named row
+  with its colour swatch, size, share, bar and percentage, plus an aggregated
+  "smaller items" row, so no slice on the ring is left without an assignment.
+- Distinct chart inks. Branches rotate through a 12-colour palette and each
+  child derives its hue from its parent and sibling slot, so large folders
+  such as `Users` break into distinct colours instead of one monochrome wash;
+  Outline rows, the inspector preview and the colour-picker glyph share them.
+- Crimson sunburst wordmark in the sidebar, plus an embedded application icon
+  (`packaging/AppIcon.ico`, 16-256 px) used by File Explorer, the title bar and
+  the taskbar.
+- Windows bulk scanner via Blood FFI (`native/win_list.c`, `src/win_list.blood`).
+  One `FILE_ID_BOTH_DIR_INFO` listing per folder returns names, sizes, file ids
+  and reparse tags without opening every file for a stat; hard links are
+  deduplicated by file id. Measured 5-14x faster: `.codex` (70k files) went
+  from 4.8-7.6 s to 0.8-1.2 s, `Programs` (26k files) from 1.7-3.2 s to
+  0.22 s. Finding estimates use the same listing.
+- Real volume usage on the start page cards and the sidebar meter via
+  `GetDiskFreeSpaceExW` instead of "0 bytes available".
+- Advanced CodeQL analysis for Python and JavaScript/TypeScript and Dependabot
+  updates for pinned GitHub Actions.
+
+### Fixed
+
+- Pressing Scan on a drive root (for example `C:`) opened an empty view
+  ("0 files, 0 bytes, Scanned in 31 ms") instead of scanning. `absolute_folder`
+  ran the POSIX path normalizer, which turned `C:/` into the drive-relative
+  `C:`; drive roots now keep their separator.
+
+### Changed
+
+- Replaced the manual `Build Windows exe` workflow with the automatic build
+  and release workflow.
+- The executable is linked as a Windows GUI program by
+  `scripts/postbuild.py` (which also embeds the icon), so starting the app no
+  longer opens a console window; CLI commands reattach to the parent terminal
+  when needed. Builds now run `python scripts/postbuild.py dist/bloodroot.exe`
+  after `blood build`.
+- Hard links are deduplicated with the file id returned by the bulk listing
+  instead of a separate `Stat.nlink` probe per file.
+- Bumped Bloodroot to 0.2.0 after removing the legacy macOS tree and adding
+  the CI hardening changes listed under 0.1.0.
+
 ## 0.1.0 - 2026-12-24
 
 Initial Bloodroot release, built from Petal 0.7.0 and Leech for Windows.

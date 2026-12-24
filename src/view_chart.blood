@@ -164,10 +164,10 @@ priv fn Bloodroot.map_options(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32) {
                 hot_area(mut v, "colour", 115.0, 0.0, 101.0, 34.0, p.base, p.hover, .Panel(.Colour))
                 v.stack("spectrum", point_box(123.0, 10.0, 14.0, 14.0)) { mut v =>
                     v.canvas_static("wheel", ui.Size { w: 14.0, h: 14.0 }) { mut ctx =>
-                        for i in 0..6 {
+                        for i in 0..12 {
                             let f = i.to_f32()
-                            ctx.arc(ui.canvas.Pt.new(7.0, 7.0), 5.25, f * motion.TAU / 6.0, (f + 1.0) * motion.TAU / 6.0,
-                                ui.canvas.StrokeStyle { width: 3.0, ink: ui_rgb(branch_color(i)) })
+                            ctx.arc(ui.canvas.Pt.new(7.0, 7.0), 5.25, f * motion.TAU / 12.0, (f + 1.0) * motion.TAU / 12.0,
+                                ui.canvas.StrokeStyle { width: 2.6, ink: ui_rgb(branch_color(i)) })
                         }
                     }
                 }
@@ -259,41 +259,51 @@ priv fn Bloodroot.empty_map(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, h: f32)
 
 pub fn Bloodroot.chart_view(a: Bloodroot, mut v: ui.View<UiMsg>) {
     let p = a.ink()
+    let full = a.content_width()
     let w = a.map_width()
     let h = a.chart_height()
     let width = a.chart_width()
     let inset = (w - width) * 0.5
-    v.col("map", ui.Box { w: .Fixed(w), h: .Fill }) { mut v =>
-        if a.results() && a.chart.parts.is_empty() {
-            a.empty_map(mut v, w, h)
-            a.legend_view(mut v, w)
-            a.map_options(mut v, w)
-            return
-        }
-        v.stack("visual", ui.Box.fixed(w, h)) { mut v =>
-            v.stack("middle", point_box(inset, 0.0, width, h)) { mut v =>
-                v.stack("chart", ui.Box { w: .Fixed(width), h: .Fixed(h), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-                    if !a.session.tree.nodes.is_empty() {
-                        paint_chart(mut v, a.chart, a.session, a.hover, a.legend, p, p.base)
+    let show_breakdown = a.results() && a.nav.layout == .Orbit
+    let bw = if show_breakdown { full - w } else { 0.0 }
+    let row_w = if show_breakdown { full } else { w }
+    v.row("map-row", ui.Box { w: .Fixed(row_w), h: .Fill }) { mut v =>
+        v.col("map", ui.Box { w: .Fixed(w), h: .Fill }) { mut v =>
+            if a.results() && a.chart.parts.is_empty() {
+                a.empty_map(mut v, w, h)
+                a.legend_view(mut v, w)
+                a.map_options(mut v, w)
+                return
+            }
+            v.stack("visual", ui.Box.fixed(w, h)) { mut v =>
+                v.stack("middle", point_box(inset, 0.0, width, h)) { mut v =>
+                    v.stack("chart", ui.Box { w: .Fixed(width), h: .Fixed(h), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                        if !a.session.tree.nodes.is_empty() {
+                            paint_chart(mut v, a.chart, a.session, a.hover, a.legend, p, p.base)
+                        }
+                        a.map_labels(mut v, width, h)
                     }
-                    a.map_labels(mut v, width, h)
-                }
-                if a.results() {
-                    v.on_input() { move e =>
-                        match e.kind {
-                            .Move => .Send(.Hover(e.x, e.y))
-                            .Down { .. } => .Send(.Pick(e.x, e.y))
-                            .Leave => .Send(.LeaveChart)
-                            _ => .Pass
+                    if a.results() {
+                        v.on_input() { move e =>
+                            match e.kind {
+                                .Move => .Send(.Hover(e.x, e.y))
+                                .Down { .. } => .Send(.Pick(e.x, e.y))
+                                .Leave => .Send(.LeaveChart)
+                                _ => .Pass
+                            }
                         }
                     }
                 }
             }
-            if inset > 0.0 && !a.chart.edges.is_empty() { a.callouts(mut v, w, h) }
+            if a.results() {
+                a.legend_view(mut v, w)
+                a.map_options(mut v, w)
+            }
         }
-        if a.results() {
-            a.legend_view(mut v, w)
-            a.map_options(mut v, w)
+        if show_breakdown {
+            v.col("breakdown", ui.Box { w: .Fixed(bw), h: .Fill, style: fill(mut v, p.panel, 0.0) }) { mut v =>
+                a.breakdown(mut v, bw, a.explore_height())
+            }
         }
     }
 }

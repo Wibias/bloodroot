@@ -46,6 +46,7 @@ pub struct Chart {
 }
 
 pub fn Chart.swatch(c: Chart, ix: u64) -> u32 { c.swatches.lookup(ix) ?? 0xdc1f3a }
+pub fn Chart.swatch_of(c: Chart, ix: u64) -> Option<u32> { c.swatches.lookup(ix) }
 pub fn Chart.kind_of(c: Chart, ix: u64) -> FileKind {
     let .Some(i) = c.category_parts.lookup(ix) else { return .Mixed }
     c.parts[i].category ?? .Mixed
@@ -141,7 +142,7 @@ priv fn Chart.layout(mut c: Chart, s: Session) -> Vec<Piece> {
             let _ = c.visible.insert(kind)
             category = .Some(kind)
         }
-        let tint = color_for(s, seg, c.by, category, group)
+        let tint = color_for(s, seg, c.by, category)
         if seg.depth == 0 && seg.hit is .Node(ix) { c.swatches.insert(ix, tint.rgb()) }
         let target = if tiled { tiles[i] } else {
             Frame { x0: seg.start * share, x1: seg.end * share, y0: seg.depth.to_f32(), y1: seg.depth.to_f32() + 1.0 }

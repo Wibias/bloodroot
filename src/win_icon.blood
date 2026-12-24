@@ -1,0 +1,23 @@
+namespace bloodroot
+
+// native/win_icon.c loads the icon resource scripts/postbuild.py embeds and
+// applies it to the ui window. Returns false when the build has no icon
+// resource, which is harmless.
+extern service WinIconSys {
+    fn set_window_icon() -> i32 = "bloodroot_set_window_icon";
+}
+
+pub fn apply_window_icon() -> bool needs { WinIconSys } {
+    WinIconSys.set_window_icon() != 0
+}
+
+extern service WinConsoleSys {
+    fn attach_console() = "bloodroot_attach_console";
+}
+
+/// Reconnects stdout/stderr to the parent terminal when a GUI-subsystem build
+/// runs a CLI command without inherited handles. Does nothing when output is
+/// already piped or redirected.
+pub fn attach_parent_console() needs { WinConsoleSys } {
+    WinConsoleSys.attach_console()
+}

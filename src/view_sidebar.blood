@@ -24,7 +24,7 @@ pub fn Bloodroot.find_path(a: Bloodroot, path: str) -> Option<u64> {
     t.find(path)
 }
 
-pub fn Bloodroot.go_to_path(mut a: Bloodroot, path: str) needs { Platform } {
+pub fn Bloodroot.go_to_path(mut a: Bloodroot, path: str) needs { Platform, WinDiskSys } {
     if a.find_path(path) is .Some(ix) { a.visit(ix) }
     else if !path.is_empty() { a.begin(path) }
 }
@@ -130,6 +130,23 @@ pub fn Bloodroot.sidebar(a: Bloodroot, mut v: ui.View<UiMsg>) {
     let drop = if a.grab is .Some(g) { g.dragging && a.over_collector(g.x, g.y) } else { false }
     v.stack("sidebar", ui.Box { w: .Fixed(w), h: .Fill, style: fill(mut v, p.side, 0.0) }) { mut v =>
         mark(mut v, w - 1.0, 0.0, 1.0, h, p.line, 0.0)
+        // Brand mark: the crimson sunburst from the app icon, so the window
+        // reads as Bloodroot before any scan exists.
+        v.stack("brand", point_box(18.0, 14.0, 26.0, 26.0)) { mut v =>
+            v.stack("logo", ui.Box.fixed(26.0, 26.0)) { mut v =>
+                v.canvas_static("rings", ui.Size { w: 26.0, h: 26.0 }) { mut c =>
+                    let mid = ui.canvas.Pt.new(13.0, 13.0)
+                    for i in 0..12 {
+                        let f = i.to_f32() / 12.0
+                        let gap = 0.026
+                        c.arc(mid, 10.2, f * motion.TAU - 1.5707963 + gap, (f + 1.0) * motion.TAU - 1.5707963 - gap,
+                            ui.canvas.StrokeStyle { width: 4.0, ink: ui_rgb(branch_color(i)) })
+                    }
+                }
+                mark(mut v, 10.0, 10.0, 6.0, 6.0, p.accent, 3.0)
+            }
+        }
+        caption(mut v, "brand-name", 50.0, 12.0, w - 100.0, 30.0, "Bloodroot", 16.5, true, p.text, .Left)
         if !a.disks.is_empty() {
             let disk = a.disks[a.volume_index()]
             let free = disk.free.to_f32() / std.num.max(1, disk.total).to_f32()

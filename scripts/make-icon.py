@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Draw Bloodroot's crimson sunburst app icon and write AppIcon.png.
+"""Draw Bloodroot's crimson sunburst app icon and write AppIcon.png and AppIcon.ico.
 
 Usage: scripts/make-icon.py <output-dir>
 Requires Pillow.
@@ -12,6 +12,7 @@ from PIL import Image, ImageDraw, ImageFilter
 
 SIZE = 1024
 SCALE = 4
+ICO_SIZES = [(16, 16), (20, 20), (24, 24), (32, 32), (40, 40), (48, 48), (64, 64), (128, 128), (256, 256)]
 
 
 def rgb(value):
@@ -104,7 +105,10 @@ def main():
     os.makedirs(out_dir, exist_ok=True)
     icon = draw_icon()
     icon.save(os.path.join(out_dir, "AppIcon.png"))
-    print(f"wrote {out_dir}/AppIcon.png")
+    # The .ico carries every size Windows asks for: the window icon
+    # (native/win_icon.c) and the executable's Explorer icon share it.
+    icon.save(os.path.join(out_dir, "AppIcon.ico"), format="ICO", sizes=ICO_SIZES)
+    print(f"wrote {out_dir}/AppIcon.png and {out_dir}/AppIcon.ico")
 
 
 if __name__ == "__main__":
