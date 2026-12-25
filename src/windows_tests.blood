@@ -31,12 +31,13 @@ test "live snapshot totals count folders below LIVE_DEPTH once" {
         let progress = std.sync.Mutex.new(Progress {})
         let cancelled = std.sync.Atomic.new(false)
         let tree = scan_progress(root, progress, cancelled, .Live)
-        assert tree.nodes[0].size == expected
-        assert tree.nodes[0].items == 3
+        assert tree.size(0) == expected
+        assert tree.items(0) == 3
+        tree.release()
         let finished = std.sync.Mutex.into_inner(move progress)
         let snapshot = live_snapshot(mut finished, root)
-        assert snapshot.tree.nodes[0].size == expected
-        assert snapshot.tree.nodes[0].items == 3
+        assert snapshot.tree.size(0) == expected
+        assert snapshot.tree.items(0) == 3
     }
 }
 
@@ -52,8 +53,9 @@ test "hard-linked files count their bytes once" {
         let tree = scan_progress(root, progress, std.sync.Atomic.new(false), .Full)
         let _ = std.sync.Mutex.into_inner(move progress)
         assert tree.errors == 0
-        assert tree.nodes[0].size == 20
-        assert tree.nodes[0].items == 2
+        assert tree.size(0) == 20
+        assert tree.items(0) == 2
+        tree.release()
     }
 }
 
@@ -145,9 +147,55 @@ test "scan nodes keep the folder and file modification time" {
         std.sys.Fs.make_dir_all("$root/sub")?
         std.sys.write_text("$root/file.txt", "abc")?
         let tree = scan_tree(root, .Full)
-        assert tree.nodes.len() == 3
-        for ix in 1..tree.nodes.len() {
-            assert tree.nodes[ix].modified > 1_600_000_000u64
+        assert tree.count() == 3
+        for ix in 1..tree.count() {
+            assert tree.meta(ix).modified > 1_600_000_000u64
         }
+        tree.release()
+    }
+}
+
+test "disk-backed snapshots reopen and keep mutations private" {
+    provide { std.sys.Host, std.os.Libc, UserHome("C:/Users/Public"), RealTime, WinListSys } {
+        let temp = std.r#test.TempDir.with_prefix("bloodroot-disk-tree")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = normalize_path(temp.path())
+        let scanroot = join_rel(root, "root")
+        let saved = join_rel(root, "saved")
+        std.sys.Fs.make_dir_all("$scanroot/a")?
+        std.sys.Fs.make_dir_all("$scanroot/b")?
+        std.sys.write_text("$scanroot/top.bin", "12345")?
+        std.sys.write_text("$scanroot/a/nested.bin", "12345678901234567890")?
+        std.sys.write_text("$scanroot/b/other.bin", "12345")?
+        let progress = std.sync.Mutex.new(Progress {})
+        let tree = scan_progress_to(scanroot, progress, std.sync.Atomic.new(false), .Full, saved)
+        let _ = std.sync.Mutex.into_inner(move progress)
+        let total_nodes = tree.count()
+        assert total_nodes == 6u64
+        assert tree.size(0) == 30u64
+        assert tree.items(0) == 3u64
+        let kids = tree.children(0)
+        let folder_a: u64 = 0u64
+        let folder_b: u64 = 0u64
+        for child in kids {
+            if tree.name(child) == "a" { folder_a = child }
+            if tree.name(child) == "b" { folder_b = child }
+        }
+        assert folder_a != 0u64 && folder_b != 0u64
+        let removed: Vec<u64> = [folder_a, folder_b]
+        tree.remove_all(removed)
+        assert tree.size(0) == 5u64
+        assert tree.items(0) == 1u64
+        assert tree.parent(folder_a).is_none() && tree.parent(folder_b).is_none()
+        assert !tree.is_attached(folder_a) && !tree.is_attached(folder_b)
+        assert tree.children(0).len() == 1u64
+        tree.release()
+        let path = join_rel(saved, "last-scan.bin")
+        let wide = std.utf16.utf8_to_utf16(path)
+        let units: [u16] = wide.view_of()
+        let reopened = WinListSys.tree_open_any(units)
+        assert reopened != 0u64
+        assert WinListSys.tree_count(reopened) == total_nodes
+        WinListSys.tree_close(reopened)
     }
 }

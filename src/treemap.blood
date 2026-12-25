@@ -77,29 +77,29 @@ priv fn squarify(sectors: Vec<Sector>, area: Frame) -> Vec<Frame> {
 
 // A nearly empty wrapper (e.g. an app containing only Contents) produces
 // the very same tile. Open the whole chain in one click in either direction.
-priv fn fills_parent(t: Tree, ix: u64) -> Option<u64> {
-    let node = t.nodes[ix]
-    if node.size == 0 { return .None }
-    for child in node.children {
-        let n = t.nodes[child]
-        if n.kind == .Dir && node.size.saturating_sub(n.size).to_f64() < node.size.to_f64() * MIN_TURNS * 0.5 {
+priv fn fills_parent(t: Tree, ix: u64) -> Option<u64> needs { WinListSys } {
+    let node_size = t.size(ix)
+    if node_size == 0u64 { return .None }
+    for child in t.children(ix) {
+        let child_size = t.size(child)
+        if t.kind(child) == .Dir && node_size.saturating_sub(child_size).to_f64() < node_size.to_f64() * MIN_TURNS * 0.5 {
             return .Some(child)
         }
     }
     .None
 }
 
-pub fn treemap_opened(t: Tree, ix: u64) -> u64 {
+pub fn treemap_opened(t: Tree, ix: u64) -> u64 needs { WinListSys } {
     let at = ix
     while fills_parent(t, at) is .Some(inner) { at = inner }
     at
 }
 
-pub fn treemap_enclosing(t: Tree, ix: u64) -> Option<u64> {
+pub fn treemap_enclosing(t: Tree, ix: u64) -> Option<u64> needs { WinListSys } {
     let below = ix
-    let .Some(up) = t.nodes[below].parent else { return .None }
+    let .Some(up) = t.parent(below) else { return .None }
     while fills_parent(t, up) == .Some(below) {
-        let .Some(parent) = t.nodes[up].parent else { break }
+        let .Some(parent) = t.parent(up) else { break }
         below = up
         up = parent
     }

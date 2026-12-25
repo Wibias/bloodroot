@@ -231,11 +231,11 @@ priv fn path_in_bundle(path: str) -> bool {
 }
 
 /// A whole bundle may be collected, never its internals.
-pub fn is_inside_bundle(tree: Tree, ix: u64) -> bool {
-    let at = tree.nodes[ix].parent
+pub fn is_inside_bundle(tree: Tree, ix: u64) -> bool needs { WinListSys } {
+    let at = tree.parent(ix)
     while at is .Some(parent) {
-        if is_bundle(tree.nodes[parent].name) { return true }
-        at = tree.nodes[parent].parent
+        if is_bundle(tree.name(parent)) { return true }
+        at = tree.parent(parent)
     }
     path_in_bundle(std.path.parent(tree.root_path) ?? "")
 }
@@ -246,8 +246,8 @@ priv fn excluded_area(name: str) -> bool {
         || name == "System Volume Information" || is_bundle(name)
 }
 
-priv fn project_root_allowed(tree: Tree, bases: Bases) -> bool needs { Platform } {
-    if tree.nodes.is_empty() || off_limits(bases, tree.root_path) { return false }
+priv fn project_root_allowed(tree: Tree, bases: Bases) -> bool needs { Platform, WinListSys } {
+    if tree.is_empty() || off_limits(bases, tree.root_path) { return false }
     let root = canonical_path(tree.root_path) ?? tree.root_path.clone()
     for part in root.split("/") { if excluded_area(part) { return false } }
     true
@@ -287,12 +287,12 @@ priv fn keep_finding_file(names: Set<str>, name: str) -> bool {
     project_marker(name) != .Other || names.contains_str(name) || git_bucket(name)
 }
 
-priv fn project_owner(tree: Tree, ix: u64, cargo: bool) -> bool needs { Platform } {
+priv fn project_owner(tree: Tree, ix: u64, cargo: bool) -> bool needs { Platform, WinListSys } {
     let manifest = false
     let locked = false
-    for child in tree.nodes[ix].children {
-        if tree.nodes[child].kind != .File { continue }
-        match project_marker(tree.nodes[child].name) {
+    for child in tree.children(ix) {
+        if tree.kind(child) != .File { continue }
+        match project_marker(tree.name(child)) {
             .Cargo if cargo => { manifest = true },
             .Package if !cargo => { manifest = true },
             .Lock => { locked = true },
@@ -309,14 +309,14 @@ priv fn project_owner(tree: Tree, ix: u64, cargo: bool) -> bool needs { Platform
     owned_by_user(tree.path_of(ix))
 }
 
-pub fn loose_objects_size(tree: Tree, git: u64) -> u64 {
+pub fn loose_objects_size(tree: Tree, git: u64) -> u64 needs { WinListSys } {
     let size: u64 = 0
-    for child in tree.nodes[git].children {
-        if tree.nodes[child].name != "objects" { continue }
-        for obj in tree.nodes[child].children {
-            let name = tree.nodes[obj].name
+    for child in tree.children(git) {
+        if tree.name(child) != "objects" { continue }
+        for obj in tree.children(child) {
+            let name = tree.name(obj)
             if git_bucket(name) {
-                size += tree.nodes[obj].size
+                size += tree.size(obj)
             }
         }
         break
@@ -346,11 +346,11 @@ pub fn git_worktree_commands(paths: Vec<str>) -> str {
 @derive(Copy)
 priv struct GitRepo { ix: u64, loose: u64 }
 
-priv fn project_finding(tree: Tree, move nodes: Vec<u64>, cargo: bool, min_size: u64, mut found: Vec<Finding>) {
+priv fn project_finding(tree: Tree, move nodes: Vec<u64>, cargo: bool, min_size: u64, mut found: Vec<Finding>) needs { WinListSys } {
     // Largest project first, so "Show first" opens the most useful item.
-    nodes.sort_by { a, b => tree.nodes[b].size.cmp(tree.nodes[a].size) }
+    nodes.sort_by { a, b => tree.size(b).cmp(tree.size(a)) }
     let size: u64 = 0
-    for ix in nodes { size += tree.nodes[ix].size }
+    for ix in nodes { size += tree.size(ix) }
     if nodes.is_empty() || size < min_size { return }
     let count = nodes.len()
     let noun = if count == 1 { "project" } else { "projects" }
@@ -376,7 +376,7 @@ priv fn verified_finding(f: Finding, early: Vec<Early>) -> bool {
     false
 }
 
-priv fn findings_after_scan(tree: Tree, early: Vec<Early>) -> Vec<Finding> needs { Platform } {
+priv fn findings_after_scan(tree: Tree, early: Vec<Early>) -> Vec<Finding> needs { Platform, WinListSys } {
     let found = from_tree(tree, Bases.for_root(tree.root_path))
     for f in mut found {
         if f.pending && verified_finding(f, early) { f.pending = false }
@@ -384,18 +384,18 @@ priv fn findings_after_scan(tree: Tree, early: Vec<Early>) -> Vec<Finding> needs
     found
 }
 
-pub fn from_tree(tree: Tree, bases: Bases) -> Vec<Finding> needs { Platform } {
+pub fn from_tree(tree: Tree, bases: Bases) -> Vec<Finding> needs { Platform, WinListSys } {
     from_tree_min(tree, bases, MIN_SIZE)
 }
 
-priv fn from_tree_min(tree: Tree, bases: Bases, min_size: u64) -> Vec<Finding> needs { Platform } {
+priv fn from_tree_min(tree: Tree, bases: Bases, min_size: u64) -> Vec<Finding> needs { Platform, WinListSys } {
     let found: Vec<Finding> = []
-    if tree.nodes.is_empty() || path_in_bundle(visible_root(tree.root_path)) { return found }
+    if tree.is_empty() || path_in_bundle(visible_root(tree.root_path)) { return found }
     for c in catalog() {
         let .Some(path) = bases.locate(c) else { continue }
         let .Some(ix) = tree.find(path) else { continue }
-        let size = tree.nodes[ix].size
-        if size >= min_size && !is_bundle(tree.nodes[ix].name) && !is_inside_bundle(tree, ix) {
+        let size = tree.size(ix)
+        if size >= min_size && !is_bundle(tree.name(ix)) && !is_inside_bundle(tree, ix) {
             found.push(location_finding(c, path, size, [ix]))
         }
     }
@@ -410,10 +410,11 @@ priv fn from_tree_min(tree: Tree, bases: Bases, min_size: u64) -> Vec<Finding> n
     // Descending into a dependency or build tree would count nested projects twice.
     while (try stack.pop()).ok() is .Some(ix) {
         let beside = dir_marks(tree, ix)
-        for child in tree.nodes[ix].children {
-            let cname = tree.nodes[child].name
-            let is_dir = tree.nodes[child].kind == .Dir
-            if !is_dir && !(tree.nodes[child].kind == .File && cname == ".git") { continue }
+        for child in tree.children(ix) {
+            let cname = tree.name(child)
+            let ckind = tree.kind(child)
+            let is_dir = ckind == .Dir
+            if !is_dir && !(ckind == .File && cname == ".git") { continue }
             let own_marks = if is_dir && cname != ".git" && cname != "node_modules" && cname != "target" { dir_marks(tree, child) } else { 0 }
             match cname {
                 "node_modules" => {
@@ -426,7 +427,7 @@ priv fn from_tree_min(tree: Tree, bases: Bases, min_size: u64) -> Vec<Finding> n
                     } else { stack.push(child) }
                 },
                 ".git" => {
-                    if tree.nodes[child].kind == .File {
+                    if ckind == .File {
                         if is_linked_git_file(tree, child) && owned_by_user(tree.path_of(ix)) { worktrees.push(ix) }
                     } else {
                         let loose = loose_objects_size(tree, child)
@@ -463,9 +464,9 @@ priv fn from_tree_min(tree: Tree, bases: Bases, min_size: u64) -> Vec<Finding> n
     for kind in BUILD_KINDS {
         let nodes = build_nodes[kind.ix()].clone()
         if nodes.is_empty() { continue }
-        nodes.sort_by { a, b => tree.nodes[b].size.cmp(tree.nodes[a].size) }
+        nodes.sort_by { a, b => tree.size(b).cmp(tree.size(a)) }
         let size: u64 = 0
-        for ix in nodes { size += tree.nodes[ix].size }
+        for ix in nodes { size += tree.size(ix) }
         if size < min_size { continue }
         found.push(Finding {
             title: kind.title(), blurb: kind.blurb(nodes.len()), safety: kind.safety(),
@@ -473,9 +474,9 @@ priv fn from_tree_min(tree: Tree, bases: Bases, min_size: u64) -> Vec<Finding> n
         })
     }
     if !worktrees.is_empty() {
-        worktrees.sort_by { a, b => tree.nodes[b].size.cmp(tree.nodes[a].size) }
+        worktrees.sort_by { a, b => tree.size(b).cmp(tree.size(a)) }
         let size: u64 = 0
-        for ix in worktrees { size += tree.nodes[ix].size }
+        for ix in worktrees { size += tree.size(ix) }
         if size >= min_size {
             let count = worktrees.len()
             let blurb = if count == 1 {

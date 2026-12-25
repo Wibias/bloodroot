@@ -1,6 +1,6 @@
 namespace bloodroot
 
-pub fn Bloodroot.action(mut a: Bloodroot, sh: ui.Window, msg: UiMsg) needs { UiServices, WinDiskSys } {
+pub fn Bloodroot.action(mut a: Bloodroot, sh: ui.Window, msg: UiMsg) needs { UiServices, WinDiskSys, WinListSys } {
     if !(msg is .Tip(_, _, _)) { a.tip = .None }
     if a.capture {
         match msg {
@@ -111,14 +111,14 @@ pub fn Bloodroot.action(mut a: Bloodroot, sh: ui.Window, msg: UiMsg) needs { UiS
         .Collect(ix) => a.request_collect(ix)
         .Remove(ix) => a.request_remove(ix)
         .Reveal(ix) => {
-            if a.results() && ix < a.session.tree.nodes.len() {
+            if a.results() && ix < a.session.tree.count() {
                 if !reveal_path(a.session.tree.path_of(ix)) {
                     a.session.notice = "Couldn’t reveal this item in File Explorer."
                 }
             }
         }
         .CopyPath(ix) => {
-            if a.results() && ix < a.session.tree.nodes.len() {
+            if a.results() && ix < a.session.tree.count() {
                 let path = a.session.shown_path(ix)
                 let short = a.shorten(path)
                 a.copy_text(sh, path, "Copied $short")
@@ -129,8 +129,8 @@ pub fn Bloodroot.action(mut a: Bloodroot, sh: ui.Window, msg: UiMsg) needs { UiS
                 let f = a.session.findings[i]
                 if !f.nodes.is_empty() {
                     let ix = f.nodes[0]
-                    let parent = a.session.tree.nodes[ix].parent
-                    if f.fix is .Worktrees && parent is .Some(at) && a.session.tree.nodes[ix].kind == .Dir {
+                    let parent = a.session.tree.parent(ix)
+                    if f.fix is .Worktrees && parent is .Some(at) && a.session.tree.kind(ix) == .Dir {
                         // Reveal the worktree folder in its parent so its size,
                         // date and review label are visible. Entering a nearly
                         // empty worktree would only select its .git pointer file.
@@ -172,7 +172,7 @@ pub fn Bloodroot.action(mut a: Bloodroot, sh: ui.Window, msg: UiMsg) needs { UiS
             }
         }
         .Drop(x, y) => {
-            if a.grab is .Some(g) && g.ix < a.session.tree.nodes.len() {
+            if a.grab is .Some(g) && g.ix < a.session.tree.count() {
                 if !g.dragging { a.pick_item(g.ix) }
                 else if a.over_collector(x, y) { a.request_collect(g.ix) }
             }

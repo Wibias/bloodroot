@@ -72,13 +72,13 @@ pub fn project_mark(name: str) -> u16 {
     else { 0 }
 }
 
-pub fn dir_marks(tree: Tree, ix: u64) -> u16 {
+pub fn dir_marks(tree: Tree, ix: u64) -> u16 needs { WinListSys } {
     let marks: u16 = 0
-    if ix >= tree.nodes.len() { return marks }
-    for child in tree.nodes[ix].children {
-        let mark = project_mark(tree.nodes[child].name)
+    if ix >= tree.count() { return marks }
+    for child in tree.children(ix) {
+        let mark = project_mark(tree.name(child))
         if mark == 0 { continue }
-        if mark == MARK_GIT || tree.nodes[child].kind == .File { marks = marks | mark }
+        if mark == MARK_GIT || tree.kind(child) == .File { marks = marks | mark }
     }
     marks
 }

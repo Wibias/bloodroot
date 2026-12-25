@@ -9,27 +9,30 @@ priv fn Bloodroot.panel_title(a: Bloodroot, mut v: ui.View<UiMsg>, title: str, w
 priv fn Bloodroot.details(a: Bloodroot, mut v: ui.View<UiMsg>, ix: u64, w: f32) {
     let p = a.ink()
     let s = a.session
-    if !s.valid(ix) { return }
-    let n = s.tree.nodes[ix]
+    if !s.view_valid(ix) { return }
+    let kind = s.view.kind(ix)
+    let name = s.view.name(ix)
+    let size = s.view.size(ix)
+    let modified = s.view.modified(ix)
     let items = a.summary_for(ix)
     let (label, ink) = a.selection_detail(ix, items)
-    let virtual = n.kind == .Other
-    let added = s.is_collected(ix)
+    let virtual = kind == .Other
+    let added = s.is_collected_cached(ix)
     mark(mut v, 24.0, 148.0, w - 48.0, 1.0, p.line, 0.0)
     a.panel_title(mut v, "Item details", w)
-    glyph(mut v, "type", 24.0, 73.0, 44.0, item_symbol(n), 32.0, a.item_ink(ix))
-    caption(mut v, "name", 82.0, 62.0, w - 206.0, 31.0, n.name, 17.0, true, p.text, .Left)
-    caption(mut v, "amount", w - 118.0, 62.0, 94.0, 31.0, format_size(n.size), 16.0, true, p.text, .Right)
-    let detail = if virtual { "Volume accounting" } else { fit_path(mut v, a.shorten(s.shown_path(ix)), w - 108.0) }
+    glyph(mut v, "type", 24.0, 73.0, 44.0, item_symbol_cached(s.view, ix), 32.0, a.item_ink(ix))
+    caption(mut v, "name", 82.0, 62.0, w - 206.0, 31.0, name, 17.0, true, p.text, .Left)
+    caption(mut v, "amount", w - 118.0, 62.0, 94.0, 31.0, format_size(size), 16.0, true, p.text, .Right)
+    let detail = if virtual { "Volume accounting" } else { fit_path(mut v, a.shorten(s.view_shown_path(ix)), w - 108.0) }
     caption(mut v, "path", 82.0, 94.0, w - 106.0, 23.0, detail, 12.0, false, p.dim, .Left)
     if !virtual {
-        caption(mut v, "modified", 24.0, 121.0, w - 48.0, 20.0, "Modified  ${format_modified(n.modified)}", 12.5, false, p.dim, .Left)
+        caption(mut v, "modified", 24.0, 121.0, w - 48.0, 20.0, "Modified  ${format_modified(modified)}", 12.5, false, p.dim, .Left)
     }
     caption(mut v, "summary", 24.0, 163.0, w - 48.0, 24.0, label, 14.0, true, ink, .Left)
     let note = if virtual { "Open scan details to check permissions and unreadable folders." }
         else if ix == 0 { "Bloodroot keeps the scan root in place. Choose a file or folder inside it to collect." }
-        else if is_inside_bundle(s.tree, ix) { "Part of an app. Collect the whole app to avoid breaking it." }
-        else if s.labels.of(s.tree, ix) is .Some(l) {
+        else if s.view.inside_bundle(s.tree.root_path, ix) { "Part of an app. Collect the whole app to avoid breaking it." }
+        else if s.labels.of_cache(s.view, ix) is .Some(l) {
             let explanation = "Open Findings for cleanup guidance."
             for f in s.findings { if f.title == l.title && f.safety == l.safety { explanation = f.blurb.clone(); break } }
             explanation
@@ -46,7 +49,7 @@ priv fn Bloodroot.details(a: Bloodroot, mut v: ui.View<UiMsg>, ix: u64, w: f32) 
     if !items.indices.is_empty() {
         button(mut v, "review", 270.0, 270.0, 99.0, 36.0, "Review", .Review(ix, .None, .None), p, p.base)
     }
-    if added || s.can_collect(ix) {
+    if added || s.can_collect_cached(ix) {
         button(mut v, "collect", w - 150.0, 270.0, 126.0, 36.0, if added { "✓  Collected" } else { "＋  Collect" },
             if added { .Remove(ix) } else { .Collect(ix) }, p, if added { p.base } else { p.button })
     }
@@ -55,24 +58,24 @@ priv fn Bloodroot.details(a: Bloodroot, mut v: ui.View<UiMsg>, ix: u64, w: f32) 
 priv fn Bloodroot.scan_info(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32) {
     let p = a.ink()
     let s = a.session
-    let t = s.tree
-    let root = t.nodes[0]
+    let root_items = s.view.items(0)
+    let root_size = s.view.size(0)
     let room = w - 48.0
     mark(mut v, 24.0, 166.0, room, 1.0, p.line, 0.0)
     mark(mut v, 24.0, 307.0, room, 1.0, p.line, 0.0)
     a.panel_title(mut v, "Scan details", w)
     caption(mut v, "root", 24.0, 57.0, room, 23.0, a.shorten(s.root), 15.0, true, p.text, .Left)
-    let stats = "${file_count(root.items)}   ·   ${format_size(root.size)}   ·   Scanned in ${elapsed_text(s.elapsed)}"
+    let stats = "${file_count(root_items)}   ·   ${format_size(root_size)}   ·   Scanned in ${elapsed_text(s.elapsed)}"
     caption(mut v, "stats", 24.0, 86.0, room, 20.0, stats, 13.0, false, p.second, .Left)
-    let cloud = "${format_count(t.cloud_only)} cloud-only   ·   ${format_count(t.errors)} unreadable"
+    let cloud = "${format_count(s.tree.cloud_only)} cloud-only   ·   ${format_count(s.tree.errors)} unreadable"
     if a.unreadable_size > 0 { cloud.push(" (${format_size(a.unreadable_size)})") }
-    if t.purgeable is .Some(bytes) { cloud.push("   ·   ${format_size(bytes)} purgeable") }
+    if s.tree.purgeable is .Some(bytes) { cloud.push("   ·   ${format_size(bytes)} purgeable") }
     caption(mut v, "volume", 24.0, 109.0, room, 20.0, cloud, 13.0, false, p.dim, .Left)
     let live = if s.out_of_date { "Folder monitoring is incomplete. Rescan to refresh." } else { "Rescan to refresh changes in this scan." }
     caption(mut v, "watch", 24.0, 132.0, room, 20.0, live, 13.0, false, if s.out_of_date { p.warn } else { p.dim }, .Left)
     caption(mut v, "access", 24.0, 179.0, room, 25.0, "Windows permissions", 16.0, true, p.text, .Left)
-    let explanation = if t.unreadable.is_empty() { "Every scanned folder was readable." }
-        else { "${format_count(t.unreadable.len())} folders could not be read. Choose another folder or check its permissions in Windows." }
+    let explanation = if s.tree.unreadable.is_empty() { "Every scanned folder was readable." }
+        else { "${format_count(s.tree.unreadable.len())} folders could not be read. Choose another folder or check its permissions in Windows." }
     paragraph(mut v, explanation, 24.0, 207.0, room, 2, p)
     button(mut v, "rescan", 24.0, 256.0, 110.0, 34.0, "Rescan", .Rescan, p, p.base)
     caption(mut v, "fs-info", 24.0, 320.0, room, 25.0, "Windows file sizes", 16.0, true, p.text, .Left)
@@ -82,7 +85,7 @@ priv fn Bloodroot.scan_info(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32) {
 priv fn Bloodroot.path_panel(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, h: f32) {
     let p = a.ink()
     let s = a.session
-    let chain = s.tree.ancestry(s.focus)
+    let chain = s.view.ancestry(s.focus)
     a.panel_title(mut v, "Enclosing folders", w)
     v.stack("paths-at", point_box(14.0, 60.0, w - 28.0, h - 76.0)) { mut v =>
         v.scroll("scroll", ui.Box.fill()) { mut v =>
@@ -93,7 +96,7 @@ priv fn Bloodroot.path_panel(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, h: f32
                     v.stack("crumb-$ix", ui.Box.fixed(w - 28.0, 42.0)) { mut v =>
                         hot_area(mut v, "open", 0.0, 0.0, w - 28.0, 42.0, if i == 0 { p.selected } else { p.base }, p.hover, .Crumb(ix))
                         glyph(mut v, "folder", 10.0, 10.0, 22.0, "folder", 15.0, ink)
-                        caption(mut v, "path", 40.0, 0.0, w - 84.0, 42.0, a.shorten(s.shown_path(ix)), 13.0, i == 0, ink, .Left)
+                        caption(mut v, "path", 40.0, 0.0, w - 84.0, 42.0, a.shorten(s.view_shown_path(ix)), 13.0, i == 0, ink, .Left)
                     }
                 }
             }
@@ -114,7 +117,7 @@ priv fn Bloodroot.search_panel(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, h: f
     let count = q.hits.len()
     let prompt = if q.needle.is_empty() { "Type a file, folder or finding name." }
         else if q.limited { "Showing the first 100 matches. Type more to narrow the search." }
-        else if q.next < s.tree.nodes.len() { "Searching…" }
+        else if q.next < s.tree.count() { "Searching…" }
         else if count == 0 { "No matching items" }
         else if count == 1 { "1 result" } else { "$count results" }
     caption(mut v, "count", 23.0, 108.0, w - 46.0, 24.0, prompt, 12.5, false, p.dim, .Left)
@@ -123,7 +126,7 @@ priv fn Bloodroot.search_panel(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, h: f
     let end = std.num.min(start + capacity, count)
     for i in start..end {
         let (title, detail, icon) = match q.hits[i] {
-            .Item(ix) => (s.tree.nodes[ix].name.clone(), a.shorten(s.shown_path(ix)), item_symbol(s.tree.nodes[ix]))
+            .Item(ix) => (s.view.name(ix), a.shorten(s.view_shown_path(ix)), item_symbol_cached(s.view, ix))
             .Finding(f) => {
                 if f >= s.findings.len() { continue }
                 (s.findings[f].title.clone(), "Finding   ·   ${safety_label(s.findings[f].safety)}", "sparkles")
@@ -147,7 +150,7 @@ pub fn Bloodroot.panel(a: Bloodroot, mut v: ui.View<UiMsg>) {
         .Volumes => std.num.min(a.height - 86.0, 160.0 + a.disks.len().to_f32() * 126.0)
         .ScanInfo => 438.0
         .Details(_) => 330.0
-        .Path => std.num.min(440.0, 79.0 + a.session.tree.ancestry(a.session.focus).len().to_f32() * 44.0)
+        .Path => std.num.min(440.0, 79.0 + a.session.view.ancestry(a.session.focus).len().to_f32() * 44.0)
         .Colour => 186.0
         .Closed => return
     }

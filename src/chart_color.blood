@@ -89,7 +89,7 @@ priv fn folder_color(sector: Sector) -> Tint {
     branch_tint(sector.tone.to_u64(), sector.depth)
 }
 
-priv fn color_for(s: Session, sector: Sector, by: ColorBy, kind: Option<FileKind>) -> Tint {
+priv fn color_for(s: Session, sector: Sector, by: ColorBy, kind: Option<FileKind>) -> Tint needs { WinListSys } {
     if s.scanning || by == .Folder { return folder_color(sector) }
     let base = if by == .Kind {
         let .Some(k) = kind else { return folder_color(sector) }

@@ -89,7 +89,7 @@ pub struct Bloodroot {
 }
 
 pub fn Bloodroot.results(a: Bloodroot) -> bool {
-    !a.session.scanning && !a.session.root.is_empty() && a.session.focus < a.session.tree.nodes.len()
+    !a.session.scanning && !a.session.root.is_empty() && a.session.focus < a.session.tree.count()
 }
 
 pub fn Bloodroot.reset_hover(mut a: Bloodroot) {
@@ -100,7 +100,7 @@ pub fn Bloodroot.reset_hover(mut a: Bloodroot) {
     a.tip = .None
 }
 
-pub fn Bloodroot.begin(mut a: Bloodroot, path: str) needs { Platform, WinDiskSys } {
+pub fn Bloodroot.begin(mut a: Bloodroot, path: str) needs { Platform, WinDiskSys, WinListSys } {
     if a.session.trashing || a.session.deleting_snapshots { return }
     a.pending_scan = .None
     a.reset_hover()
@@ -129,7 +129,7 @@ pub fn Bloodroot.show_scan_view(mut a: Bloodroot) {
     a.nav.page = .Explore
 }
 
-pub fn Bloodroot.request_scan(mut a: Bloodroot, path: str) needs { Platform, WinDiskSys } {
+pub fn Bloodroot.request_scan(mut a: Bloodroot, path: str) needs { Platform, WinDiskSys, WinListSys } {
     if a.session.scanning {
         if !path.is_empty() && path != a.session.root {
             a.pending_scan = .Some(path.clone())
@@ -141,14 +141,14 @@ pub fn Bloodroot.request_scan(mut a: Bloodroot, path: str) needs { Platform, Win
     a.go_to_path(path)
 }
 
-pub fn Bloodroot.up(a: Bloodroot) -> Option<u64> {
+pub fn Bloodroot.up(a: Bloodroot) -> Option<u64> needs { WinListSys } {
     if !a.results() { return .None }
     if a.nav.layout != .Outline && a.mode == .Treemap { return treemap_enclosing(a.session.tree, a.session.focus) }
-    a.session.tree.nodes[a.session.focus].parent
+    a.session.tree.parent(a.session.focus)
 }
 
-pub fn Bloodroot.navigate(mut a: Bloodroot, ix: u64, skip: bool) {
-    if !a.results() || ix >= a.session.tree.nodes.len() || !a.session.tree.is_attached(ix) || a.session.tree.nodes[ix].kind != .Dir { return }
+pub fn Bloodroot.navigate(mut a: Bloodroot, ix: u64, skip: bool) needs { WinListSys } {
+    if !a.results() || ix >= a.session.tree.count() || !a.session.tree.is_attached(ix) || a.session.tree.kind(ix) != .Dir { return }
     if ix == a.session.focus { a.show_page(.Explore); return }
     let previous = a.location()
     a.remember()
@@ -176,7 +176,7 @@ pub fn Bloodroot.copy_text(mut a: Bloodroot, sh: ui.Window, value: str, message:
     a.session.notice = if sh.clipboard_write(value) { message.clone() } else { "Couldn’t copy to the clipboard." }
 }
 
-pub fn Bloodroot.request_collect(mut a: Bloodroot, ix: u64) {
+pub fn Bloodroot.request_collect(mut a: Bloodroot, ix: u64) needs { WinListSys } {
     if !a.results() || a.session.trashing || !a.session.tree.is_attached(ix) { return }
     if a.session.can_collect(ix) {
         a.session.collect(ix)
@@ -187,7 +187,7 @@ pub fn Bloodroot.request_collect(mut a: Bloodroot, ix: u64) {
     }
 }
 
-pub fn Bloodroot.request_remove(mut a: Bloodroot, ix: u64) {
+pub fn Bloodroot.request_remove(mut a: Bloodroot, ix: u64) needs { WinListSys } {
     if a.session.trashing { return }
     a.session.uncollect(ix)
     if a.session.is_collected(ix) {
@@ -195,7 +195,7 @@ pub fn Bloodroot.request_remove(mut a: Bloodroot, ix: u64) {
     }
 }
 
-pub fn Bloodroot.fix(mut a: Bloodroot, sh: ui.Window, i: u64) needs { ui.WindowHost } {
+pub fn Bloodroot.fix(mut a: Bloodroot, sh: ui.Window, i: u64) needs { ui.WindowHost, WinListSys } {
     if i >= a.session.findings.len() || !a.results() { return }
     let f = a.session.findings[i]
     match f.fix {
@@ -221,15 +221,14 @@ pub fn Bloodroot.fix(mut a: Bloodroot, sh: ui.Window, i: u64) needs { ui.WindowH
     }
 }
 
-pub fn Bloodroot.snapshots(mut a: Bloodroot) needs { Platform } {
+pub fn Bloodroot.snapshots(mut a: Bloodroot) needs { Platform, WinListSys } {
     a.time_machine = false
     a.snapshot_summary = ""
     a.unreadable_size = 0
-    if !a.session.tree.nodes.is_empty() {
-        for ix in a.session.tree.nodes[0].children {
-            let child = a.session.tree.nodes[ix]
-            if child.kind == .Other && child.name == NOT_READABLE {
-                a.unreadable_size = child.size
+    if !a.session.tree.is_empty() {
+        for ix in a.session.tree.children(0) {
+            if a.session.tree.kind(ix) == .Other && a.session.tree.name(ix) == NOT_READABLE {
+                a.unreadable_size = a.session.tree.size(ix)
                 break
             }
         }
@@ -248,7 +247,7 @@ pub fn Bloodroot.snapshots(mut a: Bloodroot) needs { Platform } {
     a.snapshot_summary = "${std.text.join(labels, ", ")} · oldest $date"
 }
 
-pub fn Bloodroot.tick(mut a: Bloodroot, worker: Worker, client: IndexClient, sh: ui.Window) -> bool needs { UiServices, WinDiskSys } {
+pub fn Bloodroot.tick(mut a: Bloodroot, worker: Worker, client: IndexClient, sh: ui.Window) -> bool needs { UiServices, WinDiskSys, WinListSys } {
     let before = a.now
     a.now = now_ms()
     let changed = !a.messages.is_empty()
@@ -271,7 +270,7 @@ pub fn Bloodroot.tick(mut a: Bloodroot, worker: Worker, client: IndexClient, sh:
             changed = true
         }
     }
-    if a.launch_timing is .Some(start) && !a.session.tree.nodes.is_empty() {
+    if a.launch_timing is .Some(start) && !a.session.tree.is_empty() {
         std.sys.Stdio.eprintln("timing: first live chart ${a.now.saturating_sub(start)} ms after launch")
         a.launch_timing = .None
     }
@@ -318,6 +317,7 @@ pub fn Bloodroot.tick(mut a: Bloodroot, worker: Worker, client: IndexClient, sh:
         }
     }
     if a.nav.panel == .Search && a.results() && a.nav.search.advance(a.session) { changed = true }
+    a.prepare_view()
     a.refresh_workspace()
     if !a.session.root.is_empty() && a.nav.page == .Explore {
         if a.results() && a.nav.layout == .Outline {

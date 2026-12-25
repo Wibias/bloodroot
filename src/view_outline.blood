@@ -66,10 +66,10 @@ priv fn Bloodroot.table_header(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, cols
 }
 
 pub fn Bloodroot.row_ink(a: Bloodroot, row: TreeRow) -> u32 {
-    if a.session.tree.nodes[row.ix].kind == .Other { return a.ink().muted }
+    if a.session.view.kind(row.ix) == .Other { return a.ink().muted }
     if a.nav.layout == .Split && a.by != .Folder {
         if a.by == .Kind { return kind_color(a.chart.kind_of(row.ix)) }
-        let label = a.session.labels.of(a.session.tree, row.ix)
+        let label = a.session.labels.of_cache(a.session.view, row.ix)
         return safety_color(if label is .Some(l) { .Some(l.safety) } else { .None })
     }
     branch_tint(row.group, std.num.min(3, row.depth)).rgb()
@@ -78,11 +78,15 @@ pub fn Bloodroot.row_ink(a: Bloodroot, row: TreeRow) -> u32 {
 priv fn Bloodroot.file_row(a: Bloodroot, mut v: ui.View<UiMsg>, row: TreeRow, w: f32, columns: Columns) {
     let ix = row.ix
     let s = a.session
-    let n = s.tree.nodes[ix]
+    let kind = s.view.kind(ix)
+    let name = s.view.name(ix)
+    let size = s.view.size(ix)
+    let items = s.view.items(ix)
+    let modified = s.view.modified(ix)
     let p = a.ink()
     let chosen = ix == a.nav.selected
     let hover = if a.hover is .Some(.Node(target)) {
-        ix == target || (!a.nav.expanded.contains(ix) && s.tree.is_ancestor_or_self(ix, target))
+        ix == target || (!a.nav.expanded.contains(ix) && s.view.is_ancestor_or_self(ix, target))
     } else { false }
     let ink = if chosen { p.accent } else { p.text }
     let bg = if chosen { p.selected } else if hover { p.hover } else { p.base }
@@ -90,38 +94,39 @@ priv fn Bloodroot.file_row(a: Bloodroot, mut v: ui.View<UiMsg>, row: TreeRow, w:
     let expanded = a.nav.expanded.contains(ix)
     let depth = std.num.min(row.depth, ((columns.name_end - 108.0) / 16.0).to_u64())
     let dx = depth.to_f32() * 16.0
-    let collected = if a.nav.members.is_empty() || a.nav.member_version != s.collector_version { s.is_collected(ix) }
-        else { covered_by_member(s.tree, a.nav.members, ix) }
+    let collected = if a.nav.members.is_empty() || a.nav.member_version != s.collector_version { s.is_collected_cached(ix) }
+        else { s.view.covered_by_member(a.nav.members, ix) }
     let pad: f32 = if collected { 22.0 } else { 0.0 }
     v.stack("item-$ix", ui.Box { h: .Fixed(ROW_H), style: fill(mut v, bg, 7.0) }) { mut v =>
         if depth > 0 { mark(mut v, dx - 7.0, 0.0, 1.0, ROW_H, if chosen { p.muted } else { p.line }, 0.0) }
         if columns.share {
-            let share = unit_interval(n.size.to_f32() / std.num.max(1, s.tree.nodes[s.focus].size).to_f32())
+            let share = unit_interval(size.to_f32() / std.num.max(1, s.view.size(s.focus)).to_f32())
             mark(mut v, columns.share_x - 12.0, 17.0, 61.0, 4.0, if chosen { p.track } else { p.control }, 2.0)
-            if n.size > 0 { mark(mut v, columns.share_x - 12.0, 17.0, std.num.max(2.0, 61.0 * share), 4.0, shade, 2.0) }
+            if size > 0 { mark(mut v, columns.share_x - 12.0, 17.0, std.num.max(2.0, 61.0 * share), 4.0, shade, 2.0) }
         }
-        glyph(mut v, "icon", dx + 18.0, 9.0, 20.0, item_symbol(n), 14.0, shade)
-        caption(mut v, "name", dx + 43.0, 0.0, columns.name_end - 56.0 - dx - pad, ROW_H, n.name, 14.0, chosen, ink, .Left)
+        glyph(mut v, "icon", dx + 18.0, 9.0, 20.0, item_symbol_cached(s.view, ix), 14.0, shade)
+        caption(mut v, "name", dx + 43.0, 0.0, columns.name_end - 56.0 - dx - pad, ROW_H, name.clone(), 14.0, chosen, ink, .Left)
         if collected { glyph(mut v, "added", columns.name_end - 34.0, 11.0, 16.0, "checkmark.circle.fill", 12.0, p.accent) }
         if columns.modified {
-            caption(mut v, "modified", columns.modified_x, 0.0, 128.0, ROW_H, format_modified_column(n.modified), 12.0, chosen, if chosen { ink } else { p.dim }, .Left)
+            caption(mut v, "modified", columns.modified_x, 0.0, 128.0, ROW_H, format_modified_column(modified), 12.0, chosen, if chosen { ink } else { p.dim }, .Left)
         }
         if columns.count {
-            let count = if n.kind == .Other { "–" } else { format_count(listed_files(n)) }
+            let listed = if kind == .File { 1u64 } else { items }
+            let count = if kind == .Other { "–" } else { format_count(listed) }
             caption(mut v, "count", columns.share_x - 90.0, 0.0, 66.0, ROW_H, count, 13.0, chosen, if chosen { ink } else { p.dim }, .Right)
         }
-        caption(mut v, "size", columns.size_x - 12.0, 0.0, 79.0, ROW_H, format_size(n.size), 13.5, chosen, if chosen { ink } else { p.dim }, .Right)
+        caption(mut v, "size", columns.size_x - 12.0, 0.0, 79.0, ROW_H, format_size(size), 13.5, chosen, if chosen { ink } else { p.dim }, .Right)
         v.spacer("hit", .Fill, .Fill)
         v.on_input() { move e => row_event(move e, ix) }
         let state = if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }
-        v.describe(if expanded { state | ui.EXPANDED } else { state }, "${n.name}, ${format_size(n.size)}, modified ${format_modified(n.modified)}")
-        if !n.children.is_empty() {
+        v.describe(if expanded { state | ui.EXPANDED } else { state }, "${name.clone()}, ${format_size(size)}, modified ${format_modified(modified)}")
+        if s.view.child_count(ix) > 0u64 {
             hot_area(mut v, "toggle", dx, 4.0, 19.0, 30.0, bg, if chosen { p.selected } else { p.hover }, .Toggle(ix))
             glyph(mut v, "chevron", dx + 2.0, 11.0, 16.0, if expanded { "chevron.down" } else { "chevron.right" }, 10.0, if chosen { ink } else { p.dim })
         }
         if chosen || hover {
             hot_area(mut v, "open", w - 47.0, 4.0, 22.0, 30.0, bg, p.hover, .Navigate(ix))
-            glyph(mut v, "arrow", w - 44.0, 11.0, 16.0, if n.kind == .Dir { "arrow.up.right" } else { "info.circle" }, 11.0, ink)
+            glyph(mut v, "arrow", w - 44.0, 11.0, 16.0, if kind == .Dir { "arrow.up.right" } else { "info.circle" }, 11.0, ink)
         }
     }
 }

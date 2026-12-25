@@ -37,9 +37,9 @@ pub fn Sector.owner(sector: Sector) -> u64 {
     }
 }
 
-priv fn partition(t: Tree, focus: u64, limit: u64) -> Vec<Sector> {
+priv fn partition(t: Tree, focus: u64, limit: u64) -> Vec<Sector> needs { WinListSys } {
     let out: Vec<Sector> = []
-    if limit > 0 && focus < t.nodes.len() {
+    if limit > 0 && focus < t.count() {
         divide_sector(t, focus, 0, limit, 0.0, 1.0, 0, mut out)
     }
     out
@@ -53,23 +53,25 @@ priv fn child_tone(parent_tone: u64, index: u64) -> u64 {
     (parent_tone * 3u64 + index * 5u64 + 1u64) % 12u64
 }
 
-priv fn divide_sector(t: Tree, parent: u64, depth: u64, limit: u64, start: f32, end: f32, parent_tone: u64, mut out: Vec<Sector>) {
-    let node = t.nodes[parent]
-    if node.size == 0 { return }
-    let unit = (end - start).to_f64() / node.size.to_f64()
+priv fn divide_sector(t: Tree, parent: u64, depth: u64, limit: u64, start: f32, end: f32, parent_tone: u64, mut out: Vec<Sector>) needs { WinListSys } {
+    let parent_size = t.size(parent)
+    if parent_size == 0u64 { return }
+    let children = t.children(parent)
+    let unit = (end - start).to_f64() / parent_size.to_f64()
     let bytes: u64 = 0
     let i: u64 = 0
-    while i < node.children.len() {
-        let first = node.children[i]
-        let child = t.nodes[first]
+    while i < children.len() {
+        let first = children[i]
+        let child_size = t.size(first)
+        let child_kind = t.kind(first)
         let lo = start + (bytes.to_f64() * unit).to_f32()
         let before = bytes
         let from = i
-        if child.size.to_f64() * unit < MIN_TURNS {
+        if child_size.to_f64() * unit < MIN_TURNS {
             // Only merge consecutive small entries. Live scans are in arrival
             // order, and the pending APFS slice is always pinned to the end.
-            while i < node.children.len() {
-                let size = t.nodes[node.children[i]].size
+            while i < children.len() {
+                let size = t.size(children[i])
                 if size.to_f64() * unit >= MIN_TURNS { break }
                 bytes += size
                 i += 1
@@ -83,13 +85,13 @@ priv fn divide_sector(t: Tree, parent: u64, depth: u64, limit: u64, start: f32, 
             }
             continue
         }
-        bytes += child.size
+        bytes += child_size
         let index = i
         i += 1
         let hi = start + (bytes.to_f64() * unit).to_f32()
         let tone = (if depth == 0 { index } else { child_tone(parent_tone, index) }).to_u8()
-        out.push(Sector { hit: .Node(first), first, kind: child.kind, depth, start: lo, end: hi, tone })
-        if child.kind == .Dir && depth + 1 < limit {
+        out.push(Sector { hit: .Node(first), first, kind: child_kind, depth, start: lo, end: hi, tone })
+        if child_kind == .Dir && depth + 1 < limit {
             divide_sector(t, first, depth + 1, limit, lo, hi, tone.to_u64(), mut out)
         }
     }
@@ -97,8 +99,8 @@ priv fn divide_sector(t: Tree, parent: u64, depth: u64, limit: u64, start: f32, 
 
 // Locate a descendant even when it was below the depth or width cut-off.
 // Zooming via breadcrumbs and the sidebar uses exactly the chart's proportions.
-priv fn frame_of(t: Tree, ancestor: u64, ix: u64) -> Option<Frame> {
-    if ix >= t.nodes.len() { return .None }
+priv fn frame_of(t: Tree, ancestor: u64, ix: u64) -> Option<Frame> needs { WinListSys } {
+    if ix >= t.count() { return .None }
     let chain = t.ancestry(ix)
     let i: u64 = 0
     while i < chain.len() && chain[i] != ancestor { i += 1 }
@@ -107,16 +109,16 @@ priv fn frame_of(t: Tree, ancestor: u64, ix: u64) -> Option<Frame> {
     let span: f64 = 1.0
     let depth = (chain.len() - i - 1).to_f32()
     while i + 1 < chain.len() {
-        let parent = t.nodes[chain[i]]
-        if parent.size == 0 { return .None }
+        let parent_size = t.size(chain[i])
+        if parent_size == 0u64 { return .None }
         let child = chain[i + 1]
         let before: u64 = 0
-        for sibling in parent.children {
+        for sibling in t.children(chain[i]) {
             if sibling == child { break }
-            before += t.nodes[sibling].size
+            before += t.size(sibling)
         }
-        x += span * before.to_f64() / parent.size.to_f64()
-        span *= t.nodes[child].size.to_f64() / parent.size.to_f64()
+        x += span * before.to_f64() / parent_size.to_f64()
+        span *= t.size(child).to_f64() / parent_size.to_f64()
         i += 1
     }
     .Some(Frame { x0: x.to_f32(), x1: (x + span).to_f32(), y0: depth, y1: depth + 1.0 })

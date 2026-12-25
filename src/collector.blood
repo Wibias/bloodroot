@@ -1,16 +1,16 @@
 namespace bloodroot
 
-pub fn Session.can_collect(s: Session, ix: u64) -> bool {
+pub fn Session.can_collect(s: Session, ix: u64) -> bool needs { WinListSys } {
     if s.scanning || s.trashing || ix == 0 || !s.tree.is_attached(ix) { return false }
-    if s.root_in_bundle || s.tree.nodes[ix].kind == .Other || is_inside_bundle(s.tree, ix) { return false }
+    if s.root_in_bundle || s.tree.kind(ix) == .Other || is_inside_bundle(s.tree, ix) { return false }
     // A lossy name must never address a different, valid UTF-8 sibling.
     let at = ix
     while at != 0 {
-        let name = s.tree.nodes[at].name
+        let name = s.tree.name(at)
         if name == "." || name == ".." || name.is_empty() || name.contains("/") || name.contains("�") {
             return false
         }
-        at = s.tree.nodes[at].parent ?? return false
+        at = s.tree.parent(at) ?? return false
     }
     // Findings managed by their own app or cleanup command cannot enter the
     // Trash through a back door in the list or chart.
@@ -21,7 +21,7 @@ pub fn Session.can_collect(s: Session, ix: u64) -> bool {
                 // A linked worktree itself and its .git pointer stay review-only.
                 // Rebuildable artifacts inside a worktree are ordinary cleanup
                 // items, so they must not be blocked by the review bookmark.
-                if ix == root || (s.tree.nodes[ix].kind == .File && s.tree.nodes[ix].parent == .Some(root) && s.tree.nodes[ix].name == ".git") { return false }
+                if ix == root || (s.tree.kind(ix) == .File && s.tree.parent(ix) == .Some(root) && s.tree.name(ix) == ".git") { return false }
                 continue
             }
             if s.tree.is_ancestor_or_self(root, ix) { return false }
@@ -30,7 +30,7 @@ pub fn Session.can_collect(s: Session, ix: u64) -> bool {
     true
 }
 
-pub fn Session.is_collected(s: Session, ix: u64) -> bool {
+pub fn Session.is_collected(s: Session, ix: u64) -> bool needs { WinListSys } {
     for member in s.collector {
         if s.tree.is_ancestor_or_self(member, ix) { return true }
     }
@@ -43,7 +43,7 @@ pub fn Session.selection_changed(mut s: Session) {
     s.estimate_due = !s.collector.is_empty()
 }
 
-pub fn Session.collect(mut s: Session, ix: u64) {
+pub fn Session.collect(mut s: Session, ix: u64) needs { WinListSys } {
     if !s.can_collect(ix) || s.is_collected(ix) { return }
     s.collector.retain { member => !s.tree.is_ancestor_or_self(ix, member) }
     s.collector.push(ix)
@@ -52,16 +52,16 @@ pub fn Session.collect(mut s: Session, ix: u64) {
 
 // A grouped finding can contain thousands of disjoint projects. Look up
 // their ancestors in one index instead of rescanning the Collector per item.
-priv fn covered_by_member(tree: Tree, members: Set<u64>, ix: u64) -> bool {
+priv fn covered_by_member(tree: Tree, members: Set<u64>, ix: u64) -> bool needs { WinListSys } {
     let at = ix
-    while at < tree.nodes.len() {
+    while at < tree.count() {
         if members.contains(at) { return true }
-        at = tree.nodes[at].parent ?? return false
+        at = tree.parent(at) ?? return false
     }
     false
 }
 
-priv fn finding_collected(s: Session, i: u64) -> bool {
+priv fn finding_collected(s: Session, i: u64) -> bool needs { WinListSys } {
     if !s.findings[i].collectable() || s.findings[i].nodes.is_empty() { return false }
     for ix in s.findings[i].nodes {
         if !s.is_collected(ix) { return false }
@@ -72,7 +72,7 @@ priv fn finding_collected(s: Session, i: u64) -> bool {
 // A project finding can add thousands of folders at once. Avoid searching
 // the whole Collector for each one on every redraw. For large selections,
 // index the Collector once per frame and check each folder and its ancestors.
-priv fn finding_selected(s: Session, i: u64, mut members: Set<u64>) -> bool {
+priv fn finding_selected(s: Session, i: u64, mut members: Set<u64>) -> bool needs { WinListSys } {
     let f = s.findings[i]
     if f.nodes.len() < 32 || s.collector.len() < 32 { return finding_collected(s, i) }
     if !f.collectable() { return false }
@@ -85,7 +85,7 @@ priv fn finding_selected(s: Session, i: u64, mut members: Set<u64>) -> bool {
     true
 }
 
-pub fn Session.collect_finding(mut s: Session, ix: u64) {
+pub fn Session.collect_finding(mut s: Session, ix: u64) needs { WinListSys } {
     if ix >= s.findings.len() || !s.findings[ix].collectable() || s.trashing || s.scanning { return }
     let nodes = s.findings[ix].nodes
     if nodes.len() == 1 {
@@ -106,13 +106,13 @@ pub fn Session.collect_finding(mut s: Session, ix: u64) {
     // A parent added later supersedes earlier descendants, just as it
     // would when collecting the same items individually.
     s.collector.retain { member =>
-        let .Some(parent) = s.tree.nodes[member].parent else { return true }
+        let .Some(parent) = s.tree.parent(member) else { return true }
         !covered_by_member(s.tree, members, parent)
     }
     s.selection_changed()
 }
 
-pub fn Session.uncollect_finding(mut s: Session, ix: u64) {
+pub fn Session.uncollect_finding(mut s: Session, ix: u64) needs { WinListSys } {
     if s.trashing || ix >= s.findings.len() || !s.findings[ix].collectable() { return }
     let targets = Set.with_capacity<u64>(s.findings[ix].nodes.len())
     for node in s.findings[ix].nodes { let _ = targets.insert(node) }
@@ -145,13 +145,13 @@ pub fn Session.empty_collector(mut s: Session) {
     s.selection_changed()
 }
 
-pub fn Session.collected_size(s: Session) -> u64 {
+pub fn Session.collected_size(s: Session) -> u64 needs { WinListSys } {
     let total: u64 = 0
-    for ix in s.collector { total += s.tree.nodes[ix].size }
+    for ix in s.collector { total += s.tree.size(ix) }
     total
 }
 
-pub fn Session.selection_paths(s: Session) -> Vec<str> {
+pub fn Session.selection_paths(s: Session) -> Vec<str> needs { WinListSys } {
     let paths: Vec<str> = []
     for ix in s.collector { paths.push(s.tree.path_of(ix)) }
     paths
@@ -159,9 +159,9 @@ pub fn Session.selection_paths(s: Session) -> Vec<str> {
 
 // The scan root can be an alias. Pin its destination at scan time, then
 // reject a redirected root or parent before calling either Trash API.
-pub fn Session.trash_path(s: Session, ix: u64) -> Option<str> needs { Platform } {
+pub fn Session.trash_path(s: Session, ix: u64) -> Option<str> needs { Platform, WinListSys } {
     if s.resolved_root.is_empty() || s.root_in_bundle { return .None }
-    let parent = s.tree.nodes[ix].parent?
+    let parent = s.tree.parent(ix)?
     let path = s.tree.path_of(parent)
     // A drive root keeps its trailing slash (`D:/`), so the relative tail is
     // either empty, starts with `/`, or (below a drive root) directly with a name.
@@ -170,16 +170,16 @@ pub fn Session.trash_path(s: Session, ix: u64) -> Option<str> needs { Platform }
     let expected = if s.root == "/" { path.clone() } else if rel.is_empty() { s.resolved_root.clone() }
         else { join_rel(s.resolved_root, rel) }
     if canonical_path(path)? != expected || path_in_bundle(expected) { return .None }
-    .Some(std.path.join(expected, s.tree.nodes[ix].name))
+    .Some(std.path.join(expected, s.tree.name(ix)))
 }
 
-pub fn Session.trash_paths(s: Session) -> Option<Vec<str>> needs { Platform } {
+pub fn Session.trash_paths(s: Session) -> Option<Vec<str>> needs { Platform, WinListSys } {
     let paths: Vec<str> = []
     for ix in s.collector { paths.push(s.trash_path(ix)?) }
     .Some(paths)
 }
 
-pub fn Session.trash_collector(mut s: Session) needs { Platform, DialogServices } {
+pub fn Session.trash_collector(mut s: Session) needs { Platform, DialogServices, WinListSys } {
     if s.trashing || s.collector.is_empty() || s.admin_reading || s.deleting_snapshots { return }
     if s.refreshing { s.notice = "The folder is changing. Review the selection again."; return }
     for ix in s.collector {
@@ -188,7 +188,7 @@ pub fn Session.trash_collector(mut s: Session) needs { Platform, DialogServices 
             return
         }
     }
-    let what = if s.collector.len() == 1 { "“${s.tree.nodes[s.collector[0]].name}”" }
+    let what = if s.collector.len() == 1 { "“${s.tree.name(s.collector[0])}”" }
         else { "${format_count(s.collector.len())} items" }
     let amount = if s.collector_frees is .Some(n) { format_size(n) }
         else { "up to ${format_size(s.collected_size())} (still checking shared blocks)" }
@@ -207,7 +207,7 @@ priv fn trash_remaining(path: str, finder_error: str) -> str needs { Platform, D
     }
 }
 
-pub fn Session.trash_result(mut s: Session, finder_error: str) needs { Platform, DialogServices } {
+pub fn Session.trash_result(mut s: Session, finder_error: str) needs { Platform, DialogServices, WinListSys } {
     let failed: Vec<u64> = []
     let removed: Vec<u64> = []
     let reason = ""
@@ -221,7 +221,7 @@ pub fn Session.trash_result(mut s: Session, finder_error: str) needs { Platform,
                 continue
             }
         }
-        if s.tree.is_ancestor_or_self(ix, s.focus) { s.focus = s.tree.nodes[ix].parent ?? 0 }
+        if s.tree.is_ancestor_or_self(ix, s.focus) { s.focus = s.tree.parent(ix) ?? 0 }
         removed.push(ix)
     }
     s.tree.remove_all(removed)

@@ -52,13 +52,15 @@ pub struct Session {
     admin_due: bool = false
     trash_due: bool = false
     reload_at: Vec<u64> = []
+    view: ViewCache = ViewCache {}
 }
 
-pub fn Session.stop(mut s: Session) {
+pub fn Session.stop(mut s: Session) needs { WinListSys } {
+    s.tree.release()
     s = Session { generation: s.generation + 1, revision: s.revision + 1 }
 }
 
-pub fn Session.start(mut s: Session, path: str) needs { Platform } {
+pub fn Session.start(mut s: Session, path: str) needs { Platform, WinListSys } {
     if s.trashing || s.deleting_snapshots { return }
     s.stop()
     match absolute_folder(path) {
@@ -74,7 +76,7 @@ pub fn Session.start(mut s: Session, path: str) needs { Platform } {
     }
 }
 
-pub fn Session.shown_path(s: Session, ix: u64) -> str {
+pub fn Session.shown_path(s: Session, ix: u64) -> str needs { WinListSys } {
     let path = s.tree.path_of(ix)
     if s.root == "/" && s.tree.root_path == "/System/Volumes/Data" {
         if ix == 0 { return "/" }
@@ -113,14 +115,15 @@ pub fn Session.snapshot(mut s: Session, mut p: Progress, now: u64) needs { Platf
     s.tree.cloud_only = p.cloud_only
 }
 
-pub fn Session.finish(mut s: Session, move tree: Tree, move findings: Vec<Finding>, now: u64) {
-    if tree.nodes.is_empty() { s.stop(); s.notice = "Couldn’t read this folder."; return }
+pub fn Session.finish(mut s: Session, move tree: Tree, move findings: Vec<Finding>, now: u64) needs { WinListSys } {
+    if tree.is_empty() { s.stop(); s.notice = "Couldn’t read this folder."; return }
+    s.tree.release()
     s.tree = move tree
     s.scanning = false
     s.done.clear()
     s.settled.clear()
-    s.files = s.tree.nodes[0].items
-    s.bytes = s.tree.nodes[0].size
+    s.files = s.tree.items(0)
+    s.bytes = s.tree.size(0)
     s.elapsed = now.saturating_sub(s.started)
     s.fraction = 1.0
     s.last_refresh = now
@@ -130,7 +133,7 @@ pub fn Session.finish(mut s: Session, move tree: Tree, move findings: Vec<Findin
     s.revision += 1
 }
 
-pub fn Session.queue_surveys(mut s: Session, w: Worker) {
+pub fn Session.queue_surveys(mut s: Session, w: Worker) needs { WinListSys } {
     s.surveys_due = false
     for f in s.findings {
         if !f.pending || f.nodes.is_empty() || s.surveying.lookup(f.nodes[0]).is_some() { continue }
@@ -143,7 +146,7 @@ pub fn Session.queue_surveys(mut s: Session, w: Worker) {
     }
 }
 
-pub fn Session.rebuild_findings(mut s: Session) needs { Platform } {
+pub fn Session.rebuild_findings(mut s: Session) needs { Platform, WinListSys } {
     let found = from_tree(s.tree, Bases.for_root(s.tree.root_path))
     for f in mut found {
         if !f.pending { continue }
@@ -163,7 +166,7 @@ pub fn Session.rebuild_findings(mut s: Session) needs { Platform } {
 
 // Coalesce file events by the nearest known folder. The ordinary watcher
 // must never replace privileged results with an unprivileged, empty listing.
-pub fn Session.refresh(mut s: Session, w: Worker, now: u64) {
+pub fn Session.refresh(mut s: Session, w: Worker, now: u64) needs { WinListSys } {
     let folders: Set<u64> = Set.new()
     let stale: Vec<Stale> = []
     let lookup = FolderLookup { batch: s.changes.len() >= 8 }
@@ -187,7 +190,7 @@ pub fn Session.refresh(mut s: Session, w: Worker, now: u64) {
     }
 }
 
-pub fn Session.splice(mut s: Session, move read: FoldersRead, volumes: Option<StartupVolumes>) needs { Platform } {
+pub fn Session.splice(mut s: Session, move read: FoldersRead, volumes: Option<StartupVolumes>) needs { Platform, WinListSys } {
     let chain = s.tree.ancestry(s.focus)
     let old_path = s.tree.path_of(s.focus)
     // Replacing a clone with an independent copy can leave both the node ID
@@ -198,16 +201,16 @@ pub fn Session.splice(mut s: Session, move read: FoldersRead, volumes: Option<St
         if !s.tree.is_attached(change.ix) { continue }
         let _ = listed.insert(change.ix)
         let at = change.ix
-        while affected.insert(at) { at = s.tree.nodes[at].parent ?? break }
+        while affected.insert(at) { at = s.tree.parent(at) ?? break }
     }
     let selection_changed = for ix in s.collector {
-        if affected.contains(ix) || (s.tree.nodes[ix].kind == .File && listed.contains(s.tree.nodes[ix].parent ?? 0)) {
+        if affected.contains(ix) || (s.tree.kind(ix) == .File && listed.contains(s.tree.parent(ix) ?? 0)) {
             break true
         }
     } else { false }
     for f in mut s.findings {
         for ix in f.nodes {
-            if affected.contains(ix) || (s.tree.nodes[ix].kind == .File && listed.contains(s.tree.nodes[ix].parent ?? 0)) {
+            if affected.contains(ix) || (s.tree.kind(ix) == .File && listed.contains(s.tree.parent(ix) ?? 0)) {
                 f.pending = true
                 if s.surveying.lookup(f.nodes[0]).is_some() { s.surveying.insert(f.nodes[0], true) }
                 break
@@ -226,7 +229,7 @@ pub fn Session.splice(mut s: Session, move read: FoldersRead, volumes: Option<St
         for ix in chain {
             if s.tree.is_attached(ix) { s.focus = ix }
         }
-        if s.tree.find(old_path) is .Some(ix) && s.tree.nodes[ix].kind == .Dir { s.focus = ix }
+        if s.tree.find(old_path) is .Some(ix) && s.tree.kind(ix) == .Dir { s.focus = ix }
     }
     let before = s.collector.len()
     s.collector.retain { ix => s.tree.is_attached(ix) }
@@ -238,7 +241,7 @@ pub fn Session.splice(mut s: Session, move read: FoldersRead, volumes: Option<St
 }
 
 pub fn Session.receive(mut s: Session, w: Worker, move result: Update, now: u64)
-    needs { Platform, DialogServices, std.sys.Env } {
+    needs { Platform, DialogServices, std.sys.Env, WinListSys } {
     match move result {
         .Watching(active) => {
             s.out_of_date = !active
@@ -287,7 +290,7 @@ pub fn Session.receive(mut s: Session, w: Worker, move result: Update, now: u64)
     }
 }
 
-pub fn Session.poll(mut s: Session, worker: Worker) -> bool needs { Platform, DialogServices, std.sys.Env } {
+pub fn Session.poll(mut s: Session, worker: Worker) -> bool needs { Platform, DialogServices, std.sys.Env, WinListSys } {
     let now = now_ms()
     let changed = false
     worker.selection.store(s.collector_version, .Release)
@@ -304,6 +307,11 @@ pub fn Session.poll(mut s: Session, worker: Worker) -> bool needs { Platform, Di
         if reply.id == s.generation {
             s.receive(worker, move reply.result, now)
             changed = true
+        } else {
+            match move reply.result {
+                .Complete { tree, .. } => tree.release(),
+                _ => {}
+            }
         }
     }
     if s.scanning {

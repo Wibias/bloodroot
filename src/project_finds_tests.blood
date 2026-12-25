@@ -29,6 +29,7 @@ test "project detectors require their manifest or marker" {
 }
 
 test "directory marks read manifest files and git markers only" {
+    provide { WinListSys } {
     let tree = Tree { root_path: "/work/app", nodes: [
         Node { name: "app", size: 100, kind: .Dir, children: [1, 2, 3, 4, 5, 6] },
         Node { name: "package.json", size: 1, kind: .File, parent: .Some(0) },
@@ -45,6 +46,7 @@ test "directory marks read manifest files and git markers only" {
     assert (marks & MARK_CMAKE_CACHE) != 0
     assert (marks & MARK_VENV) == 0
     assert dir_marks(tree, 99) == 0
+    }
 }
 
 test "compact findings scans retain every new detector marker" {

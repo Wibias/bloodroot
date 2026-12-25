@@ -3,10 +3,8 @@ namespace bloodroot
 // The last finished scan is stored under %LOCALAPPDATA%\Bloodroot\last-scan.bin
 // so reopening the app shows the previous result immediately. A fresh scan
 // runs only when the user asks for one: Scan, Rescan, Open folder or a PATH
-// argument on the command line.
+// argument on the command line. Version 3 is compact and mapped on demand.
 
-priv const SCAN_MAGIC: u32 = 0x31535242u32 // "BRS1" little-endian
-priv const SCAN_VERSION: u32 = 2u32
 priv const SCAN_FILE: str = "last-scan.bin"
 
 pub struct SavedScan {
@@ -17,164 +15,144 @@ pub struct SavedScan {
     tree: Tree
 }
 
-priv fn put_text(mut out: std.bytes.Bytes, s: str) {
-    out.push_u32_le(s.len().to_u32())
-    out.push_str(s)
+priv fn tree_text(handle: u64, which: u32) -> str needs { WinListSys } {
+    let cap: u64 = 4096u64
+    loop {
+        let buf: Vec<u8> = Vec.filled(cap, 0u8)
+        let dst: [u8] = buf.slice_mut(0u64, cap)
+        let n = WinListSys.tree_text_copy(handle, which, mut dst)
+        if n == -2i32 {
+            if cap >= 1_048_576u64 { return "" }
+            cap *= 4u64
+            continue
+        }
+        if n <= 0i32 { return "" }
+        return std.text.from_utf8_lossy(dst[0..n.to_u64()])
+    }
 }
 
-pub fn save_scan(s: Session) needs { Platform, std.sys.Env } {
+priv fn tree_bad_path(handle: u64, index: u32, len: u64) -> str needs { WinListSys } {
+    if len == 0u64 { return "" }
+    let buf: Vec<u8> = Vec.filled(len, 0u8)
+    let dst: [u8] = buf.slice_mut(0u64, len)
+    let n = WinListSys.tree_bad_copy(handle, index, mut dst)
+    if n <= 0i32 { return "" }
+    std.text.from_utf8_lossy(dst[0..n.to_u64()])
+}
+
+pub fn load_scan() -> Option<SavedScan> needs { Platform, std.sys.Env, WinListSys } {
+    let dir = state_dir() ?? return .None
+    let path = join_rel(dir, SCAN_FILE)
+    if !(std.sys.Fs.exists(path) ?? false) { return .None }
+    let wide = std.utf16.utf8_to_utf16(path)
+    let units: [u16] = wide.view_of()
+    let handle = WinListSys.tree_open_any(units)
+    if handle == 0u64 { return .None }
+    let count = WinListSys.tree_count(handle)
+    let root = tree_text(handle, 0u32)
+    let resolved = tree_text(handle, 1u32)
+    let root_path = tree_text(handle, 2u32)
+    if count == 0u64 || root.is_empty() || root_path.is_empty() {
+        WinListSys.tree_close(handle)
+        return .None
+    }
+    let bad_n = WinListSys.tree_bad_count(handle)
+    let unreadable: Vec<Unreadable> = []
+    for i in 0..bad_n.to_u64() {
+        let meta = TreeBadMeta { path_len: 0u64, errors: 0u64, whole: 0u32, pad: 0u32 }
+        if WinListSys.tree_bad_meta(handle, i.to_u32(), mut meta) > 0i32 {
+            let p = tree_bad_path(handle, i.to_u32(), meta.path_len)
+            unreadable.push(Unreadable { path: p, whole: meta.whole != 0u32, errors: meta.errors })
+        }
+    }
+    let tree = Tree {
+        root_path, errors: WinListSys.tree_errors(handle), cloud_only: WinListSys.tree_cloud_only(handle),
+        unreadable, hardlinks: [], snapshots: [], purgeable: .None,
+        disk: .Some(DiskTree { handle, count }),
+    }
+    .Some(SavedScan {
+        root, resolved_root: resolved, saved_at: WinListSys.tree_saved_at(handle),
+        elapsed: WinListSys.tree_elapsed(handle), tree,
+    })
+}
+
+pub fn save_scan(s: Session) needs { Platform, std.sys.Env, WinListSys } {
     if s.scanning { return }
     let never = std.sync.Atomic.new(false)
     let _ = save_scan_tree(s.root, s.resolved_root, s.elapsed, s.tree, never)
 }
 
 /// Serializes and atomically stores a finished tree. Runs on the scanner
-/// worker so the window stays responsive; checks cancellation between chunks
-/// so closing during a large save does not wait for the whole file.
-pub fn save_scan_tree(root: str, resolved_root: str, elapsed: u64, tree: Tree, cancelled: std.sync.Atomic<bool>) -> bool needs { Platform, std.sys.Env } {
-    if tree.nodes.is_empty() || tree.root_path.is_empty() { return false }
+/// worker so the window stays responsive; checks cancellation between chunks.
+pub fn save_scan_tree(root: str, resolved_root: str, elapsed: u64, tree: Tree, cancelled: std.sync.Atomic<bool>) -> bool needs { Platform, std.sys.Env, WinListSys } {
+    if tree.is_empty() || tree.root_path.is_empty() { return false }
     let dir = state_dir() ?? return false
     save_scan_tree_in(dir, root, resolved_root, elapsed, tree, cancelled)
 }
 
 /// Same as save_scan_tree with the state directory resolved by the caller,
 /// so the scanner worker does not need the non-shareable environment service.
-pub fn save_scan_tree_in(dir: str, root: str, resolved_root: str, elapsed: u64, tree: Tree, cancelled: std.sync.Atomic<bool>) -> bool needs { Platform } {
-    if tree.nodes.is_empty() || tree.root_path.is_empty() { return false }
-    std.sys.Fs.make_dir_all(dir) ?? return false
-    let count = tree.nodes.len()
-    let reserve = count.saturating_mul(40u64).saturating_add(1024u64)
-    let out = std.bytes.Bytes.with_capacity(reserve)
-    out.push_u32_le(SCAN_MAGIC)
-    out.push_u32_le(SCAN_VERSION)
-    put_text(mut out, root)
-    put_text(mut out, resolved_root)
-    put_text(mut out, tree.root_path)
-    out.push_u64_le(now_ms())
-    out.push_u64_le(elapsed)
-    out.push_u64_le(tree.errors)
-    out.push_u64_le(tree.cloud_only)
-    let nodes = tree.nodes
-    out.push_u64_le(count)
+pub fn save_scan_tree_in(dir: str, root: str, resolved_root: str, elapsed: u64, tree: Tree, cancelled: std.sync.Atomic<bool>) -> bool needs { Platform, WinListSys } {
+    if tree.is_empty() || tree.root_path.is_empty() { return false }
+    std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => return false }
+    let final_path = join_rel(dir, SCAN_FILE)
+    let wide = std.utf16.utf8_to_utf16(final_path)
+    let units: [u16] = wide.view_of()
+    let writer = WinListSys.tree_writer_begin_at(units)
+    if writer == 0u64 { return false }
+    let count = tree.count()
     for i in 0..count {
-        if i & 4095u64 == 0u64 && cancelled.load(.Relaxed) { return false }
-        let n = nodes[i]
-        put_text(mut out, n.name)
-        out.push_byte(match n.kind { .Dir => 0u8, .File => 1u8, .Other => 2u8 })
-        out.push_u64_le(n.parent ?? std.u64.MAX)
-        out.push_u64_le(n.size)
-        out.push_u64_le(n.items)
-        out.push_u64_le(n.modified)
-        out.push_u32_le(n.children.len().to_u32())
-        for c in n.children { out.push_u64_le(c) }
+        if i & 4095u64 == 0u64 && cancelled.load(.Relaxed) {
+            WinListSys.tree_writer_abort(writer)
+            return false
+        }
+        let parent = if tree.parent(i) is .Some(p) { p.to_u32() } else { std.u32.MAX }
+        let kind = match tree.kind(i) { .Dir => 0u32, .File => 1u32, .Other => 2u32 }
+        let name = tree.name(i)
+        let bytes: [u8] = name
+        let m = tree.meta(i)
+        let written = WinListSys.tree_writer_node(writer, bytes, kind, parent, m.size, m.items, m.modified)
+        if written != i {
+            WinListSys.tree_writer_abort(writer)
+            return false
+        }
     }
-    let bad = tree.unreadable
-    out.push_u32_le(bad.len().to_u32())
-    for u in bad {
-        put_text(mut out, u.path)
-        out.push_byte(if u.whole { 1u8 } else { 0u8 })
-        out.push_u64_le(u.errors)
+    for i in 0..count {
+        if i & 4095u64 == 0u64 && cancelled.load(.Relaxed) {
+            WinListSys.tree_writer_abort(writer)
+            return false
+        }
+        let n = tree.child_count(i)
+        if n == 0u64 { continue }
+        let kids = tree.children(i)
+        let slice: [u64] = kids.view_of()
+        if WinListSys.tree_writer_finish_dir(writer, i.to_u32(), tree.size(i), tree.items(i), slice) != 0i32 {
+            WinListSys.tree_writer_abort(writer)
+            return false
+        }
     }
-    if cancelled.load(.Relaxed) { return false }
-    std.sys.Fs.write_atomic(join_rel(dir, SCAN_FILE), out.view_of()) catch { std.sys.IoError { .. } => return false }
+    for u in tree.unreadable {
+        let pbytes: [u8] = u.path
+        if WinListSys.tree_writer_unreadable(writer, pbytes, if u.whole { 1u32 } else { 0u32 }, u.errors) != 0i32 {
+            WinListSys.tree_writer_abort(writer)
+            return false
+        }
+    }
+    if cancelled.load(.Relaxed) {
+        WinListSys.tree_writer_abort(writer)
+        return false
+    }
+    let root_b: [u8] = root
+    let resolved_b: [u8] = resolved_root
+    let root_path_b: [u8] = tree.root_path
+    let h = WinListSys.tree_writer_finish(writer, root_b, resolved_b, root_path_b,
+        now_ms(), elapsed, tree.errors, tree.cloud_only)
+    if h == 0u64 { return false }
+    WinListSys.tree_close(h)
     true
 }
 
-@derive(Copy)
-priv struct ScanReader { b: [u8], at: u64 = 0u64 }
-
-priv fn ScanReader.u32(mut r: ScanReader) -> Option<u32> {
-    if r.at + 4u64 > r.b.len { return .None }
-    let v = std.bytes.load_u32_le(r.b, r.at)
-    r.at += 4u64
-    .Some(v)
-}
-
-priv fn ScanReader.u64(mut r: ScanReader) -> Option<u64> {
-    if r.at + 8u64 > r.b.len { return .None }
-    let v = std.bytes.load_u64_le(r.b, r.at)
-    r.at += 8u64
-    .Some(v)
-}
-
-priv fn ScanReader.byte(mut r: ScanReader) -> Option<u8> {
-    if r.at + 1u64 > r.b.len { return .None }
-    let v = r.b[r.at]
-    r.at += 1u64
-    .Some(v)
-}
-
-priv fn ScanReader.text(mut r: ScanReader) -> Option<str> {
-    let len = match r.u32() { .Some(v) => v.to_u64(), .None => return .None }
-    if r.at + len > r.b.len { return .None }
-    let s = std.text.from_utf8_lossy(r.b[r.at..r.at + len])
-    r.at += len
-    .Some(move s)
-}
-
-pub fn load_scan() -> Option<SavedScan> needs { Platform, std.sys.Env } {
-    let dir = state_dir() ?? return .None
-    let path = join_rel(dir, SCAN_FILE)
-    if !(std.sys.Fs.exists(path) ?? false) { return .None }
-    let data = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return .None }
-    let bytes: [u8] = data.view_of()
-    if bytes.len < 12u64 { return .None }
-    if std.bytes.load_u32_le(bytes, 0u64) != SCAN_MAGIC { return .None }
-    let version = std.bytes.load_u32_le(bytes, 4u64)
-    if version != 1u32 && version != SCAN_VERSION { return .None }
-    let r = ScanReader { b: bytes, at: 8u64 }
-    let root = match r.text() { .Some(v) => v, .None => return .None }
-    let resolved = match r.text() { .Some(v) => v, .None => return .None }
-    let root_path = match r.text() { .Some(v) => v, .None => return .None }
-    let saved_at = match r.u64() { .Some(v) => v, .None => return .None }
-    let elapsed = match r.u64() { .Some(v) => v, .None => return .None }
-    let errors = match r.u64() { .Some(v) => v, .None => return .None }
-    let cloud_only = match r.u64() { .Some(v) => v, .None => return .None }
-    let count = match r.u64() { .Some(v) => v, .None => return .None }
-    if count == 0u64 || count > 80_000_000u64 || root.is_empty() || root_path.is_empty() { return .None }
-    let nodes: Vec<Node> = Vec.with_capacity(count)
-    for _ in 0..count {
-        let name = match r.text() { .Some(v) => v, .None => return .None }
-        let kind = match r.byte() {
-            .Some(0u8) => Kind.Dir,
-            .Some(1u8) => Kind.File,
-            .Some(2u8) => Kind.Other,
-            _ => return .None,
-        }
-        let parent_raw = match r.u64() { .Some(v) => v, .None => return .None }
-        let parent: Option<u64> = if parent_raw == std.u64.MAX { .None } else { .Some(parent_raw) }
-        let size = match r.u64() { .Some(v) => v, .None => return .None }
-        let items = match r.u64() { .Some(v) => v, .None => return .None }
-        // Version 1 scans predate stored modification times.
-        let modified = if version >= 2u32 { match r.u64() { .Some(v) => v, .None => return .None } } else { 0u64 }
-        let child_count = match r.u32() { .Some(v) => v.to_u64(), .None => return .None }
-        if child_count > count { return .None }
-        let children: Vec<u64> = Vec.with_capacity(child_count)
-        for _ in 0..child_count {
-            let c = match r.u64() { .Some(v) => v, .None => return .None }
-            if c >= count { return .None }
-            children.push(c)
-        }
-        if parent is .Some(p) { if p >= count { return .None } }
-        nodes.push(Node { name, size, kind, parent, children, items, modified })
-    }
-    let bad_count = match r.u32() { .Some(v) => v.to_u64(), .None => return .None }
-    if bad_count > 5_000_000u64 { return .None }
-    let unreadable: Vec<Unreadable> = Vec.with_capacity(bad_count)
-    for _ in 0..bad_count {
-        let path = match r.text() { .Some(v) => v, .None => return .None }
-        let whole = match r.byte() { .Some(v) => v != 0u8, .None => return .None }
-        let errs = match r.u64() { .Some(v) => v, .None => return .None }
-        unreadable.push(Unreadable { path, whole, errors: errs })
-    }
-    let tree = Tree {
-        root_path, nodes, errors, cloud_only, unreadable,
-        hardlinks: [], snapshots: [], purgeable: .None,
-    }
-    .Some(SavedScan { root, resolved_root: resolved, saved_at, elapsed, tree })
-}
-
-pub fn Session.restore(mut s: Session, move saved: SavedScan) needs { Platform } {
+pub fn Session.restore(mut s: Session, move saved: SavedScan) needs { Platform, WinListSys } {
     s.stop()
     s.root = saved.root.clone()
     s.resolved_root = saved.resolved_root.clone()
@@ -184,8 +162,8 @@ pub fn Session.restore(mut s: Session, move saved: SavedScan) needs { Platform }
     s.elapsed = saved.elapsed
     s.saved_at = saved.saved_at
     s.restored = true
-    s.files = s.tree.nodes[0].items
-    s.bytes = s.tree.nodes[0].size
+    s.files = s.tree.items(0)
+    s.bytes = s.tree.size(0)
     s.focus = 0
     s.findings = from_tree(s.tree, Bases.for_root(s.tree.root_path))
     s.labels = Labels.new(s.findings)
@@ -194,7 +172,7 @@ pub fn Session.restore(mut s: Session, move saved: SavedScan) needs { Platform }
     s.revision += 1
 }
 
-pub fn Bloodroot.resume_saved(mut a: Bloodroot, move saved: SavedScan, now: u64) needs { Platform } {
+pub fn Bloodroot.resume_saved(mut a: Bloodroot, move saved: SavedScan, now: u64) needs { Platform, WinListSys } {
     a.reset_hover()
     a.scroll = 0.0
     a.nav.reset()

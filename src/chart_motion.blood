@@ -1,6 +1,6 @@
 namespace bloodroot
 
-priv fn tile_toward(t: Tree, parts: Vec<Piece>, focus: u64) -> Option<Frame> {
+priv fn tile_toward(t: Tree, parts: Vec<Piece>, focus: u64) -> Option<Frame> needs { WinListSys } {
     for p in parts {
         if p.sector.hit is .Node(ix) && t.is_ancestor_or_self(ix, focus) {
             return .Some(p.pose.position())
@@ -10,7 +10,7 @@ priv fn tile_toward(t: Tree, parts: Vec<Piece>, focus: u64) -> Option<Frame> {
 }
 
 priv fn zoom_between(t: Tree, from: u64, to: u64, mode: ChartType, area: Frame,
-                     mut previous: Vec<Piece>, mut next: Vec<Piece>) {
+                     mut previous: Vec<Piece>, mut next: Vec<Piece>) needs { WinListSys } {
     if mode == .Treemap {
         let inner = tile_toward(t, previous, to)
         let outer = tile_toward(t, next, from)

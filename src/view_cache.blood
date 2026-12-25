@@ -1,0 +1,282 @@
+namespace bloodroot
+
+// Draw callbacks in ui.App are deliberately pure: they cannot call host
+// services. The interactive loop prepares this small cache of the nodes the
+// current frame can reference, then every draw helper reads only from it.
+pub struct CachedNode {
+    name: str
+    size: u64
+    items: u64
+    modified: u64
+    kind: Kind
+    parent: Option<u64>
+    child_count: u64
+}
+
+pub struct ViewCache {
+    nodes: Map<u64, CachedNode> = Map.new()
+    kids: Map<u64, Vec<u64>> = Map.new()
+    generation: u64 = std.u64.MAX
+    revision: u64 = std.u64.MAX
+}
+
+pub fn ViewCache.reset(mut cache: ViewCache, generation: u64, revision: u64) {
+    if cache.generation != generation || cache.revision != revision {
+        cache.nodes.clear()
+        cache.kids.clear()
+        cache.generation = generation
+        cache.revision = revision
+    }
+}
+
+priv fn ViewCache.ensure(mut cache: ViewCache, tree: Tree, ix: u64) needs { WinListSys } {
+    if ix >= tree.count() { return }
+    let at: Option<u64> = .Some(ix)
+    while at is .Some(i) {
+        if cache.nodes.get_view(i).is_some() { break }
+        let m = tree.meta(i)
+        cache.nodes.insert(i, CachedNode {
+            name: tree.name(i), size: m.size, items: m.items, modified: m.modified,
+            kind: match m.kind { 0u32 => .Dir, 1u32 => .File, _ => .Other },
+            parent: if m.parent < 0i64 { .None } else { .Some(m.parent.to_u64()) },
+            child_count: m.child_count.to_u64(),
+        })
+        if i == 0u64 { break }
+        at = if m.parent < 0i64 { .None } else { .Some(m.parent.to_u64()) }
+    }
+}
+
+pub fn ViewCache.ensure_children(mut cache: ViewCache, tree: Tree, ix: u64) needs { WinListSys } {
+    if cache.kids.get_view(ix).is_some() { return }
+    if !cache.nodes.get_view(ix).is_some() { cache.ensure(tree, ix) }
+    if cache.nodes.get_view(ix) is .Some(n) {
+        if n.child_count > 0u64 { cache.kids.insert(ix, tree.children(ix)) }
+    }
+}
+
+pub fn ViewCache.prepare(mut cache: ViewCache, tree: Tree, ids: Vec<u64>) needs { WinListSys } {
+    if tree.is_empty() { cache.nodes.clear(); return }
+    for ix in ids { cache.ensure(tree, ix) }
+}
+
+pub fn ViewCache.has(cache: ViewCache, ix: u64) -> bool {
+    cache.nodes.get_view(ix).is_some()
+}
+
+pub fn ViewCache.name(cache: ViewCache, ix: u64) -> str {
+    if cache.nodes.get_view(ix) is .Some(n) { n.name.clone() } else { "" }
+}
+
+pub fn ViewCache.size(cache: ViewCache, ix: u64) -> u64 {
+    if cache.nodes.get_view(ix) is .Some(n) { n.size } else { 0u64 }
+}
+
+pub fn ViewCache.items(cache: ViewCache, ix: u64) -> u64 {
+    if cache.nodes.get_view(ix) is .Some(n) { n.items } else { 0u64 }
+}
+
+pub fn ViewCache.modified(cache: ViewCache, ix: u64) -> u64 {
+    if cache.nodes.get_view(ix) is .Some(n) { n.modified } else { 0u64 }
+}
+
+pub fn ViewCache.kind(cache: ViewCache, ix: u64) -> Kind {
+    if cache.nodes.get_view(ix) is .Some(n) { n.kind } else { .Other }
+}
+
+pub fn ViewCache.parent(cache: ViewCache, ix: u64) -> Option<u64> {
+    if cache.nodes.get_view(ix) is .Some(n) { n.parent } else { .None }
+}
+
+pub fn ViewCache.children(cache: ViewCache, ix: u64) -> Vec<u64> {
+    cache.kids.lookup(ix) ?? []
+}
+
+pub fn ViewCache.child_count(cache: ViewCache, ix: u64) -> u64 {
+    if cache.nodes.get_view(ix) is .Some(n) { n.child_count } else { 0u64 }
+}
+
+pub fn ViewCache.is_ancestor_or_self(cache: ViewCache, ancestor: u64, ix: u64) -> bool {
+    if !cache.has(ix) || !cache.has(ancestor) { return false }
+    let at = ix
+    loop {
+        if at == ancestor { return true }
+        let .Some(parent) = cache.parent(at) else { return false }
+        at = parent
+    }
+    false
+}
+
+pub fn ViewCache.ancestry(cache: ViewCache, ix: u64) -> Vec<u64> {
+    let chain: Vec<u64> = []
+    let at = ix
+    while cache.has(at) {
+        chain.push(at)
+        let .Some(parent) = cache.parent(at) else { break }
+        at = parent
+    }
+    chain.reverse()
+    chain
+}
+
+pub fn ViewCache.path_of(cache: ViewCache, root_path: str, ix: u64) -> str {
+    let path = root_path.clone()
+    let chain = cache.ancestry(ix)
+    for i in 1..chain.len() {
+        if !path.ends_with("/") && !path.is_empty() { path.push("/") }
+        path.push(cache.name(chain[i]))
+    }
+    path
+}
+
+pub fn ViewCache.inside_bundle(cache: ViewCache, root_path: str, ix: u64) -> bool {
+    let at = cache.parent(ix)
+    while at is .Some(parent) {
+        if is_bundle(cache.name(parent)) { return true }
+        at = cache.parent(parent)
+    }
+    let parent_path = std.path.parent(root_path) ?? ""
+    for part in parent_path.split("/") { if is_bundle(part) { return true } }
+    false
+}
+
+pub fn ViewCache.covered_by_member(cache: ViewCache, members: Set<u64>, ix: u64) -> bool {
+    if !cache.has(ix) { return false }
+    let at = ix
+    loop {
+        if members.contains(at) { return true }
+        let .Some(parent) = cache.parent(at) else { return false }
+        at = parent
+    }
+    false
+}
+
+pub fn Labels.of_cache(labels: Labels, cache: ViewCache, ix: u64) -> Option<Label> {
+    if labels.by_node.len() == 0 || !cache.has(ix) { return .None }
+    let at: Option<u64> = .Some(ix)
+    while at is .Some(i) {
+        if labels.by_node.lookup(i) is .Some(label) { return .Some(label) }
+        at = cache.parent(i)
+    }
+    .None
+}
+
+pub fn Session.view_valid(s: Session, ix: u64) -> bool { s.view.has(ix) && s.view.is_ancestor_or_self(0, ix) }
+
+pub fn Session.view_contains(s: Session, ix: u64) -> bool {
+    s.view.is_ancestor_or_self(0, ix) && s.view.is_ancestor_or_self(s.focus, ix)
+}
+
+pub fn Session.view_shown_path(s: Session, ix: u64) -> str {
+    let path = s.view.path_of(s.tree.root_path, ix)
+    if s.root == "/" && s.tree.root_path == "/System/Volumes/Data" {
+        if ix == 0 { return "/" }
+        return path[s.tree.root_path.len()..path.len()].clone()
+    }
+    path
+}
+
+priv fn finding_collectable_cached(f: Finding) -> bool {
+    f.fix is .Trash && f.safety != .ManageInApp
+}
+
+pub fn Session.is_collected_cached(s: Session, ix: u64) -> bool {
+    for member in s.collector {
+        if s.view.is_ancestor_or_self(member, ix) { return true }
+    }
+    false
+}
+
+pub fn Session.collected_size_cached(s: Session) -> u64 {
+    let total: u64 = 0
+    for ix in s.collector { total += s.view.size(ix) }
+    total
+}
+
+pub fn Session.can_collect_cached(s: Session, ix: u64) -> bool {
+    if s.scanning || s.trashing || ix == 0u64 || !s.view.is_ancestor_or_self(0, ix) { return false }
+    if s.root_in_bundle || s.view.kind(ix) == .Other || s.view.inside_bundle(s.tree.root_path, ix) { return false }
+    let at = ix
+    while at != 0u64 {
+        let name = s.view.name(at)
+        if name == "." || name == ".." || name.is_empty() || name.contains("/") || name.contains("�") { return false }
+        at = s.view.parent(at) ?? return false
+    }
+    for finding in s.findings {
+        if finding_collectable_cached(finding) { continue }
+        for root in finding.nodes {
+            if finding.fix is .Worktrees {
+                if ix == root || (s.view.kind(ix) == .File && s.view.parent(ix) == .Some(root) && s.view.name(ix) == ".git") { return false }
+                continue
+            }
+            if s.view.is_ancestor_or_self(root, ix) { return false }
+        }
+    }
+    true
+}
+
+pub fn Session.finding_collected_cached(s: Session, i: u64) -> bool {
+    if !finding_collectable_cached(s.findings[i]) || s.findings[i].nodes.is_empty() { return false }
+    for ix in s.findings[i].nodes { if !s.is_collected_cached(ix) { return false } }
+    true
+}
+
+pub fn Session.finding_selected_cached(s: Session, i: u64, mut members: Set<u64>) -> bool {
+    let f = s.findings[i]
+    if f.nodes.len() < 32 || s.collector.len() < 32 { return s.finding_collected_cached(i) }
+    if !finding_collectable_cached(f) { return false }
+    if members.is_empty() {
+        for ix in s.collector { let _ = members.insert(ix) }
+    }
+    for ix in f.nodes {
+        if !s.view.covered_by_member(members, ix) { return false }
+    }
+    true
+}
+
+pub fn Session.finding_file_count_cached(s: Session, f: Finding) -> u64 {
+    let total: u64 = 0
+    for ix in f.nodes {
+        total += if s.view.kind(ix) == .File { 1u64 } else { s.view.items(ix) }
+    }
+    total
+}
+
+pub fn item_symbol_kind(kind: Kind) -> str {
+    match kind { .Dir => "folder.fill", .File => "doc.fill", .Other => "internaldrive.fill" }
+}
+
+pub fn item_symbol_cached(cache: ViewCache, ix: u64) -> str {
+    item_symbol_kind(cache.kind(ix))
+}
+
+pub fn Bloodroot.prepare_view(mut a: Bloodroot) needs { WinListSys } {
+    let gen = a.session.generation
+    let rev = a.session.revision
+    a.session.view.reset(gen, rev)
+    let tree = a.session.tree
+    if tree.is_empty() { return }
+    let ids: Vec<u64> = [0]
+    ids.push(a.session.focus)
+    ids.push(a.nav.selected)
+    ids.push(a.nav.scope)
+    if a.nav.finding is .Some(ix) { ids.push(ix) }
+    match a.nav.panel {
+        .Details(ix) => ids.push(ix),
+        _ => {}
+    }
+    if a.hover is .Some(.Node(ix)) { ids.push(ix) }
+    if a.grab is .Some(g) { ids.push(g.ix) }
+    for row in a.nav.rows { ids.push(row.ix) }
+    for ix in a.session.collector { ids.push(ix) }
+    for f in a.session.findings { for ix in f.nodes { ids.push(ix) } }
+    for ix in a.places { ids.push(ix) }
+    for p in a.chart.parts { ids.push(p.sector.first) }
+    for p in a.chart.retiring { ids.push(p.sector.first) }
+    for p in a.preview.parts { ids.push(p.sector.first) }
+    for p in a.preview.retiring { ids.push(p.sector.first) }
+    for hit in a.nav.search.hits {
+        match hit { .Item(ix) => ids.push(ix), _ => {} }
+    }
+    a.session.view.prepare(tree, ids)
+    if a.nav.layout == .Orbit { a.session.view.ensure_children(tree, a.session.focus) }
+}

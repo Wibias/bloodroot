@@ -24,13 +24,12 @@ pub fn Search.start(mut q: Search, s: Session, text: str) {
     }
 }
 
-pub fn Search.advance(mut q: Search, s: Session) -> bool {
+pub fn Search.advance(mut q: Search, s: Session) -> bool needs { WinListSys } {
     let t = s.tree
-    if q.needle.is_empty() || q.limited || q.next >= t.nodes.len() { return false }
-    let end = std.num.min(q.next + 16000, t.nodes.len())
+    if q.needle.is_empty() || q.limited || q.next >= t.count() { return false }
+    let end = std.num.min(q.next + 16000, t.count())
     for i in q.next..end {
-        let node = t.nodes[i]
-        if node.kind == .Other || !std.text.lower(node.name).contains(q.needle) || !t.is_attached(i) { continue }
+        if t.kind(i) == .Other || !std.text.lower(t.name(i)).contains(q.needle) || !t.is_attached(i) { continue }
         if q.hits.len() >= 100 { q.limited = true; break }
         q.hits.push(.Item(i))
     }
@@ -38,7 +37,7 @@ pub fn Search.advance(mut q: Search, s: Session) -> bool {
     true
 }
 
-pub fn Bloodroot.show_finding(mut a: Bloodroot, scope: u64, filter: Option<Safety>, index: Option<u64>) {
+pub fn Bloodroot.show_finding(mut a: Bloodroot, scope: u64, filter: Option<Safety>, index: Option<u64>) needs { WinListSys } {
     if !a.results() || !a.session.valid(scope) { return }
     a.workspace(.Findings, scope)
     a.nav.filter = filter
@@ -50,19 +49,19 @@ pub fn Bloodroot.show_finding(mut a: Bloodroot, scope: u64, filter: Option<Safet
     }
 }
 
-pub fn Bloodroot.visit(mut a: Bloodroot, ix: u64) {
+pub fn Bloodroot.visit(mut a: Bloodroot, ix: u64) needs { WinListSys } {
     if !a.results() || !a.session.valid(ix) { return }
-    let node = a.session.tree.nodes[ix]
-    if node.kind == .Dir { a.navigate(ix, false) }
+    let kind = a.session.tree.kind(ix)
+    if kind == .Dir { a.navigate(ix, false) }
     else {
-        let parent = node.parent ?? return
+        let parent = a.session.tree.parent(ix) ?? return
         a.navigate(parent, false)
         a.select_item(ix)
         if a.nav.layout == .Orbit { a.nav.panel = .Details(ix) }
     }
 }
 
-pub fn Bloodroot.choose_hit(mut a: Bloodroot, i: u64) {
+pub fn Bloodroot.choose_hit(mut a: Bloodroot, i: u64) needs { WinListSys } {
     if !a.results() || i >= a.nav.search.hits.len() { return }
     let hit = a.nav.search.hits[i]
     match hit {

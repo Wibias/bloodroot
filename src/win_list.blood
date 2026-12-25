@@ -21,8 +21,58 @@ priv const LIST_HEADER: u64 = 32u64
 priv const LIST_START: u64 = 65536u64
 priv const LIST_MAX: u64 = 268435456u64
 
+@repr(C) @derive(Copy)
+pub struct TreeMeta {
+    size: u64
+    items: u64
+    modified: u64
+    parent: i64
+    kind: u32
+    child_count: u32
+    name_len: u32
+    pad: u32
+}
+
+@repr(C) @derive(Copy)
+pub struct TreeBadMeta {
+    path_len: u64
+    errors: u64
+    whole: u32
+    pad: u32
+}
+
 shareable extern service WinListSys {
     fn list_dir(path: [u16], mut out: [u8]) -> i64 = "bloodroot_list_dir";
+    fn tree_writer_begin_at(path: [u16]) -> u64 = "bloodroot_tree_writer_begin_at";
+    fn tree_writer_begin_temp() -> u64 = "bloodroot_tree_writer_begin_temp";
+    fn tree_writer_node(handle: u64, name: [u8], kind: u32, parent: u32, size: u64, items: u64, modified: u64) -> u64 = "bloodroot_tree_writer_node";
+    fn tree_writer_finish_dir(handle: u64, ix: u32, size: u64, items: u64, kids: [u64]) -> i32 = "bloodroot_tree_writer_finish_dir";
+    fn tree_writer_unreadable(handle: u64, path: [u8], whole: u32, errors: u64) -> i32 = "bloodroot_tree_writer_unreadable";
+    fn tree_writer_finish(handle: u64, root: [u8], resolved: [u8], root_path: [u8], saved_at: u64, elapsed: u64, errors: u64, cloud_only: u64) -> u64 = "bloodroot_tree_writer_finish";
+    fn tree_writer_abort(handle: u64) = "bloodroot_tree_writer_abort";
+    fn tree_open_any(path: [u16]) -> u64 = "bloodroot_tree_open_any";
+    fn tree_close(handle: u64) = "bloodroot_tree_close";
+    fn tree_count(handle: u64) -> u64 = "bloodroot_tree_count";
+    fn tree_meta(handle: u64, ix: u64, mut out: TreeMeta) -> i32 = "bloodroot_tree_meta";
+    fn tree_name_copy(handle: u64, ix: u64, mut out: [u8]) -> i32 = "bloodroot_tree_name_copy";
+    fn tree_children_fill(handle: u64, ix: u64, mut out: [u64]) -> i32 = "bloodroot_tree_children_fill";
+    fn tree_text_copy(handle: u64, which: u32, mut out: [u8]) -> i32 = "bloodroot_tree_text_copy";
+    fn tree_saved_at(handle: u64) -> u64 = "bloodroot_tree_saved_at";
+    fn tree_elapsed(handle: u64) -> u64 = "bloodroot_tree_elapsed";
+    fn tree_errors(handle: u64) -> u64 = "bloodroot_tree_errors";
+    fn tree_cloud_only(handle: u64) -> u64 = "bloodroot_tree_cloud_only";
+    fn tree_bad_count(handle: u64) -> u32 = "bloodroot_tree_bad_count";
+    fn tree_bad_meta(handle: u64, index: u32, mut out: TreeBadMeta) -> i32 = "bloodroot_tree_bad_meta";
+    fn tree_bad_copy(handle: u64, index: u32, mut out: [u8]) -> i32 = "bloodroot_tree_bad_copy";
+    fn tree_set_size_items(handle: u64, ix: u64, size: u64, items: u64) -> i32 = "bloodroot_tree_set_size_items";
+    fn tree_set_parent(handle: u64, ix: u64, parent: u32) -> i32 = "bloodroot_tree_set_parent";
+    fn tree_set_name(handle: u64, ix: u64, name: [u8]) -> i32 = "bloodroot_tree_set_name";
+    fn tree_push_node(handle: u64, name: [u8], kind: u32, parent: u32, size: u64, items: u64, modified: u64) -> i64 = "bloodroot_tree_push_node";
+    fn tree_set_children(handle: u64, ix: u64, kids: [u64]) -> i32 = "bloodroot_tree_set_children";
+    fn tree_sort_children(handle: u64, ix: u64) -> i32 = "bloodroot_tree_sort_children";
+    fn seen_new(root: [u16]) -> u64 = "bloodroot_seen_new";
+    fn seen_add(handle: u64, file_id: u64) -> i32 = "bloodroot_seen_add";
+    fn seen_free(handle: u64) = "bloodroot_seen_free";
 }
 
 /// Lists one folder with sizes and file ids in a single pass. The scratch
