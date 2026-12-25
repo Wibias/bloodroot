@@ -44,12 +44,12 @@ pub fn Labels.new(found: Vec<Finding>) -> Labels {
 }
 
 /// Nested findings override broader ones. Holding a finding conveys no safety.
-pub fn Labels.of(labels: Labels, tree: Tree, ix: u64) -> Option<Label> {
+pub fn Labels.of(labels: Labels, tree: Tree, ix: u64) -> Option<Label> needs { WinListSys } {
     if labels.by_node.len() == 0 { return .None }
     let at: Option<u64> = .Some(ix)
-    while at is .Some(i) && i < tree.nodes.len() {
+    while at is .Some(i) && i < tree.count() {
         if labels.by_node.lookup(i) is .Some(label) { return .Some(label) }
-        at = tree.nodes[i].parent
+        at = tree.parent(i)
     }
     .None
 }

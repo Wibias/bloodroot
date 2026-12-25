@@ -62,11 +62,11 @@ pub fn SpringFrame.advance(mut p: SpringFrame, dt: f32, eps: f32) -> bool {
 @derive(Copy)
 pub struct Camera { scale: f32, offset: f32, shift: f32 }
 
-priv fn camera(t: Tree, from: u64, to: u64) -> Option<Camera> {
-    if from >= t.nodes.len() || to >= t.nodes.len() || from == to { return .None }
+priv fn camera(t: Tree, from: u64, to: u64) -> Option<Camera> needs { WinListSys } {
+    if from >= t.count() || to >= t.count() || from == to { return .None }
     let common = to
     while !t.is_ancestor_or_self(common, from) {
-        let .Some(parent) = t.nodes[common].parent else { return .None }
+        let .Some(parent) = t.parent(common) else { return .None }
         common = parent
     }
     let .Some(old) = frame_of(t, common, from) else { return .None }

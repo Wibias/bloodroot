@@ -192,8 +192,8 @@ pub fn linked_gitdir(text: str) -> bool {
 
 priv const MAX_GIT_FILE_BYTES: i64 = 4096
 
-pub fn is_linked_git_file(tree: Tree, ix: u64) -> bool needs { std.sys.Fs, std.os.Libc } {
-    if ix >= tree.nodes.len() || tree.nodes[ix].kind != .File { return false }
+pub fn is_linked_git_file(tree: Tree, ix: u64) -> bool needs { std.sys.Fs, std.os.Libc, WinListSys } {
+    if ix >= tree.count() || tree.kind(ix) != .File { return false }
     let fd = std.sys.Fs.open(tree.path_of(ix), .ReadNonBlockNoFollow) ?? return false
     defer std.sys.Fs.close_quiet(move fd)
     let st = fd.fstat() ?? return false
@@ -257,12 +257,11 @@ priv fn audit_one(path: str, shown: str, online: bool) -> WorktreeResult needs {
     r
 }
 
-pub fn audit_worktrees(tree: Tree, online: bool) -> Vec<WorktreeResult> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.os.Libc } {
+pub fn audit_worktrees(tree: Tree, online: bool) -> Vec<WorktreeResult> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.os.Libc, WinListSys } {
     let roots: Vec<(str, str)> = []
-    for ix in 0..tree.nodes.len() {
-        let node = tree.nodes[ix]
-        if node.kind != .File || node.name != ".git" || !is_linked_git_file(tree, ix) { continue }
-        let .Some(parent) = node.parent else { continue }
+    for ix in 0..tree.count() {
+        if tree.kind(ix) != .File || tree.name(ix) != ".git" || !is_linked_git_file(tree, ix) { continue }
+        let .Some(parent) = tree.parent(ix) else { continue }
         let real = tree.path_of(parent)
         let shown = if tree.root_path == "/System/Volumes/Data" {
             if real == tree.root_path { "/" } else { real[tree.root_path.len()..real.len()].clone() }

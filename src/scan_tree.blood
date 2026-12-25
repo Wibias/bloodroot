@@ -15,6 +15,9 @@ pub struct Node {
     modified: u64 = 0,
 }
 
+@derive(Copy)
+pub struct DiskTree { handle: u64, count: u64 }
+
 @derive(std.Json, Eq)
 pub struct Unreadable { path: str, whole: bool, errors: u64 }
 
@@ -23,26 +26,157 @@ pub struct Tree {
     cloud_only: u64 = 0, unreadable: Vec<Unreadable> = [],
     hardlinks: Vec<Inode> = [], snapshots: Vec<Snapshot> = [],
     purgeable: Option<u64> = .None,
+    disk: Option<DiskTree> = .None,
 }
 
-pub fn Tree.ancestry(tree: Tree, ix: u64) -> Vec<u64> {
+pub fn Tree.count(tree: Tree) -> u64 {
+    if tree.disk is .Some(d) { d.count } else { tree.nodes.len() }
+}
+
+pub fn Tree.is_empty(tree: Tree) -> bool { tree.count() == 0u64 }
+
+pub fn Tree.meta(tree: Tree, ix: u64) -> TreeMeta needs { WinListSys } {
+    if tree.disk is .Some(d) {
+        let m = TreeMeta { size: 0, items: 0, modified: 0, parent: -1i64, kind: 2u32, child_count: 0u32, name_len: 0u32, pad: 0u32 }
+        let _ = WinListSys.tree_meta(d.handle, ix, mut m)
+        return m
+    }
+    let n = tree.nodes[ix]
+    let parent = if n.parent is .Some(p) { p.to_i64() } else { -1i64 }
+    TreeMeta {
+        size: n.size, items: n.items, modified: n.modified, parent,
+        kind: match n.kind { .Dir => 0u32, .File => 1u32, .Other => 2u32 },
+        child_count: n.children.len().to_u32(), name_len: n.name.len().to_u32(), pad: 0u32,
+    }
+}
+
+pub fn Tree.size(tree: Tree, ix: u64) -> u64 needs { WinListSys } { tree.meta(ix).size }
+pub fn Tree.items(tree: Tree, ix: u64) -> u64 needs { WinListSys } { tree.meta(ix).items }
+pub fn Tree.child_count(tree: Tree, ix: u64) -> u64 needs { WinListSys } { tree.meta(ix).child_count.to_u64() }
+
+pub fn Tree.parent(tree: Tree, ix: u64) -> Option<u64> needs { WinListSys } {
+    let m = tree.meta(ix)
+    if m.parent < 0i64 { .None } else { .Some(m.parent.to_u64()) }
+}
+
+pub fn Tree.kind(tree: Tree, ix: u64) -> Kind needs { WinListSys } {
+    match tree.meta(ix).kind {
+        0u32 => .Dir,
+        1u32 => .File,
+        _ => .Other,
+    }
+}
+
+pub fn Tree.name(tree: Tree, ix: u64) -> str needs { WinListSys } {
+    if tree.disk is .Some(d) {
+        let len = tree.meta(ix).name_len.to_u64()
+        if len == 0u64 { return "" }
+        let buf: Vec<u8> = Vec.filled(len, 0u8)
+        let dst: [u8] = buf.slice_mut(0u64, len)
+        let n = WinListSys.tree_name_copy(d.handle, ix, mut dst)
+        if n <= 0i32 { return "" }
+        return std.text.from_utf8_lossy(dst[0..n.to_u64()])
+    }
+    tree.nodes[ix].name.clone()
+}
+
+pub fn Tree.children(tree: Tree, ix: u64) -> Vec<u64> needs { WinListSys } {
+    if tree.disk is .Some(d) {
+        let cnt = tree.meta(ix).child_count.to_u64()
+        if cnt == 0u64 { return [] }
+        let out: Vec<u64> = Vec.filled(cnt, 0u64)
+        let dst: [u64] = out.slice_mut(0u64, cnt)
+        let n = WinListSys.tree_children_fill(d.handle, ix, mut dst)
+        if n < 0i32 { return [] }
+        return out
+    }
+    tree.nodes[ix].children.clone()
+}
+
+pub fn Tree.child_at(tree: Tree, ix: u64, pos: u64) -> Option<u64> needs { WinListSys } {
+    let kids = tree.children(ix)
+    if pos < kids.len() { .Some(kids[pos]) } else { .None }
+}
+
+pub fn Tree.set_size_items(mut tree: Tree, ix: u64, size: u64, items: u64) needs { WinListSys } {
+    if tree.disk is .Some(d) { let _ = WinListSys.tree_set_size_items(d.handle, ix, size, items); return }
+    tree.nodes[ix].size = size
+    tree.nodes[ix].items = items
+}
+
+pub fn Tree.set_parent(mut tree: Tree, ix: u64, parent: Option<u64>) needs { WinListSys } {
+    if tree.disk is .Some(d) {
+        let p = if parent is .Some(v) { v.to_u32() } else { std.u32.MAX }
+        let _ = WinListSys.tree_set_parent(d.handle, ix, p)
+        return
+    }
+    tree.nodes[ix].parent = parent
+}
+
+pub fn Tree.set_name(mut tree: Tree, ix: u64, name: str) needs { WinListSys } {
+    if tree.disk is .Some(d) {
+        let bytes: [u8] = name
+        let _ = WinListSys.tree_set_name(d.handle, ix, bytes)
+        return
+    }
+    tree.nodes[ix].name = name.clone()
+}
+
+pub fn Tree.set_children(mut tree: Tree, ix: u64, kids: Vec<u64>) needs { WinListSys } {
+    if tree.disk is .Some(d) {
+        let slice: [u64] = kids.view_of()
+        let _ = WinListSys.tree_set_children(d.handle, ix, slice)
+        return
+    }
+    tree.nodes[ix].children = kids.clone()
+}
+
+pub fn Tree.push_node(mut tree: Tree, name: str, kind: Kind, parent: Option<u64>, size: u64, items: u64, modified: u64) -> u64 needs { WinListSys } {
+    if tree.disk is .Some(d) {
+        let bytes: [u8] = name
+        let k: u32 = match kind { .Dir => 0u32, .File => 1u32, .Other => 2u32 }
+        let p = if parent is .Some(v) { v.to_u32() } else { std.u32.MAX }
+        let ix = WinListSys.tree_push_node(d.handle, bytes, k, p, size, items, modified)
+        if ix < 0i64 { return tree.count() }
+        tree.disk = .Some(DiskTree { handle: d.handle, count: tree.count() + 1u64 })
+        return ix.to_u64()
+    }
+    let ix = tree.nodes.len()
+    tree.nodes.push(Node { name: name.clone(), size, kind, parent, children: [], items, modified })
+    ix
+}
+
+pub fn Tree.sort_children(mut tree: Tree, ix: u64) needs { WinListSys } {
+    if tree.disk is .Some(d) { let _ = WinListSys.tree_sort_children(d.handle, ix); return }
+    sort_children_mem(mut tree.nodes, ix)
+}
+
+pub fn Tree.release(mut tree: Tree) needs { WinListSys } {
+    if tree.disk is .Some(d) {
+        WinListSys.tree_close(d.handle)
+        tree.disk = .None
+        tree.nodes = []
+    }
+}
+
+pub fn Tree.ancestry(tree: Tree, ix: u64) -> Vec<u64> needs { WinListSys } {
     let chain: Vec<u64> = []
     let at = ix
     loop {
         chain.push(at)
-        let .Some(parent) = tree.nodes[at].parent else { break }
+        let .Some(parent) = tree.parent(at) else { break }
         at = parent
     }
     chain.reverse()
     chain
 }
 
-pub fn Tree.path_of(tree: Tree, ix: u64) -> str {
+pub fn Tree.path_of(tree: Tree, ix: u64) -> str needs { WinListSys } {
     let path = tree.root_path.clone()
     let chain = tree.ancestry(ix)
     for i in 1..chain.len() {
         if !path.ends_with("/") && !path.is_empty() { path.push("/") }
-        path.push(tree.nodes[chain[i]].name)
+        path.push(tree.name(chain[i]))
     }
     path
 }
@@ -51,23 +185,20 @@ priv fn within_scan(root: str, path: str) -> bool {
     path == root || (path.starts_with(root) && (root.ends_with("/") || path.byte(root.len()) == '/'))
 }
 
-// FSEvents can report thousands of siblings in one batch. Only index
-// folders that are both wide and visited repeatedly. File events resolve
-// to the parent, so the index never needs a copy of every file name.
 pub struct FolderLookup {
     batch: bool = false
     visited: Set<u64> = Set.new()
     folders: Map<u64, Map<str, u64>> = Map.new()
 }
 
-priv fn FolderLookup.child(mut lookup: FolderLookup, tree: Tree, parent: u64, name: str) -> Option<u64> {
-    let children = tree.nodes[parent].children
+priv fn FolderLookup.child(mut lookup: FolderLookup, tree: Tree, parent: u64, name: str) -> Option<u64> needs { WinListSys } {
+    let children = tree.children(parent)
     if lookup.batch && children.len() >= 64 {
         if lookup.folders.get_view(parent) is .Some(index) { return index.lookup_str(name) }
         if !lookup.visited.insert(parent) {
             let index: Map<str, u64> = Map.new()
             for ix in children {
-                if tree.nodes[ix].kind == .Dir { let _ = index.ensure_str(tree.nodes[ix].name, ix) }
+                if tree.kind(ix) == .Dir { let _ = index.ensure_str(tree.name(ix), ix) }
             }
             let result = index.lookup_str(name)
             lookup.folders.insert(parent, move index)
@@ -75,13 +206,13 @@ priv fn FolderLookup.child(mut lookup: FolderLookup, tree: Tree, parent: u64, na
         }
     }
     for child in children {
-        if tree.nodes[child].name == name { return .Some(child) }
+        if tree.name(child) == name { return .Some(child) }
     }
     .None
 }
 
-priv fn FolderLookup.find(mut lookup: FolderLookup, tree: Tree, path: str) -> Option<u64> {
-    if tree.nodes.is_empty() || !within_scan(tree.root_path, path) { return .None }
+priv fn FolderLookup.find(mut lookup: FolderLookup, tree: Tree, path: str) -> Option<u64> needs { WinListSys } {
+    if tree.is_empty() || !within_scan(tree.root_path, path) { return .None }
     let at: u64 = 0
     for name in path[tree.root_path.len()..path.len()].clone().split("/") {
         if name.is_empty() || name == "." { continue }
@@ -90,50 +221,53 @@ priv fn FolderLookup.find(mut lookup: FolderLookup, tree: Tree, path: str) -> Op
     .Some(at)
 }
 
-pub fn Tree.find(tree: Tree, path: str) -> Option<u64> {
+pub fn Tree.find(tree: Tree, path: str) -> Option<u64> needs { WinListSys } {
     let lookup = FolderLookup {}
     lookup.find(tree, path)
 }
 
-pub fn Tree.is_ancestor_or_self(tree: Tree, ancestor: u64, ix: u64) -> bool {
+pub fn Tree.is_ancestor_or_self(tree: Tree, ancestor: u64, ix: u64) -> bool needs { WinListSys } {
     let at = ix
-    while at < tree.nodes.len() {
+    let count = tree.count()
+    while at < count {
         if at == ancestor { return true }
-        let .Some(parent) = tree.nodes[at].parent else { return false }
+        let .Some(parent) = tree.parent(at) else { return false }
         at = parent
     }
     false
 }
 
-pub fn Tree.is_attached(tree: Tree, ix: u64) -> bool { tree.is_ancestor_or_self(0, ix) }
+pub fn Tree.is_attached(tree: Tree, ix: u64) -> bool needs { WinListSys } { tree.is_ancestor_or_self(0, ix) }
 
 /// FSEvents reports /Users even when the tree lives on the Data volume.
-pub fn FolderLookup.changed_folder(mut lookup: FolderLookup, tree: Tree, path: str) -> Option<u64> {
+pub fn FolderLookup.changed_folder(mut lookup: FolderLookup, tree: Tree, path: str) -> Option<u64> needs { WinListSys } {
     let mapped = if within_scan(tree.root_path, path) { path.clone() }
         else if tree.root_path == "/System/Volumes/Data" && path.starts_with("/") {
             "${tree.root_path}$path"
         } else { return .None }
     if lookup.find(tree, mapped) is .Some(ix) {
-        if tree.nodes[ix].kind == Kind.Dir { return .Some(ix) }
+        if tree.kind(ix) == .Dir { return .Some(ix) }
     }
     let parent = std.path.parent(mapped) catch { NotFound { .. } => return .None }
     if lookup.find(tree, parent) is .Some(ix) {
-        if tree.nodes[ix].kind == Kind.Dir { return .Some(ix) }
+        if tree.kind(ix) == .Dir { return .Some(ix) }
     }
     .None
 }
 
-priv fn child_order(nodes: Vec<Node>, a: u64, b: u64) -> Ordering {
-    let tail_a = nodes[a].kind == Kind.Other && is_remainder(nodes[a].name)
-    let tail_b = nodes[b].kind == Kind.Other && is_remainder(nodes[b].name)
+priv fn is_tail_node(kind: Kind, name: str) -> bool { kind == .Other && is_remainder(name) }
+
+priv fn child_order_mem(nodes: Vec<Node>, a: u64, b: u64) -> Ordering {
+    let tail_a = is_tail_node(nodes[a].kind, nodes[a].name)
+    let tail_b = is_tail_node(nodes[b].kind, nodes[b].name)
     if tail_a != tail_b { return if tail_a { .Greater } else { .Less } }
     nodes[b].size.cmp(nodes[a].size)
 }
 
-pub fn sort_children(mut nodes: Vec<Node>, ix: u64) {
+priv fn sort_children_mem(mut nodes: Vec<Node>, ix: u64) {
     if nodes[ix].children.len() < 2 { return }
     let children = std.mem.take(mut nodes[ix].children)
-    children.sort_by { a, b => child_order(nodes, a, b) }
+    children.sort_by { a, b => child_order_mem(nodes, a, b) }
     nodes[ix].children = move children
 }
 
@@ -143,7 +277,7 @@ priv struct TreeEdits {
     reorder: Set<u64> = Set.new(), detached: Set<u64> = Set.new(),
 }
 
-priv fn adjust_parents(mut edits: TreeEdits, mut nodes: Vec<Node>, parent: Option<u64>,
+priv fn adjust_parents_mem(mut edits: TreeEdits, mut nodes: Vec<Node>, parent: Option<u64>,
                          old_size: u64, old_items: u64, size: u64, items: u64) {
     if old_size == size && old_items == items { return }
     let at = parent
@@ -155,25 +289,69 @@ priv fn adjust_parents(mut edits: TreeEdits, mut nodes: Vec<Node>, parent: Optio
     }
 }
 
-priv fn detach_node(mut edits: TreeEdits, mut nodes: Vec<Node>, ix: u64) {
+priv fn adjust_parents_disk(mut edits: TreeEdits, mut tree: Tree, parent: Option<u64>,
+                         old_size: u64, old_items: u64, size: u64, items: u64) needs { WinListSys } {
+    if old_size == size && old_items == items { return }
+    let at = parent
+    while at is .Some(p) {
+        let old_p = tree.size(p)
+        let old_i = tree.items(p)
+        tree.set_size_items(p, old_p.saturating_sub(old_size) + size, old_i.saturating_sub(old_items) + items)
+        if size != old_size && tree.child_count(p) > 1u64 { let _ = edits.reorder.insert(p) }
+        at = tree.parent(p)
+    }
+}
+
+priv fn detach_node_mem(mut edits: TreeEdits, mut nodes: Vec<Node>, ix: u64) {
     let .Some(parent) = nodes[ix].parent else { return }
     nodes[ix].parent = .None
     let _ = edits.detached.insert(parent)
     let size = nodes[ix].size
     let items = nodes[ix].items
-    adjust_parents(mut edits, mut nodes, .Some(parent), size, items, 0, 0)
+    adjust_parents_mem(mut edits, mut nodes, .Some(parent), size, items, 0, 0)
 }
 
-priv fn finish_edits(edits: TreeEdits, mut nodes: Vec<Node>) {
+priv fn detach_node_disk(mut edits: TreeEdits, mut tree: Tree, ix: u64) needs { WinListSys } {
+    let .Some(parent) = tree.parent(ix) else { return }
+    tree.set_parent(ix, .None)
+    let _ = edits.detached.insert(parent)
+    let size = tree.size(ix)
+    let items = tree.items(ix)
+    adjust_parents_disk(mut edits, mut tree, .Some(parent), size, items, 0, 0)
+}
+
+priv fn finish_edits_mem(edits: TreeEdits, mut nodes: Vec<Node>) {
     for ix in edits.detached.items_view() {
         let kept = std.mem.take(mut nodes[ix].children)
         kept.retain { c => nodes[c].parent == .Some(ix) }
         nodes[ix].children = move kept
     }
-    for ix in edits.reorder.items_view() { sort_children(mut nodes, ix) }
+    for ix in edits.reorder.items_view() { sort_children_mem(mut nodes, ix) }
 }
 
-pub fn Tree.remove(mut tree: Tree, ix: u64) {
+priv fn finish_edits_disk(edits: TreeEdits, mut tree: Tree) needs { WinListSys } {
+    for ix in edits.detached.items_view() {
+        let kept = tree.children(ix)
+        kept.retain { c => tree.parent(c) == .Some(ix) }
+        tree.set_children(ix, kept)
+    }
+    for ix in edits.reorder.items_view() { tree.sort_children(ix) }
+}
+
+pub fn Tree.remove(mut tree: Tree, ix: u64) needs { WinListSys } {
+    if tree.disk is .Some(_) {
+        let .Some(parent) = tree.parent(ix) else { return }
+        let kept = tree.children(parent)
+        kept.retain { c => c != ix }
+        tree.set_children(parent, kept)
+        tree.set_parent(ix, .None)
+        let size = tree.size(ix)
+        let items = tree.items(ix)
+        let edits = TreeEdits {}
+        adjust_parents_disk(mut edits, mut tree, .Some(parent), size, items, 0, 0)
+        finish_edits_disk(edits, mut tree)
+        return
+    }
     let .Some(parent) = tree.nodes[ix].parent else { return }
     let kept = std.mem.take(mut tree.nodes[parent].children)
     kept.retain { c => c != ix }
@@ -182,20 +360,24 @@ pub fn Tree.remove(mut tree: Tree, ix: u64) {
     let size = tree.nodes[ix].size
     let items = tree.nodes[ix].items
     let edits = TreeEdits {}
-    adjust_parents(mut edits, mut tree.nodes, .Some(parent), size, items, 0, 0)
-    finish_edits(edits, mut tree.nodes)
+    adjust_parents_mem(mut edits, mut tree.nodes, .Some(parent), size, items, 0, 0)
+    finish_edits_mem(edits, mut tree.nodes)
 }
 
-pub fn Tree.remove_all(mut tree: Tree, indices: Vec<u64>) {
+pub fn Tree.remove_all(mut tree: Tree, indices: Vec<u64>) needs { WinListSys } {
     if indices.len() == 1 {
         if tree.is_attached(indices[0]) { tree.remove(indices[0]) }
         return
     }
     let edits = TreeEdits {}
     for ix in indices {
-        if ix != 0 && tree.is_attached(ix) { detach_node(mut edits, mut tree.nodes, ix) }
+        if ix != 0u64 && tree.is_attached(ix) {
+            if tree.disk is .Some(_) { detach_node_disk(mut edits, mut tree, ix) }
+            else { detach_node_mem(mut edits, mut tree.nodes, ix) }
+        }
     }
-    finish_edits(edits, mut tree.nodes)
+    if tree.disk is .Some(_) { finish_edits_disk(edits, mut tree) }
+    else { finish_edits_mem(edits, mut tree.nodes) }
 }
 
 pub struct StartupVolumes { layout: DiskLayout, purgeable: Option<u64> }
@@ -205,7 +387,7 @@ pub fn startup_volumes() -> Option<StartupVolumes> needs { Platform } {
     .Some(StartupVolumes { layout, purgeable: purgeable("/") })
 }
 
-pub fn refresh_volume_slices(mut tree: Tree, volumes: StartupVolumes) {
+pub fn refresh_volume_slices(mut tree: Tree, volumes: StartupVolumes) needs { WinListSys } {
     if tree.root_path != volumes.layout.data_root { return }
     add_volume_slices(mut tree, volumes.layout)
     tree.purgeable = volumes.purgeable
@@ -213,36 +395,48 @@ pub fn refresh_volume_slices(mut tree: Tree, volumes: StartupVolumes) {
 
 /// Reuse existing slice IDs for chart selection. Drop vanished volumes and
 /// replace the remainder when snapshots change its label.
-pub fn add_volume_slices(mut tree: Tree, layout: DiskLayout) {
-    let scanned = tree.nodes[0].size
+pub fn add_volume_slices(mut tree: Tree, layout: DiskLayout) needs { WinListSys } {
+    let scanned = tree.size(0)
     let existing: Vec<u64> = []
-    let children = std.mem.take(mut tree.nodes[0].children)
-    for c in children {
-        if tree.nodes[c].kind == Kind.Other {
-            scanned = scanned.saturating_sub(tree.nodes[c].size)
-            tree.nodes[c].parent = .None
+    let root_children: Vec<u64> = []
+    let root_kids = tree.children(0)
+    for c in root_kids {
+        if tree.kind(c) == .Other {
+            scanned = scanned.saturating_sub(tree.size(c))
+            tree.set_parent(c, .None)
             existing.push(c)
-        } else { tree.nodes[0].children.push(c) }
+        } else { root_children.push(c) }
     }
     let extras = layout.extras.clone()
     extras.push(Extra { name: remainder_label(layout.snapshots), size: layout.data_used.saturating_sub(scanned) })
     let total = scanned
     for extra in extras {
         if extra.size == 0 { continue }
-        let ix = tree.nodes.len()
+        let found: Option<u64> = .None
         for c in existing {
-            if tree.nodes[c].name == extra.name || (is_remainder(tree.nodes[c].name) && is_remainder(extra.name)) {
-                ix = c
+            let cname = tree.name(c)
+            if cname == extra.name || (is_remainder(cname) && is_remainder(extra.name)) {
+                found = .Some(c)
                 break
             }
         }
-        let node = Node { name: extra.name.clone(), size: extra.size, kind: .Other, parent: .Some(0) }
-        if ix == tree.nodes.len() { tree.nodes.push(move node) } else { tree.nodes[ix] = move node }
-        tree.nodes[0].children.push(ix)
-        total += extra.size
+        let ix = if found is .Some(old) {
+            if tree.name(old) != extra.name { tree.set_name(old, extra.name) }
+            tree.set_size_items(old, extra.size, 0)
+            tree.set_parent(old, .Some(0))
+            old
+        } else {
+            let created = tree.push_node(extra.name, .Other, .Some(0), extra.size, 0, 0)
+            if created < tree.count() { created } else { 0 }
+        }
+        if ix != 0u64 && ix < tree.count() {
+            root_children.push(ix)
+            total += extra.size
+        }
     }
-    tree.nodes[0].name = layout.name.clone()
-    tree.nodes[0].size = total
+    tree.set_name(0, layout.name)
+    tree.set_size_items(0, total, tree.items(0))
     tree.snapshots = layout.snapshots.clone()
-    sort_children(mut tree.nodes, 0)
+    tree.set_children(0, root_children)
+    tree.sort_children(0)
 }

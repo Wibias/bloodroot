@@ -13,15 +13,6 @@ priv fn finding_symbol(f: Finding) -> str {
     "folder"
 }
 
-priv fn finding_file_count(s: Session, f: Finding) -> u64 {
-    let total: u64 = 0
-    for ix in f.nodes {
-        let node = s.tree.nodes[ix]
-        total += if node.kind == .File { 1 } else { node.items }
-    }
-    total
-}
-
 priv fn include_finding(f: Finding, filter: Option<Safety>) -> bool {
     match filter {
         .None => true
@@ -84,19 +75,19 @@ priv fn Bloodroot.finding_detail(a: Bloodroot, mut v: ui.View<UiMsg>, i: u64, w:
             let row_y = 40.0
             for k in 0..shown {
                 let ix = f.nodes[k]
-                let node = s.tree.nodes[ix]
+                let kind = s.view.kind(ix)
                 let ry = row_y + k.to_f32() * 42.0
                 hot_area(mut v, "loc-$k", inset, ry, inner, 40.0, p.base, p.hover, .Visit(ix))
-                glyph(mut v, "loc-icon-$k", inset + 8.0, ry + 9.0, 22.0, item_symbol(node), 15.0, color)
-                caption(mut v, "loc-name-$k", inset + 38.0, ry, inner - 138.0, 22.0, node.name, 13.5, true, p.text, .Left)
-                let short = fit_path(mut v, a.shorten(s.tree.path_of(ix)), inner - 138.0)
+                glyph(mut v, "loc-icon-$k", inset + 8.0, ry + 9.0, 22.0, item_symbol_kind(kind), 15.0, color)
+                caption(mut v, "loc-name-$k", inset + 38.0, ry, inner - 138.0, 22.0, s.view.name(ix), 13.5, true, p.text, .Left)
+                let short = fit_path(mut v, a.shorten(s.view_shown_path(ix)), inner - 138.0)
                 caption(mut v, "loc-path-$k", inset + 38.0, ry + 20.0, inner - 138.0, 18.0, short, 11.0, false, p.dim, .Left)
-                caption(mut v, "loc-size-$k", w - inset - 96.0, ry, 92.0, 40.0, format_size(node.size), 13.0, true, p.text, .Right)
+                caption(mut v, "loc-size-$k", w - inset - 96.0, ry, 92.0, 40.0, format_size(s.view.size(ix)), 13.0, true, p.text, .Right)
             }
             if f.nodes.len() > shown {
                 let rest_count = f.nodes.len() - shown
                 let rest_size = 0u64
-                for k in shown..f.nodes.len() { rest_size += s.tree.nodes[f.nodes[k]].size }
+                for k in shown..f.nodes.len() { rest_size += s.view.size(f.nodes[k]) }
                 caption(mut v, "loc-rest", inset + 8.0, row_y + shown.to_f32() * 42.0 + 2.0, inner - 16.0, 20.0,
                     "+${format_count(rest_count)} more locations  ·  ${format_size(rest_size)}", 12.0, false, p.dim, .Left)
             }
@@ -107,7 +98,7 @@ priv fn Bloodroot.finding_detail(a: Bloodroot, mut v: ui.View<UiMsg>, i: u64, w:
         paragraph(mut v, f.blurb, inset, y + 55.0, inner, 3, p)
         caption(mut v, "estimate", inset, h - 125.0, inner * 0.53, 20.0, if command || f.pending { "Estimated size" } else { "Reclaimable" }, 12.0, false, p.dim, .Left)
         caption(mut v, "bytes", inset, h - 105.0, inner * 0.53, 26.0, if f.pending { "Calculating…" } else { format_size(f.size) }, 16.0, true, p.text, .Left)
-        let value = if plural { format_count(f.nodes.len()) } else { format_count(finding_file_count(s, f)) }
+        let value = if plural { format_count(f.nodes.len()) } else { format_count(s.finding_file_count_cached(f)) }
         caption(mut v, "scope", inset + inner * 0.55, h - 125.0, inner * 0.45, 20.0, if plural { "Locations" } else { "Files" }, 12.0, false, p.dim, .Left)
         caption(mut v, "count", inset + inner * 0.55, h - 105.0, inner * 0.45, 26.0, value, 16.0, true, p.text, .Left)
         let act = command || f.collectable()
@@ -131,7 +122,7 @@ pub fn Bloodroot.findings_page(a: Bloodroot, mut v: ui.View<UiMsg>) {
     let h = a.content_height() - 40.0
     let items = a.summary_for(scope)
     let count = items.indices.len()
-    let name = s.tree.nodes[scope].name
+    let name = s.view.name(scope)
     let title = if count == 1 { "1 finding in $name" } else { "$count findings in $name" }
     v.stack("heading", ui.Box { h: .Fixed(HEADER) }) { mut v =>
         a.heading(mut v, "Findings", title, 310.0)
@@ -169,14 +160,14 @@ pub fn Bloodroot.findings_page(a: Bloodroot, mut v: ui.View<UiMsg>) {
             v.scroll("list", ui.Box.fill()) { mut v =>
                 v.col("items", ui.Box { gap: 2.0 }) { mut v =>
                     for i in visible {
-                        let added = finding_selected(s, i, mut members)
+                        let added = s.finding_selected_cached(i, mut members)
                         a.finding_row(mut v, i, i == selected, list, added)
                     }
                 }
             }
         }
         if !visible.is_empty() {
-            let added = finding_selected(s, selected, mut members)
+            let added = s.finding_selected_cached(selected, mut members)
             a.finding_detail(mut v, selected, card, h, added)
         } else {
             v.stack("empty", ui.Box { w: .Fixed(card), h: .Fixed(h), style: fill(mut v, p.panel, 10.0) }) { mut v =>

@@ -14,7 +14,7 @@ pub fn Bloodroot.admin_card(a: Bloodroot) -> bool {
 
 // Resolve a Home shortcut against the mounted Data volume without rescanning.
 // Bloodroot's displayed "/" may map to /System/Volumes/Data in the scanner.
-pub fn Bloodroot.find_path(a: Bloodroot, path: str) -> Option<u64> {
+pub fn Bloodroot.find_path(a: Bloodroot, path: str) -> Option<u64> needs { WinListSys } {
     if !a.results() || path.is_empty() { return .None }
     if path == a.session.root { return .Some(0) }
     let t = a.session.tree
@@ -24,36 +24,35 @@ pub fn Bloodroot.find_path(a: Bloodroot, path: str) -> Option<u64> {
     t.find(path)
 }
 
-pub fn Bloodroot.go_to_path(mut a: Bloodroot, path: str) needs { Platform, WinDiskSys } {
+pub fn Bloodroot.go_to_path(mut a: Bloodroot, path: str) needs { Platform, WinDiskSys, WinListSys } {
     if a.find_path(path) is .Some(ix) { a.visit(ix) }
     else if !path.is_empty() { a.begin(path) }
 }
 
-pub fn Bloodroot.shortcut(mut a: Bloodroot, i: u64) {
+pub fn Bloodroot.shortcut(mut a: Bloodroot, i: u64) needs { WinListSys } {
     if i < a.places.len() { let ix = a.places[i]; a.visit(ix) }
 }
 
-pub fn Bloodroot.refresh_places(mut a: Bloodroot) {
+pub fn Bloodroot.refresh_places(mut a: Bloodroot) needs { WinListSys } {
     a.places.clear()
     if !a.results() { return }
     let home = a.find_path(a.home)
     let t = a.session.tree
     if home != .Some(0) { a.places.push(0) }
     let parent = home ?? 0
-    let children = t.nodes[parent].children
+    let children = t.children(parent)
     let preferred = ["Library", "Downloads", "Projects", "Movies", "Documents", "Desktop", "Music", "Pictures", "Work"]
     if home.is_some() {
         for name in preferred {
             for ix in children {
-                if t.nodes[ix].name == name && t.nodes[ix].kind == .Dir { a.places.push(ix); break }
+                if t.name(ix) == name && t.kind(ix) == .Dir { a.places.push(ix); break }
             }
             if a.places.len() >= 5 { return }
         }
     }
     for ix in children {
         if a.places.len() >= 5 { break }
-        let n = t.nodes[ix]
-        if n.kind == .Dir && !n.name.starts_with(".") && !a.places.contains(ix) { a.places.push(ix) }
+        if t.kind(ix) == .Dir && !t.name(ix).starts_with(".") && !a.places.contains(ix) { a.places.push(ix) }
     }
 }
 
@@ -174,14 +173,13 @@ pub fn Bloodroot.sidebar(a: Bloodroot, mut v: ui.View<UiMsg>) {
             page == .Index, false, 0, p)
         caption(mut v, "locations", 24.0, PLACES_TOP - 26.0, w - 40.0, 22.0, "LOCATIONS", 11.0, true, p.dim, .Left)
         nav_item(mut v, "disks", PLACES_TOP, w, "All disks", "externaldrive", .Disks, !active, false, 0, p)
-        let is_home = ready && s.shown_path(s.focus) == a.home
+        let is_home = ready && s.view_shown_path(s.focus) == a.home
         nav_item(mut v, "home", PLACES_TOP + NAV_ROW, w, "Home", "house", if a.home.is_empty() { .Idle } else { .Home }, false, is_home, 0, p)
         let y = PLACES_TOP + NAV_ROW * 2.0
         for i in 0..a.places.len() {
             if y + 2.0 * NAV_ROW > h - 82.0 { break }
             let ix = a.places[i]
-            let node = s.tree.nodes[ix]
-            let name = if ix == 0 && s.root == "/" && !a.disks.is_empty() { a.disks[0].name.clone() } else { node.name.clone() }
+            let name = if ix == 0 && s.root == "/" && !a.disks.is_empty() { a.disks[0].name.clone() } else { s.view.name(ix) }
             nav_item(mut v, "place-$i", y, w, name, place_symbol(name), .Shortcut(i), false, s.focus == ix, 0, p)
             y += NAV_ROW
         }

@@ -141,19 +141,21 @@ priv fn size_column(bytes: u64) -> str {
     padded
 }
 
-priv fn scan_summary(tree: Tree, top: u64) -> str {
-    let root = tree.nodes[0]
-    let out = "${tree.root_path}: ${format_size(root.size)} in ${format_count(root.items)} files (file size)\n"
-    let shown = std.num.min(top, root.children.len())
+priv fn scan_summary(tree: Tree, top: u64) -> str needs { WinListSys } {
+    let root_size = tree.size(0)
+    let root_items = tree.items(0)
+    let root_children = tree.children(0)
+    let out = "${tree.root_path}: ${format_size(root_size)} in ${format_count(root_items)} files (file size)\n"
+    let shown = std.num.min(top, root_children.len())
     for i in 0..shown {
-        let node = tree.nodes[root.children[i]]
-        let slash = if node.kind == .Dir { "/" } else { "" }
-        out.push("  ${size_column(node.size)}  ${node.name}$slash\n")
+        let ix = root_children[i]
+        let slash = if tree.kind(ix) == .Dir { "/" } else { "" }
+        out.push("  ${size_column(tree.size(ix))}  ${tree.name(ix)}$slash\n")
     }
-    if shown < root.children.len() {
+    if shown < root_children.len() {
         let size: u64 = 0
-        for i in shown..root.children.len() { size += tree.nodes[root.children[i]].size }
-        out.push("  ${size_column(size)}  ${smaller_items(root.children.len() - shown)}\n")
+        for i in shown..root_children.len() { size += tree.size(root_children[i]) }
+        out.push("  ${size_column(size)}  ${smaller_items(root_children.len() - shown)}\n")
     }
     let n = tree.unreadable.len()
     if n > 0 {
@@ -204,7 +206,7 @@ priv fn cli_output(opts: CliOptions) -> Result<str, str> needs { Platform, std.s
     let root = match absolute_folder(path) { .Ok(p) => p, .Err(e) => return .Err(e) }
     if opts.worktrees {
         let tree = scan_tree(root, .Findings)
-        if tree.nodes.is_empty() { return .Err("couldn't read $root") }
+        if tree.is_empty() { return .Err("couldn't read $root") }
         let results = audit_worktrees(tree, opts.online)
         return .Ok(if opts.json { worktrees_json(tree.root_path, opts.online, move results) } else { worktrees_summary(tree.root_path, move results) })
     }
@@ -212,7 +214,7 @@ priv fn cli_output(opts: CliOptions) -> Result<str, str> needs { Platform, std.s
         let depth = if opts.json { opts.depth } else { 1 }
         scan_tree(root, .Report(depth))
     } else { scan_tree(root, .Findings) }
-    if tree.nodes.is_empty() { return .Err("couldn't read $root") }
+    if tree.is_empty() { return .Err("couldn't read $root") }
     if opts.scan {
         return .Ok(if opts.json { scan_json(tree, opts.depth, opts.top) } else { scan_summary(tree, opts.top) })
     }

@@ -54,7 +54,7 @@ priv fn suggestions(s: Session, ix: u64) -> Suggestions {
         if ix != 0 {
             let within = !f.nodes.is_empty()
             for node in f.nodes {
-                if !s.tree.is_ancestor_or_self(ix, node) { within = false; break }
+                if !s.view.is_ancestor_or_self(ix, node) { within = false; break }
             }
             if !within { continue }
         }
@@ -72,14 +72,18 @@ priv fn safe_text(items: Suggestions) -> str {
 }
 
 priv fn share_text(s: Session, ix: u64) -> str {
-    let node = s.tree.nodes[ix]
+    let kind = s.view.kind(ix)
+    let size = s.view.size(ix)
+    let items = s.view.items(ix)
     // Collector details can refer to another branch of this scan.
-    let root = s.tree.nodes[if s.contains(ix) { s.focus } else { 0 }]
-    if ix == s.focus { return if node.children.is_empty() { "No items in this folder" } else { file_count(node.items) } }
-    let ratio = node.size.to_f64() / std.num.max(1, root.size).to_f64()
+    let root_ix = if s.view_contains(ix) { s.focus } else { 0u64 }
+    let root_size = s.view.size(root_ix)
+    let root_name = s.view.name(root_ix)
+    if ix == s.focus { return if s.view.child_count(ix) == 0u64 { "No items in this folder" } else { file_count(items) } }
+    let ratio = size.to_f64() / std.num.max(1, root_size).to_f64()
     let tenths = (ratio * 1000.0).round().to_u64()
-    let detail = if node.kind == .Dir { file_count(node.items) } else if node.kind == .File { "File" } else { "System storage" }
-    "$detail  ·  ${tenths / 10}.${tenths % 10}% of ${root.name}"
+    let detail = if kind == .Dir { file_count(items) } else if kind == .File { "File" } else { "System storage" }
+    "$detail  ·  ${tenths / 10}.${tenths % 10}% of $root_name"
 }
 
 priv fn safety_ink(p: Palette, level: Safety) -> u32 {
@@ -92,20 +96,20 @@ pub fn Bloodroot.item_ink(a: Bloodroot, ix: u64) -> u32 {
     if a.nav.position < a.nav.rows.len() && a.nav.rows[a.nav.position].ix == ix { return a.row_ink(a.nav.rows[a.nav.position]) }
     let s = a.session
     let parent = ix
-    while s.tree.nodes[parent].parent is .Some(next) && next != s.focus { parent = next }
+    while s.view.parent(parent) is .Some(next) && next != s.focus { parent = next }
     a.chart.swatch(parent)
 }
 
 pub fn Bloodroot.selection_detail(a: Bloodroot, ix: u64, items: Suggestions) -> (str, u32) {
     let s = a.session
     let p = a.ink()
-    if s.tree.nodes[ix].kind == .Other {
-        let name = s.tree.nodes[ix].name
+    if s.view.kind(ix) == .Other {
+        let name = s.view.name(ix)
         if name == NOT_READABLE { return ("Not readable with current permissions", p.warn) }
         if name == SNAPSHOTS_AND_UNREADABLE { return ("Held by system snapshots or not readable", p.warn) }
         return ("Reported by the filesystem", p.dim)
     }
-    if s.labels.of(s.tree, ix) is .Some(label) {
+    if s.labels.of_cache(s.view, ix) is .Some(label) {
         return ("${label.title}  ·  ${safety_label(label.safety)}", safety_ink(p, label.safety))
     }
     if items.safe > 0 || items.pending {
@@ -121,30 +125,32 @@ pub fn Bloodroot.selection_bar(a: Bloodroot, mut v: ui.View<UiMsg>) {
     let p = a.ink()
     let s = a.session
     let ix = a.nav.selected
-    let n = s.tree.nodes[ix]
+    let kind = s.view.kind(ix)
+    let name = s.view.name(ix)
+    let size = s.view.size(ix)
     let w = a.content_width()
     let items = a.summary_for(ix)
     let (detail, ink) = a.selection_detail(ix, items)
-    let added = s.is_collected(ix)
-    let can = s.can_collect(ix)
-    let review = !items.indices.is_empty() && !added && s.labels.of(s.tree, ix).is_none()
-    let open = n.kind == .Dir && ix != s.focus
-    let more = if n.kind == .Other { UiMsg.Panel(.ScanInfo) } else { UiMsg.Panel(.Details(ix)) }
+    let added = s.is_collected_cached(ix)
+    let can = s.can_collect_cached(ix)
+    let review = !items.indices.is_empty() && !added && s.labels.of_cache(s.view, ix).is_none()
+    let open = kind == .Dir && ix != s.focus
+    let more = if kind == .Other { UiMsg.Panel(.ScanInfo) } else { UiMsg.Panel(.Details(ix)) }
     let action: UiMsg = if review { .Review(ix, .None, .None) } else if added { .Remove(ix) } else if can { .Collect(ix) } else { more.clone() }
     let label = if review { "Review  →" } else if added { "✓  Collected" } else if can { "＋  Collect" } else { "Details" }
     let available = w - 326.0
     v.stack("selection", ui.Box { h: .Fixed(FOOTER), style: fill(mut v, p.panel, 0.0) }) { mut v =>
         mark(mut v, 0.0, 0.0, w, 1.0, p.line, 0.0)
         hot_area(mut v, "inspect", 17.0, 10.0, w - 274.0, 62.0, p.panel, p.hover, more)
-        glyph(mut v, "icon", 26.0, 20.0, 42.0, item_symbol(n), 29.0, a.item_ink(ix))
-        let name_w = std.num.min(available - 85.0, v.measure_text(n.name, font(15.0, true)) + 4.0)
-        caption(mut v, "name", 80.0, 17.0, name_w, 25.0, n.name, 15.0, true, p.text, .Left)
-        caption(mut v, "size", 86.0 + name_w, 17.0, 90.0, 25.0, format_size(n.size), 14.0, false, p.dim, .Left)
+        glyph(mut v, "icon", 26.0, 20.0, 42.0, item_symbol_cached(s.view, ix), 29.0, a.item_ink(ix))
+        let name_w = std.num.min(available - 85.0, v.measure_text(name, font(15.0, true)) + 4.0)
+        caption(mut v, "name", 80.0, 17.0, name_w, 25.0, name.clone(), 15.0, true, p.text, .Left)
+        caption(mut v, "size", 86.0 + name_w, 17.0, 90.0, 25.0, format_size(size), 14.0, false, p.dim, .Left)
         let offset: f32 = if ink == p.dim { 0.0 } else { 20.0 }
         if offset > 0.0 { glyph(mut v, "status", 79.0, 45.0, 16.0, if ink == p.safe { "sparkles" } else { "info.circle" }, 12.0, ink) }
         caption(mut v, "detail", 80.0 + offset, 42.0, available - offset, 22.0, detail, 13.0, ink != p.dim, ink, .Left)
         if open { button(mut v, "open", w - 233.0, 22.0, 88.0, 38.0, "Open  ↗", .Navigate(ix), p, p.base) }
-        else if n.kind != .Other {
+        else if kind != .Other {
             button(mut v, "reveal", w - 233.0, 22.0, 88.0, 38.0, "Explorer  ↗", .Reveal(ix), p, p.base)
         }
         button(mut v, "action", w - 136.0, 22.0, 108.0, 38.0, label, action, p, if added { p.base } else { p.button })
@@ -160,10 +166,10 @@ priv fn Bloodroot.inspector_notes(a: Bloodroot, mut v: ui.View<UiMsg>, ix: u64, 
     mark(mut v, 0.0, 0.0, w, 1.0, p.line, 0.0)
     if items.indices.is_empty() {
         glyph(mut v, "status", 0.0, 14.0, 18.0, "info.circle", 13.0, ink)
-        let prompt = if ink == p.dim && s.tree.nodes[ix].kind != .Other { "No findings here" } else { detail.clone() }
+        let prompt = if ink == p.dim && s.view.kind(ix) != .Other { "No findings here" } else { detail.clone() }
         caption(mut v, "summary", 23.0, 10.0, w - 23.0, 26.0, prompt, 13.5, true, ink, .Left)
         if h >= 74.0 {
-            let short = a.shorten(s.shown_path(ix))
+            let short = a.shorten(s.view_shown_path(ix))
             let path = fit_path(mut v, short, w)
             caption(mut v, "path", 0.0, 39.0, w, 21.0, path, 12.0, false, p.dim, .Left)
         }
@@ -197,32 +203,35 @@ pub fn Bloodroot.inspector(a: Bloodroot, mut v: ui.View<UiMsg>) {
     let p = a.ink()
     let s = a.session
     let ix = a.nav.selected
-    let n = s.tree.nodes[ix]
+    let kind = s.view.kind(ix)
+    let name = s.view.name(ix)
+    let size = s.view.size(ix)
+    let modified = s.view.modified(ix)
+    let has_children = size > 0u64 && s.view.child_count(ix) > 0u64
     let w = a.inspector_width()
     let h = a.content_height()
     let d = a.preview_diameter()
     let inset: f32 = 20.0
-    let size = format_size(n.size)
-    let has_children = n.size > 0 && !n.children.is_empty()
+    let size_text = format_size(size)
     v.stack("inspector", ui.Box { w: .Fixed(w), h: .Fill, style: fill(mut v, p.panel, 0.0) }) { mut v =>
         mark(mut v, 0.0, 0.0, 1.0, h, p.line, 0.0)
-        glyph(mut v, "folder", inset, 21.0, 22.0, item_symbol(n), 16.0, a.item_ink(ix))
-        caption(mut v, "name", 48.0, 15.0, w - 100.0, 34.0, n.name, 19.0, true, p.text, .Left)
+        glyph(mut v, "folder", inset, 21.0, 22.0, item_symbol_cached(s.view, ix), 16.0, a.item_ink(ix))
+        caption(mut v, "name", 48.0, 15.0, w - 100.0, 34.0, name.clone(), 19.0, true, p.text, .Left)
         icon_button(mut v, "info", w - 48.0, 16.0, "info.circle", .Panel(.Details(ix)), p, p.panel, p.dim, .Details)
         caption(mut v, "share", inset, 47.0, w - 40.0, 21.0, share_text(s, ix), 13.0, false, p.dim, .Left)
-        if n.kind != .Other {
-            caption(mut v, "modified", inset, 66.0, w - 40.0, 19.0, "Modified  ${format_modified(n.modified)}", 12.0, false, p.dim, .Left)
+        if kind != .Other {
+            caption(mut v, "modified", inset, 66.0, w - 40.0, 19.0, "Modified  ${format_modified(modified)}", 12.0, false, p.dim, .Left)
         }
         v.stack("preview-at", point_box((w - d) * 0.5, 92.0, d, d)) { mut v =>
             v.stack("preview", ui.Box.fixed(d, d)) { mut v =>
                 if has_children {
                     paint_chart(mut v, a.preview, s, .None, .None, p, p.panel)
                 } else {
-                    glyph(mut v, "file", d * 0.5 - 34.0, d * 0.5 - 52.0, 68.0, item_symbol(n), 52.0, a.item_ink(ix))
+                    glyph(mut v, "file", d * 0.5 - 34.0, d * 0.5 - 52.0, 68.0, item_symbol_cached(s.view, ix), 52.0, a.item_ink(ix))
                 }
                 let pt: f32 = if d < 190.0 { 12.0 } else { 16.0 }
                 let y = d * 0.5 + (if has_children { -12.0 } else { 22.0 })
-                caption(mut v, "bytes", 0.0, y, d, 24.0, size, pt, true, p.text, .Center)
+                caption(mut v, "bytes", 0.0, y, d, 24.0, size_text, pt, true, p.text, .Center)
                 v.spacer("hit", .Fill, .Fill)
                 v.on_click(.Navigate(ix))
             }
@@ -231,9 +240,9 @@ pub fn Bloodroot.inspector(a: Bloodroot, mut v: ui.View<UiMsg>) {
         v.stack("notes-at", point_box(inset, y, w - 40.0, h - y - 66.0)) { mut v =>
             v.stack("notes", ui.Box.fill()) { mut v => a.inspector_notes(mut v, ix, w - 40.0, h - y - 66.0) }
         }
-        let can_open = ix != s.focus && n.kind == .Dir
-        let added = s.is_collected(ix)
-        let collect = added || s.can_collect(ix)
+        let can_open = ix != s.focus && kind == .Dir
+        let added = s.is_collected_cached(ix)
+        let collect = added || s.can_collect_cached(ix)
         let room: f32 = if collect { 45.0 } else { 0.0 }
         button(mut v, "open", inset, h - 58.0, w - 40.0 - room, 37.0, if can_open { "Open folder  →" } else { "Details" },
             if can_open { .Navigate(ix) } else { .Panel(.Details(ix)) }, p, p.button)

@@ -10,30 +10,31 @@ priv const BREAKDOWN_ROW: f32 = 50.0
 pub fn Bloodroot.breakdown(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, h: f32) {
     let p = a.ink()
     let s = a.session
-    let t = s.tree
-    let node = t.nodes[s.focus]
+    let focus_size = s.view.size(s.focus)
+    let focus_items = s.view.items(s.focus)
     let x: f32 = 22.0
     let inner = w - 44.0
     v.stack("breakdown-body", ui.Box.fixed(w, h)) { mut v =>
     mark(mut v, 0.0, 0.0, 1.0, h, p.line, 0.0)
     caption(mut v, "kicker", x, 18.0, inner, 18.0, "BREAKDOWN", 11.0, true, p.dim, .Left)
-    caption(mut v, "total", x, 36.0, inner, 42.0, format_size(node.size), 30.0, true, p.text, .Left)
+    caption(mut v, "total", x, 36.0, inner, 42.0, format_size(focus_size), 30.0, true, p.text, .Left)
     let mode = if s.restored { "Saved scan" } else { "Scanned in ${elapsed_text(s.elapsed)}" }
-    caption(mut v, "sub", x, 82.0, inner, 20.0, "${file_count(node.items)}   �   $mode", 12.5, false, p.dim, .Left)
-    let path = fit_path(mut v, a.shorten(s.shown_path(s.focus)), inner)
+    caption(mut v, "sub", x, 82.0, inner, 20.0, "${file_count(focus_items)}   ·   $mode", 12.5, false, p.dim, .Left)
+    let path = fit_path(mut v, a.shorten(s.view_shown_path(s.focus)), inner)
     caption(mut v, "path", x, 103.0, inner, 20.0, path, 12.5, false, p.second, .Left)
     mark(mut v, x, 132.0, inner, 1.0, p.line, 0.0)
     let top: f32 = 146.0
     let room = std.num.max(0.0, h - top - 10.0)
     let cap = (room / BREAKDOWN_ROW).to_u64()
-    let children = node.children
-    let total = std.num.max(1u64, node.size).to_f32()
+    let children = s.view.children(s.focus)
+    let total = std.num.max(1u64, focus_size).to_f32()
     // Leave one row for the aggregated "smaller items" entry when needed.
     let shown = std.num.min(children.len(), if cap > 0 { cap - 1u64 } else { 0u64 })
     let hovered = if a.hover is .Some(.Node(ix)) { ix } else { 0u64 }
     for i in 0..shown {
         let ix = children[i]
-        let child = t.nodes[ix]
+        let child_size = s.view.size(ix)
+        let child_name = s.view.name(ix)
         let color = a.chart.swatch_of(ix) ?? 0x8c8c8c
         let row_y = top + i.to_f32() * BREAKDOWN_ROW
         let selected = ix == a.nav.selected
@@ -41,14 +42,14 @@ pub fn Bloodroot.breakdown(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, h: f32) 
         let row_h = BREAKDOWN_ROW - 4.0
         v.stack("row-$i", point_box(x - 8.0, row_y, inner + 16.0, row_h)) { mut v =>
             hot_area(mut v, "hit", 0.0, 0.0, inner + 16.0, row_h, if selected || hot { p.selected } else { p.panel }, p.hover, .Navigate(ix))
-            let share = unit_interval(child.size.to_f32() / total)
+            let share = unit_interval(child_size.to_f32() / total)
             v.stack("ink", ui.Box.fixed(inner + 16.0, row_h)) { mut v =>
                 mark(mut v, 8.0, 9.0, 10.0, 10.0, color, 5.0)
                 mark(mut v, 26.0, 26.0, inner - 78.0, 4.0, p.track, 2.0)
-                if child.size > 0 { mark(mut v, 26.0, 26.0, std.num.max(2.0, (inner - 78.0) * share), 4.0, color, 2.0) }
+                if child_size > 0 { mark(mut v, 26.0, 26.0, std.num.max(2.0, (inner - 78.0) * share), 4.0, color, 2.0) }
             }
-            caption(mut v, "name-$i", 26.0, 1.0, inner - 88.0, 22.0, child.name, 13.5, true, p.text, .Left)
-            caption(mut v, "size-$i", inner - 66.0, 1.0, 74.0, 22.0, format_size(child.size), 12.5, false, p.second, .Right)
+            caption(mut v, "name-$i", 26.0, 1.0, inner - 88.0, 22.0, child_name.clone(), 13.5, true, p.text, .Left)
+            caption(mut v, "size-$i", inner - 66.0, 1.0, 74.0, 22.0, format_size(child_size), 12.5, false, p.second, .Right)
             let pct = "${(share * 100.0).round().to_u64()}%"
             caption(mut v, "pct-$i", inner - 42.0, 19.0, 50.0, 18.0, pct, 11.5, false, p.dim, .Right)
         }
@@ -56,7 +57,7 @@ pub fn Bloodroot.breakdown(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, h: f32) 
     if shown < children.len() && shown < cap {
         let rest = children.len() - shown
         let bytes: u64 = 0
-        for i in shown..children.len() { bytes += t.nodes[children[i]].size }
+        for i in shown..children.len() { bytes += s.view.size(children[i]) }
         let row_y = top + shown.to_f32() * BREAKDOWN_ROW
         mark(mut v, x, row_y + 9.0, 10.0, 10.0, 0x8c8c8c, 5.0)
         caption(mut v, "more-name", x + 18.0, row_y + 1.0, inner - 88.0, 22.0, "${format_count(rest)} smaller items", 13.0, false, p.dim, .Left)

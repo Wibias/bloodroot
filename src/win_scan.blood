@@ -23,7 +23,7 @@ pub struct FoldersRead {
     unreadable: Vec<Unreadable> = [],
 }
 
-pub fn Tree.stale(tree: Tree, ix: u64, recursive: bool) -> Stale {
+pub fn Tree.stale(tree: Tree, ix: u64, recursive: bool) -> Stale needs { WinListSys } {
     Stale { ix, path: tree.path_of(ix), recursive, known_dirs: [] }
 }
 
@@ -36,14 +36,33 @@ pub fn apply_changes(_tree: Tree, _fresh: Vec<Fresh>) -> u64 { 0 }
 priv const NO_LIVE: u64 = std.u64.MAX
 priv const MAX_SCAN_DEPTH: u64 = 256
 
+@derive(Copy)
+priv struct ScanChild { ix: u64, size: u64 }
+
 fn child_path(path: str, name: str) -> str {
     if path.ends_with("/") { "${path}${name}" } else { "${path}/${name}" }
 }
 
-fn scan_dir(path: str, ix: u64, depth: u64, live: u64,
+priv fn scan_writer_node(writer: u64, name: str, kind: Kind, parent: u64,
+    size: u64, items: u64, modified: u64) -> u64 needs { WinListSys } {
+    let bytes: [u8] = name
+    let k: u32 = match kind { .Dir => 0u32, .File => 1u32, .Other => 2u32 }
+    let parent_u32: u32 = if parent == NO_LIVE { std.u32.MAX } else { parent.to_u32() }
+    WinListSys.tree_writer_node(writer, bytes, k, parent_u32, size, items, modified)
+}
+
+priv fn scan_finish_dir(writer: u64, ix: u64, size: u64, items: u64, mut kids: Vec<ScanChild>) -> bool needs { WinListSys } {
+    kids.sort_by { a, b => b.size.cmp(a.size) }
+    let indices: Vec<u64> = []
+    for c in kids { indices.push(c.ix) }
+    let slice: [u64] = indices.view_of()
+    WinListSys.tree_writer_finish_dir(writer, ix.to_u32(), size, items, slice) == 0i32
+}
+
+priv fn scan_dir(path: str, ix: u64, depth: u64, live: u64,
             progress: std.sync.Mutex<Progress>, cancelled: std.sync.Atomic<bool>,
-            mode: ScanMode, mut nodes: Vec<Node>, mut seen: Set<u64>, mut scratch: Vec<u8>) -> (u64, u64) needs { Platform, WinListSys } {
-    if cancelled.load(.Relaxed) || depth > MAX_SCAN_DEPTH { return (0u64, 0u64) }
+            mode: ScanMode, writer: u64, seen: u64, mut scratch: Vec<u8>, mut aborted: bool) -> (u64, u64) needs { Platform, WinListSys } {
+    if cancelled.load(.Relaxed) || aborted || depth > MAX_SCAN_DEPTH { return (0u64, 0u64) }
     let entries = match list_dir(path, mut scratch) {
         .Ok(listed) => move listed,
         .Err(_) => {
@@ -51,29 +70,34 @@ fn scan_dir(path: str, ix: u64, depth: u64, live: u64,
                 p.errors += 1
                 p.unreadable.push(Unreadable { path: path.clone(), whole: true, errors: 1 })
             }
+            let bad: [u8] = path
+            if WinListSys.tree_writer_unreadable(writer, bad, 1u32, 1u64) != 0i32 { aborted = true }
             if live != NO_LIVE { progress.with { mut p => p.done[live] = true } }
             return (0u64, 0u64)
         },
     }
+    let dir_size: u64 = 0u64
+    let dir_items: u64 = 0u64
+    let kids: Vec<ScanChild> = []
     for entry in entries {
-        if cancelled.load(.Relaxed) { break }
+        if cancelled.load(.Relaxed) || aborted { break }
         let name = entry.name.clone()
         let next_path = child_path(path, name)
         if entry.kind is .Dir {
-            let child = nodes.len()
-            nodes.push(Node {
-                name: name.clone(), size: 0, kind: .Dir, parent: .Some(ix), children: [], items: 0,
-                modified: entry.modified,
-            })
-            nodes[ix].children.push(child)
+            let child = scan_writer_node(writer, name, .Dir, ix, 0u64, 0u64, entry.modified)
+            if child == NO_LIVE { aborted = true; break }
+            kids.push(ScanChild { ix: child, size: 0u64 })
             let child_live = if mode == .Live && live != NO_LIVE && depth < LIVE_DEPTH {
                 progress.with { mut p => live_node(mut p, next_path, .Some(live)) }
             } else { live }
-            let (size, count) = scan_dir(next_path, child, depth + 1, child_live, progress, cancelled, mode, mut nodes, mut seen, mut scratch)
-            nodes[child].size = size
-            nodes[child].items = count
-            nodes[ix].size += size
-            nodes[ix].items += count
+            let (size, count) = scan_dir(next_path, child, depth + 1u64, child_live, progress, cancelled,
+                mode, writer, seen, mut scratch, mut aborted)
+            if aborted || cancelled.load(.Relaxed) { break }
+            // Replace the placeholder's zero size so sibling sorting sees it.
+            let last = kids.len() - 1u64
+            kids[last].size = size
+            dir_size += size
+            dir_items += count
             progress.with { mut p =>
                 p.dirs += 1
                 p.current = next_path.clone()
@@ -81,15 +105,16 @@ fn scan_dir(path: str, ix: u64, depth: u64, live: u64,
             }
         } else {
             // Hard links share one file's bytes; count them once at their first path.
-            let size = if entry.file_id != 0u64 && !seen.insert(entry.file_id) { 0u64 } else { entry.size }
-            let child = nodes.len()
-            nodes.push(Node {
-                name, size, kind: .File, parent: .Some(ix), children: [], items: 1,
-                modified: entry.modified,
-            })
-            nodes[ix].children.push(child)
-            nodes[ix].size += size
-            nodes[ix].items += 1
+            let size = if entry.file_id != 0u64 {
+                let dup = WinListSys.seen_add(seen, entry.file_id)
+                if dup < 0i32 { aborted = true; break }
+                if dup > 0i32 { 0u64 } else { entry.size }
+            } else { entry.size }
+            let child = scan_writer_node(writer, name, .File, ix, size, 1u64, entry.modified)
+            if child == NO_LIVE { aborted = true; break }
+            kids.push(ScanChild { ix: child, size })
+            dir_size += size
+            dir_items += 1u64
             progress.with { mut p =>
                 p.files += 1
                 p.bytes += size
@@ -101,37 +126,76 @@ fn scan_dir(path: str, ix: u64, depth: u64, live: u64,
             }
         }
     }
-    sort_children(mut nodes, ix)
+    if !aborted && !cancelled.load(.Relaxed) {
+        if !scan_finish_dir(writer, ix, dir_size, dir_items, mut kids) { aborted = true }
+    }
     if live != NO_LIVE && depth <= LIVE_DEPTH {
         progress.with { mut p => p.done[live] = true }
     }
-    (nodes[ix].size, nodes[ix].items)
+    (dir_size, dir_items)
 }
 
 pub fn scan_progress(root: str, progress: std.sync.Mutex<Progress>,
                      cancelled: std.sync.Atomic<bool>, mode: ScanMode = .Live) -> Tree needs { Platform, WinListSys } {
-    let nodes: Vec<Node> = [Node { name: display_name(root), size: 0, kind: .Dir, children: [], items: 0 }]
+    scan_progress_to(root, progress, cancelled, mode, "")
+}
+
+/// Scan directly into a disk-backed snapshot. A non-empty save_dir atomically
+/// replaces last-scan.bin there; an empty save_dir keeps a temporary snapshot
+/// that the OS removes when the tree handle is closed.
+pub fn scan_progress_to(root: str, progress: std.sync.Mutex<Progress>,
+                     cancelled: std.sync.Atomic<bool>, mode: ScanMode = .Live,
+                     save_dir: str = "") -> Tree needs { Platform, WinListSys } {
+    let started = now_ms()
+    let writer = if save_dir.is_empty() {
+        WinListSys.tree_writer_begin_temp()
+    } else {
+        std.sys.Fs.make_dir_all(save_dir) catch { std.sys.IoError { .. } => return Tree {} }
+        let final_path = join_rel(save_dir, "last-scan.bin")
+        let wide = std.utf16.utf8_to_utf16(final_path)
+        let units: [u16] = wide.view_of()
+        WinListSys.tree_writer_begin_at(units)
+    }
+    if writer == 0u64 { return Tree {} }
+    let root_wide = std.utf16.utf8_to_utf16(root)
+    let root_units: [u16] = root_wide.view_of()
+    let seen = WinListSys.seen_new(root_units)
+    if seen == 0u64 { WinListSys.tree_writer_abort(writer); return Tree {} }
+    let root_ix = scan_writer_node(writer, display_name(root), .Dir, NO_LIVE, 0u64, 0u64, 0u64)
+    if root_ix != 0u64 {
+        WinListSys.seen_free(seen)
+        WinListSys.tree_writer_abort(writer)
+        return Tree {}
+    }
     let root_live = if mode == .Live {
         progress.with { mut p => live_node(mut p, root, .None) }
     } else { NO_LIVE }
-    let seen: Set<u64> = Set.new()
     let scratch: Vec<u8> = Vec.new()
-    let (size, count) = scan_dir(root, 0, 0, root_live, progress, cancelled, mode, mut nodes, mut seen, mut scratch)
-    nodes[0].size = size
-    nodes[0].items = count
-    let (errors, cloud_only, unreadable) = progress.with { mut p =>
+    let aborted = false
+    let (size, count) = scan_dir(root, 0u64, 0u64, root_live, progress, cancelled, mode, writer, seen, mut scratch, mut aborted)
+    let cancelled_now = cancelled.load(.Acquire) || aborted
+    let (errors, cloud_only, bad) = progress.with { mut p =>
         (p.errors, p.cloud_only, std.mem.take(mut p.unreadable))
     }
-    Tree {
-        root_path: root.clone(),
-        nodes,
-        errors,
-        cloud_only,
-        unreadable,
-        hardlinks: [],
-        snapshots: [],
-        purgeable: .None,
+    if cancelled_now {
+        WinListSys.seen_free(seen)
+        WinListSys.tree_writer_abort(writer)
+        return Tree {}
     }
+    WinListSys.seen_free(seen)
+    let root_bytes: [u8] = root
+    let resolved_text = canonical_path(root) ?? ""
+    let resolved_bytes: [u8] = resolved_text
+    let root_path_bytes: [u8] = root
+    let handle = WinListSys.tree_writer_finish(writer, root_bytes, resolved_bytes, root_path_bytes,
+        now_ms(), now_ms().saturating_sub(started), errors, cloud_only)
+    if handle == 0u64 { return Tree {} }
+    let count_nodes = WinListSys.tree_count(handle)
+    let tree = Tree {
+        root_path: root.clone(), errors, cloud_only, unreadable: move bad,
+        snapshots: [], purgeable: .None, disk: .Some(DiskTree { handle, count: count_nodes }),
+    }
+    tree
 }
 
 pub fn scan_tree(root: str, mode: ScanMode) -> Tree needs { Platform, WinListSys } {

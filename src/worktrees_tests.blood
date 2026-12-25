@@ -55,6 +55,7 @@ test "worktree commands are quoted per path and audit stays non-collectable" {
 }
 
 test "linked worktrees stay review-only while build artifacts inside them can be collected" {
+    provide { WinListSys } {
     let s = Session {}
     s.root = "C:/work"
     s.resolved_root = "C:/work"
@@ -76,6 +77,7 @@ test "linked worktrees stay review-only while build artifacts inside them can be
     s.collect_finding(1)
     assert s.collector == [3]
     assert s.is_collected(3)
+    }
 }
 
 test "worktrees CLI accepts online and JSON flags only on worktrees" {

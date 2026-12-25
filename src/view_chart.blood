@@ -2,51 +2,51 @@ namespace bloodroot
 
 pub fn Bloodroot.chart_labels(a: Bloodroot) -> (str, Vec<str>) {
     let s = a.session
-    let t = s.tree
+    let cache = s.view
     if !a.results() {
-        if s.root == "/" && !t.nodes.is_empty() && s.expected.is_some() {
-            return (t.nodes[0].name.clone(), ["${format_size(s.expected ?? 0)} used", "${format_size(s.bytes)} scanned"])
+        if s.root == "/" && cache.has(0) && s.expected.is_some() {
+            return (cache.name(0), ["${format_size(s.expected ?? 0)} used", "${format_size(s.bytes)} scanned"])
         }
-        let size = if t.nodes.is_empty() { s.bytes } else { std.num.max(t.nodes[0].size, s.bytes) }
+        let size = if !cache.has(0) { s.bytes } else { std.num.max(cache.size(0), s.bytes) }
         let expected = if s.expected is .Some(total) { "of ${format_size(total)} used" } else { "scanning…" }
         return (format_size(size), [expected])
     }
     if a.hover is .Some(hit) {
         match hit {
             .Center => {
-                if a.up() is .Some(ix) { return ("↑ Back", ["to “${t.nodes[ix].name}”"]) }
+                if cache.parent(s.focus) is .Some(ix) { return ("↑ Back", ["to “${cache.name(ix)}”"]) }
             }
             .Small { count, size, .. } => {
                 let items = if count == 1 { "1 item" } else { "${format_count(count)} items" }
                 return ("Smaller objects", [format_size(size), "$items too small to show"])
             }
             .Node(ix) => {
-                if ix < t.nodes.len() {
-                    let n = t.nodes[ix]
-                    let detail = match n.kind {
-                        .Dir => file_count(n.items)
+                if cache.has(ix) {
+                    let kind = cache.kind(ix)
+                    let name = cache.name(ix)
+                    let detail = match kind {
+                        .Dir => file_count(cache.items(ix))
                         .File => "file"
-                        .Other if n.name == NOT_READABLE => "not readable without more access"
-                        .Other if n.name == SNAPSHOTS_AND_UNREADABLE => "held by system snapshots, or not readable"
+                        .Other if name == NOT_READABLE => "not readable without more access"
+                        .Other if name == SNAPSHOTS_AND_UNREADABLE => "held by system snapshots, or not readable"
                         .Other => "reported by the filesystem"
                     }
-                    let lines: Vec<str> = [format_size(n.size), detail]
-                    if n.kind != .Other {
+                    let lines: Vec<str> = [format_size(cache.size(ix)), detail]
+                    if kind != .Other {
                         if a.by == .Kind { lines.push(kind_label(a.chart.kind_of(ix))) }
                         if a.by == .Safety {
-                            if s.labels.of(t, ix) is .Some(label) {
+                            if s.labels.of_cache(cache, ix) is .Some(label) {
                                 lines.push("${safety_label(label.safety)} (${label.title})")
                             } else { lines.push("No finding · safety unknown") }
                         }
                     }
-                    return (n.name.clone(), move lines)
+                    return (name, move lines)
                 }
             }
         }
     }
     if a.mode == .Treemap { return ("", []) }
-    let n = t.nodes[s.focus]
-    (n.name.clone(), [format_size(n.size)])
+    (cache.name(s.focus), [format_size(cache.size(s.focus))])
 }
 
 priv struct LegendEntry {
@@ -183,14 +183,14 @@ priv fn Bloodroot.hub(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, h: f32) {
     let s = a.session
     let hover = a.hover
     let ix = if a.nav.layout == .Split && a.results() { a.nav.selected } else { s.focus }
-    let name = if !a.results() { "Scanned" } else if ix == s.focus { "Total size" } else { s.tree.nodes[ix].name.clone() }
-    let value = if !a.results() { format_size(s.bytes) } else { format_size(s.tree.nodes[ix].size) }
+    let name = if !a.results() { "Scanned" } else if ix == s.focus { "Total size" } else { s.view.name(ix) }
+    let value = if !a.results() { format_size(s.bytes) } else { format_size(s.view.size(ix)) }
     if a.results() && hover is .Some(hit) {
         match hit {
-            .Node(i) => { name = s.tree.nodes[i].name.clone(); value = format_size(s.tree.nodes[i].size) }
+            .Node(i) => { name = s.view.name(i); value = format_size(s.view.size(i)) }
             .Small { count, size, .. } => { name = "${format_count(count)} smaller items"; value = format_size(size) }
-            .Center if a.nav.layout == .Split && ix != s.focus => name = if s.tree.nodes[ix].kind == .Dir { "Open folder" } else { "Show details" }
-            .Center if a.up().is_some() => name = "Enclosing folder"
+            .Center if a.nav.layout == .Split && ix != s.focus => name = if s.view.kind(ix) == .Dir { "Open folder" } else { "Show details" }
+            .Center if s.view.parent(s.focus).is_some() => name = "Enclosing folder"
             _ => {}
         }
     }
@@ -230,10 +230,10 @@ priv fn Bloodroot.map_labels(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, h: f32
         let p = a.ink()
         let (name, lines) = a.chart_labels()
         if a.results() && a.hover.is_none() && a.nav.selected != a.session.focus {
-            let n = a.session.tree.nodes[a.nav.selected]
-            name = n.name.clone()
-            lines = [format_size(n.size)]
-            if n.kind == .Dir { lines.push(file_count(n.items)) }
+            let ix = a.nav.selected
+            name = a.session.view.name(ix)
+            lines = [format_size(a.session.view.size(ix))]
+            if a.session.view.kind(ix) == .Dir { lines.push(file_count(a.session.view.items(ix))) }
         }
         let left = std.num.min(w * 0.44, v.measure_text(name, font(14.0, true)) + 4.0)
         caption(mut v, "name", 18.0, 0.0, left, 52.0, name, 14.0, true, p.text, .Left)
@@ -243,8 +243,8 @@ priv fn Bloodroot.map_labels(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, h: f32
 
 priv fn Bloodroot.empty_map(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, h: f32) {
     let p = a.ink()
-    let empty = a.session.tree.nodes[a.session.focus].children.is_empty()
-    let can_go_up = a.up().is_some()
+    let empty = a.session.view.child_count(a.session.focus) == 0u64
+    let can_go_up = a.session.view.parent(a.session.focus).is_some()
     let y = std.num.max(6.0, (h - 142.0) / 2.0)
     v.stack("empty-map", ui.Box.fixed(w, h)) { mut v =>
         glyph(mut v, "folder", w / 2.0 - 23.0, y, 46.0, "folder", 33.0, p.muted)
@@ -278,7 +278,7 @@ pub fn Bloodroot.chart_view(a: Bloodroot, mut v: ui.View<UiMsg>) {
             v.stack("visual", ui.Box.fixed(w, h)) { mut v =>
                 v.stack("middle", point_box(inset, 0.0, width, h)) { mut v =>
                     v.stack("chart", ui.Box { w: .Fixed(width), h: .Fixed(h), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-                        if !a.session.tree.nodes.is_empty() {
+                        if !a.session.tree.is_empty() {
                             paint_chart(mut v, a.chart, a.session, a.hover, a.legend, p, p.base)
                         }
                         a.map_labels(mut v, width, h)

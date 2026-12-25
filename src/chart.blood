@@ -98,12 +98,12 @@ priv fn projection_edges(mode: ChartType, w: f32, h: f32, parts: Vec<Piece>) -> 
     ring_edges(mode, w, h, depth)
 }
 
-priv fn scanned_share(s: Session) -> f32 {
-    if !s.scanning || s.tree.nodes.is_empty() { return 1.0 }
+priv fn scanned_share(s: Session) -> f32 needs { WinListSys } {
+    if !s.scanning || s.tree.is_empty() { return 1.0 }
     let .Some(total) = s.expected else { return 1.0 }
     if total == 0 { return 1.0 }
-    for ix in s.tree.nodes[0].children {
-        if s.tree.nodes[ix].kind == .Other && s.tree.nodes[ix].name == NOT_SCANNED { return 1.0 }
+    for ix in s.tree.children(0) {
+        if s.tree.kind(ix) == .Other && s.tree.name(ix) == NOT_SCANNED { return 1.0 }
     }
     unit_interval((s.bytes.to_f64() / total.to_f64()).to_f32())
 }
@@ -119,7 +119,7 @@ priv fn Chart.classification(c: Chart, ix: u64, path: str, kind: Kind) -> FileKi
     classify(path, kind == .File)
 }
 
-priv fn Chart.layout(mut c: Chart, s: Session) -> Vec<Piece> {
+priv fn Chart.layout(mut c: Chart, s: Session) -> Vec<Piece> needs { WinListSys } {
     c.swatches.clear()
     let category_parts: Map<u64, u64> = Map.new()
     c.visible.clear()
@@ -147,7 +147,7 @@ priv fn Chart.layout(mut c: Chart, s: Session) -> Vec<Piece> {
         let target = if tiled { tiles[i] } else {
             Frame { x0: seg.start * share, x1: seg.end * share, y0: seg.depth.to_f32(), y1: seg.depth.to_f32() + 1.0 }
         }
-        let pending = s.scanning && seg.kind == .Other && s.tree.nodes[seg.first].name == NOT_SCANNED
+        let pending = s.scanning && seg.kind == .Other && s.tree.name(seg.first) == NOT_SCANNED
         let key = if seg.hit is .Small { "small:$path" } else { move path }
         parts.push(Piece { key, sector: seg, tint, category, pending, group, pose: stationary(target), target })
     }
@@ -155,7 +155,7 @@ priv fn Chart.layout(mut c: Chart, s: Session) -> Vec<Piece> {
     parts
 }
 
-priv fn Chart.retarget(mut c: Chart, s: Session, focus: u64, mode: ChartType, by: ColorBy, w: f32, h: f32, now: u64) {
+priv fn Chart.retarget(mut c: Chart, s: Session, focus: u64, mode: ChartType, by: ColorBy, w: f32, h: f32, now: u64) needs { WinListSys } {
     let reset = c.generation != s.generation || mode != c.mode || c.edges.is_empty()
     let finish = !reset && c.scanning && !s.scanning && !c.parts.is_empty()
     let zoom = !reset && !finish && focus != c.focus && c.revision == s.revision
@@ -225,11 +225,11 @@ priv fn Chart.resize(mut c: Chart, w: f32, h: f32, now: u64) {
     for p in mut c.parts { p.pose = stationary(p.target) }
 }
 
-pub fn Chart.update(mut c: Chart, s: Session, mode: ChartType, by: ColorBy, w: f32, h: f32, now: u64) -> bool {
+pub fn Chart.update(mut c: Chart, s: Session, mode: ChartType, by: ColorBy, w: f32, h: f32, now: u64) -> bool needs { WinListSys } {
     c.update_focus(s, s.focus, mode, by, w, h, now)
 }
 
-pub fn Chart.update_focus(mut c: Chart, s: Session, focus: u64, mode: ChartType, by: ColorBy, w: f32, h: f32, now: u64) -> bool {
+pub fn Chart.update_focus(mut c: Chart, s: Session, focus: u64, mode: ChartType, by: ColorBy, w: f32, h: f32, now: u64) -> bool needs { WinListSys } {
     let dirty = c.edges.is_empty() || c.generation != s.generation || c.revision != s.revision
         || c.focus != focus || c.mode != mode || c.by != by || c.scanning != s.scanning
     let resized = c.w != w || c.h != h

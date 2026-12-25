@@ -52,9 +52,8 @@ priv fn Bloodroot.explorer_heading(a: Bloodroot, mut v: ui.View<UiMsg>) {
     let p = a.ink()
     let x = a.content_width() - 300.0
     let layout = a.nav.layout
-    let n = s.tree.nodes[s.focus]
-    let title = if s.shown_path(s.focus) == a.home { "Home folder" } else { n.name.clone() }
-    let detail = "${file_count(n.items)}   ·   ${format_size(n.size)}"
+    let title = if s.view_shown_path(s.focus) == a.home { "Home folder" } else { s.view.name(s.focus) }
+    let detail = "${file_count(s.view.items(s.focus))}   ·   ${format_size(s.view.size(s.focus))}"
     if s.out_of_date { detail.push("   ·   Rescan for changes") }
     else if a.now < a.banner_until { detail.push("   ·   Scanned in ${elapsed_text(s.elapsed)}") }
     else if s.restored { detail.push("   ·   Saved scan · Rescan to refresh") }
@@ -146,8 +145,9 @@ priv fn Bloodroot.map_hint(a: Bloodroot, mut v: ui.View<UiMsg>) {
     if !a.results() || a.nav.page != .Explore || a.nav.panel != .Closed || a.mode != .Sunburst { return }
     let .Some(point) = a.pointer else { return }
     let .Some(.Node(ix)) = a.hover else { return }
-    let n = a.session.tree.nodes[ix]
-    if a.by == .Folder && n.kind != .Other && v.measure_text(n.name, font(14.0, false)) < a.chart.center_radius() * 1.64 { return }
+    let kind = a.session.view.kind(ix)
+    let hover_name = a.session.view.name(ix)
+    if a.by == .Folder && kind != .Other && v.measure_text(hover_name, font(14.0, false)) < a.chart.center_radius() * 1.64 { return }
     let (name, lines) = a.chart_labels()
     let detail = lines[lines.len() - 1]
     let room = std.num.min(520.0, a.content_width() - 28.0)
@@ -195,9 +195,10 @@ pub fn Bloodroot.draw_window(a: Bloodroot, mut v: ui.View<UiMsg>) {
             let message = if a.session.collector.is_empty() { "Collector cleared     Undo" } else { "Removed from Collector     Undo" }
             overlay_label(mut v, "undo", (w - 256.0) * 0.5, h - FOOTER - 44.0, 256.0, message, .Undo)
         }
-        if a.grab is .Some(g) && g.dragging && g.ix < a.session.tree.nodes.len() {
-            let node = a.session.tree.nodes[g.ix]
-            overlay_label(mut v, "drag", std.num.min(w - 230.0, g.x + 10.0), std.num.min(h - 36.0, g.y + 10.0), 220.0, "${node.name} · ${format_size(node.size)}", .Idle)
+        if a.grab is .Some(g) && g.dragging && a.session.view.has(g.ix) {
+            let drag_name = a.session.view.name(g.ix)
+            let drag_size = a.session.view.size(g.ix)
+            overlay_label(mut v, "drag", std.num.min(w - 230.0, g.x + 10.0), std.num.min(h - 36.0, g.y + 10.0), 220.0, "$drag_name · ${format_size(drag_size)}", .Idle)
         } else if a.tip is .Some(t) && a.now >= a.tip_at {
             let (id, x, y) = t
             let label = tip_text(id)
@@ -213,7 +214,7 @@ priv fn Bloodroot.top_bar(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32) {
     let ready = a.results()
     let start: f32 = if a.nav.collapsed { 125.0 } else { 18.0 }
     let back: UiMsg = if ready && (a.nav.page != .Explore || !a.nav.back.is_empty()) { .Back }
-        else if a.up().is_some() { .Up } else { .Idle }
+        else if a.session.view.parent(a.session.focus).is_some() { .Up } else { .Idle }
     let forward: UiMsg = if ready && !a.nav.forward.is_empty() { .Forward } else { .Idle }
     v.stack("toolbar", ui.Box { h: .Fixed(TOOLBAR) }) { mut v =>
         mark(mut v, 0.0, TOOLBAR - 1.0, w, 1.0, p.line, 0.0)

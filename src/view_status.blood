@@ -58,7 +58,7 @@ pub fn Bloodroot.scanning(a: Bloodroot, mut v: ui.View<UiMsg>) {
     let s = a.session
     let p = a.ink()
     let w = a.content_width()
-    let name = if s.tree.nodes.is_empty() { display_name(s.root) } else { s.tree.nodes[0].name.clone() }
+    let name = if !s.view.has(0) { display_name(s.root) } else { s.view.name(0) }
     let stats = "${file_count(s.files)}   ·   ${format_size(s.bytes)}   ·   ${elapsed_text(s.elapsed)}"
     v.stack("scan-heading", ui.Box.fixed(w, HEADER)) { mut v =>
         a.heading(mut v, "Scanning $name", stats, 110.0)
