@@ -27,16 +27,11 @@ pub fn trash_via_manager(path: str) -> bool needs { Platform, std.sys.Process } 
     powershell_run(recycle_script(path)).0
 }
 
-pub fn via_finder(paths: Vec<str>) -> str needs { Platform, std.sys.Process } {
-    for path in paths {
-        let (ok, message) = powershell_run(recycle_script(path))
-        if !ok {
-            let clean = message.trim()
-            if clean.is_empty() { return "Couldn't move $path to the Recycle Bin." }
-            return clean
-        }
-    }
-    ""
+pub fn trash_one(path: str) -> str needs { Platform, std.sys.Process } {
+    let (ok, message) = powershell_run(recycle_script(path))
+    if ok { return "" }
+    let clean = message.trim()
+    if clean.is_empty() { "Couldn't move $path to the Recycle Bin." } else { clean }
 }
 
 pub fn still_there(path: str) -> Result<bool, str> needs { Platform } {

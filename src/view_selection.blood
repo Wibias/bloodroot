@@ -182,14 +182,20 @@ priv fn Bloodroot.inspector_notes(a: Bloodroot, mut v: ui.View<UiMsg>, ix: u64, 
     caption(mut v, "summary", 23.0, 8.0, w - 25.0, 29.0, top, 14.0, true, color, .Left)
     let y: f32 = 41.0
     let tail: f32 = if items.reviews > 0 && color == p.safe { 34.0 } else { 0.0 }
+    let members: Set<u64> = Set.new()
     for i in items.indices {
         let f = s.findings[i]
         if color == p.safe && f.safety != .Safe { continue }
         if y + 29.0 + tail > h || shown == 3 { break }
+        let can_toggle = f.collectable()
         hot_area(mut v, "open-$i", 0.0, y, w, 28.0, p.panel, p.hover, .Review(ix, .None, .Some(i)))
-        caption(mut v, "label-$i", 1.0, y, w - 85.0, 28.0, f.title, 13.0, false, p.second, .Left)
+        caption(mut v, "label-$i", 1.0, y, if can_toggle { w - 120.0 } else { w - 85.0 }, 28.0, f.title, 13.0, false, p.second, .Left)
         caption(mut v, "bytes-$i", w - 82.0, y, 66.0, 28.0, if f.pending { "…" } else { format_size(f.size) }, 12.5, false, p.dim, .Right)
         glyph(mut v, "arrow-$i", w - 12.0, y + 8.0, 12.0, "chevron.right", 9.0, p.dim)
+        if can_toggle {
+            let added = s.finding_selected_cached(i, mut members)
+            collect_toggle(mut v, "collect-$i", w - 112.0, y, added, s.trashing, i, p)
+        }
         y += 29.0
         shown += 1
     }

@@ -41,7 +41,7 @@ pub fn Bloodroot.show_finding(mut a: Bloodroot, scope: u64, filter: Option<Safet
     if !a.results() || !a.session.valid(scope) { return }
     a.workspace(.Findings, scope)
     a.nav.filter = filter
-    // A background survey can reorder findings between frames. Store the
+    // A tree refresh can reorder findings between frames. Store the
     // first affected node, not a position in a changing ranking.
     a.nav.finding = .None
     if index is .Some(i) && i < a.session.findings.len() && !a.session.findings[i].nodes.is_empty() {

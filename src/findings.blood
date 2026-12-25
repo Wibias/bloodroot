@@ -141,7 +141,7 @@ pub fn safe_total(found: Vec<Finding>, included: Vec<u64>) -> u64 {
 priv fn location_finding(c: Category, path: str, size: u64, move nodes: Vec<u64>) -> Finding {
     Finding {
         title: c.title.clone(), blurb: c.blurb.clone(), safety: c.safety, fix: c.fix.clone(),
-        size, allocated: size, path: .Some(path.clone()), pending: c.shared || !nodes.is_empty(), nodes
+        size, allocated: size, path: .Some(path.clone()), pending: false, nodes
     }
 }
 
@@ -154,6 +154,7 @@ pub fn early_findings(early: Vec<Early>) -> Vec<Finding> {
         }
     }
     found.sort_by { a, b => b.size.cmp(a.size) }
+    for f in mut found { f.pending = false }
     found
 }
 
@@ -361,27 +362,12 @@ priv fn project_finding(tree: Tree, move nodes: Vec<u64>, cargo: bool, min_size:
     }
     found.push(Finding {
         title: if cargo { "Cargo build files" } else { "node_modules" }, blurb, safety: .Safe,
-        size, allocated: size, nodes, pending: true, fix: .Trash
+        size, allocated: size, nodes, pending: false, fix: .Trash
     })
 }
 
-// A proof belongs only to the single catalog folder scanned in this
-// generation. Grouped projects and changed folders still need a survey.
-priv fn verified_finding(f: Finding, early: Vec<Early>) -> bool {
-    if f.nodes.len() != 1 { return false }
-    let .Some(path) = f.path else { return false }
-    for e in early {
-        if e.exclusive && e.path == path && e.size == f.allocated { return true }
-    }
-    false
-}
-
-priv fn findings_after_scan(tree: Tree, early: Vec<Early>) -> Vec<Finding> needs { Platform, WinListSys } {
-    let found = from_tree(tree, Bases.for_root(tree.root_path))
-    for f in mut found {
-        if f.pending && verified_finding(f, early) { f.pending = false }
-    }
-    found
+priv fn findings_after_scan(tree: Tree, _early: Vec<Early>) -> Vec<Finding> needs { Platform, WinListSys } {
+    from_tree(tree, Bases.for_root(tree.root_path))
 }
 
 pub fn from_tree(tree: Tree, bases: Bases) -> Vec<Finding> needs { Platform, WinListSys } {
@@ -470,7 +456,7 @@ priv fn from_tree_min(tree: Tree, bases: Bases, min_size: u64) -> Vec<Finding> n
         if size < min_size { continue }
         found.push(Finding {
             title: kind.title(), blurb: kind.blurb(nodes.len()), safety: kind.safety(),
-            size, allocated: size, path: .Some(tree.path_of(nodes[0])), nodes, pending: true, fix: .Trash,
+            size, allocated: size, path: .Some(tree.path_of(nodes[0])), nodes, pending: false, fix: .Trash,
         })
     }
     if !worktrees.is_empty() {

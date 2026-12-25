@@ -45,7 +45,7 @@ That prints the folder total and its largest items, largest first. Open the nati
 ## Requirements
 
 - Windows 10 or 11, x86-64
-- Blood 0.0.22
+- Blood 0.0.23
 - LLVM/Clang 16 or newer (use the regular LLVM build with `clang.exe` and `lld-link`, not a MinGW-only clang)
 - Visual Studio 2022 C++ Build Tools and the Windows SDK
 
@@ -142,7 +142,7 @@ All index sources live in the main project (namespace `bloodroot_index` under `s
 - **Hard links are recorded by name.** Every non-DOS `$FILE_NAME` of a record is indexed: the primary name counts its bytes once (files, folders, bytes stats) and extra names stay searchable link entries carrying the real size, so any hard-link path finds the file without double-counting space.
 - **Verification.** `bloodroot index verify C:` compares the index totals of every top-level folder with a real directory scan and reports any file-count or byte mismatch or missing path.
 - **Index layout.** Entries are sorted by MFT record number, names live in a UTF-8 arena, and path resolution follows parent references with a 256-step cycle guard. A walk-built index reports its source as "directory walk (fallback)" and cannot be USN-updated.
-- **Tests.** `src/index_tests.blood` covers the MFT record parser on synthetic records (name, parent, size, kind, hard-link names, garbage), directory-walk indexing, the update merge (rename, delete, hard links), name compaction and top-level totals. `src/index_query_tests.blood` covers the full query language and `src/index_service_tests.blood` covers filters, content reading, regex, size/path/type/negation, multi-drive merging and drive detection; the service file also tests JSON request handling. The app keeps its own scanner, bulk-listing and disk-backed snapshot tests in `src/windows_tests.blood`. All 56 tests run with one `blood test`.
+- **Tests.** `src/index_tests.blood` covers the MFT record parser on synthetic records (name, parent, size, kind, hard-link names, garbage), directory-walk indexing, the update merge (rename, delete, hard links), name compaction and top-level totals. `src/index_query_tests.blood` covers the full query language and `src/index_service_tests.blood` covers filters, content reading, regex, size/path/type/negation, multi-drive merging and drive detection; the service file also tests JSON request handling. The app keeps its own scanner, bulk-listing and disk-backed snapshot tests in `src/windows_tests.blood`. All 57 tests run with one `blood test`.
 
 ## Windows details and current limits
 

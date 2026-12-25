@@ -46,12 +46,34 @@ priv fn ViewCache.ensure(mut cache: ViewCache, tree: Tree, ix: u64) needs { WinL
     }
 }
 
-pub fn ViewCache.ensure_children(mut cache: ViewCache, tree: Tree, ix: u64) needs { WinListSys } {
-    if cache.kids.get_view(ix).is_some() { return }
-    if !cache.nodes.get_view(ix).is_some() { cache.ensure(tree, ix) }
-    if cache.nodes.get_view(ix) is .Some(n) {
-        if n.child_count > 0u64 { cache.kids.insert(ix, tree.children(ix)) }
+/// Load the ordered child list, then cache only the child records a view can
+/// actually paint. Orbit's breakdown shows the largest visible rows, so a
+/// folder with tens of thousands of children must not fill the cache or clone
+/// its whole child vector on every frame.
+pub fn ViewCache.ensure_children(mut cache: ViewCache, tree: Tree, ix: u64, visible: u64) needs { WinListSys } {
+    if cache.kids.get_view(ix).is_none() {
+        if !cache.nodes.get_view(ix).is_some() { cache.ensure(tree, ix) }
+        if cache.nodes.get_view(ix) is .Some(n) {
+            if n.child_count > 0u64 { cache.kids.insert(ix, tree.children(ix)) }
+        }
     }
+    let count = cache.children_len(ix)
+    let limit = std.num.min(count, visible)
+    for i in 0..limit {
+        let .Some(child) = cache.child_at(ix, i) else { continue }
+        cache.ensure(tree, child)
+    }
+}
+
+pub fn ViewCache.children_len(cache: ViewCache, ix: u64) -> u64 {
+    if cache.kids.get_view(ix) is .Some(list) { list.len() } else { 0u64 }
+}
+
+pub fn ViewCache.child_at(cache: ViewCache, ix: u64, pos: u64) -> Option<u64> {
+    if cache.kids.get_view(ix) is .Some(list) {
+        if pos < list.len() { return .Some(list[pos]) }
+    }
+    .None
 }
 
 pub fn ViewCache.prepare(mut cache: ViewCache, tree: Tree, ids: Vec<u64>) needs { WinListSys } {
@@ -278,5 +300,8 @@ pub fn Bloodroot.prepare_view(mut a: Bloodroot) needs { WinListSys } {
         match hit { .Item(ix) => ids.push(ix), _ => {} }
     }
     a.session.view.prepare(tree, ids)
-    if a.nav.layout == .Orbit { a.session.view.ensure_children(tree, a.session.focus) }
+    if a.nav.layout == .Orbit && a.nav.page == .Explore {
+        let room = std.num.max(0.0, a.explore_height() - 156.0)
+        a.session.view.ensure_children(tree, a.session.focus, room.to_u64() / 50u64 + 1u64)
+    }
 }

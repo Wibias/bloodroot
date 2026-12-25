@@ -1,5 +1,57 @@
 # Changelog
 
+## 0.7.1 - 2026-12-25
+
+### Changed
+
+- **Blood 0.0.23 toolchain.** `package.blood` now pins Blood 0.0.23; the
+  Windows CI/release archives verify the 0.0.23 SHA-256
+  (`5db3eb5c56217271f373b0000e5e6f8943a2eb22bf043af9d9da8aa95a2869dc`).
+- **Updated Blood runtime packages.** `ui`, `abi`, `motion`, `walk` and `watch`
+  are relocked to the v0.0.23 commit. Bloodroot now gets the matching UI fixes:
+  focused text fields keep typing and editing keys ahead of global shortcuts
+  (for example typing `/` in Index search no longer opens the search panel),
+  tall single-line search fields stay centered and unwrapped, Windows wheel
+  and pointer-leave tracking are synchronized, clickable rows honor pending
+  focus and focus rings, page and empty-state titles are exposed as
+  screen-reader headings through the new `describe_heading` API, and long
+  search queries append in place instead of copying the whole field on every
+  keystroke.
+- **Correctness and caching.** The updated `motion` package resolves exact
+  easing endpoints, and Blood 0.0.23 includes the compiler's codegen and
+  correctness fixes. Builds use Blood's shared package/workspace cache instead
+  of a checkout-local `.blood/` directory.
+
+### Fixed
+
+- **Instant reclaimable-space totals.** Collector and Findings estimates use
+  the already scanned tree sizes instead of re-walking selected folders on the
+  worker. The background survey and collector-estimate walks are gone, so
+  `Calculating…` no longer blocks normal use and page switches do not compete
+  with a full-disk re-walk.
+- **Visible Recycle Bin progress.** Moving items reports the current item
+  count, percentage and meter in Collector, and shows the same progress as a
+  non-blocking status over other pages until the move finishes.
+- **Safe closing while moving.** Closing the window during a Recycle Bin move
+  now shows a warning dialog with the live count. `Keep moving` stays open,
+  while `Close after this item` lets the current item finish safely and stops
+  the worker before the next queued item instead of dragging every remaining
+  move through shutdown.
+- **Per-finding Collector actions.** Review-first findings and other
+  collectable findings now have a visible `+`/`✓` toggle on every Findings row
+  and in the inspector list, in addition to the detail-card button.
+- **Clearer Orbit and Split views.** Orbit's breakdown now caches and paints
+  the names and sizes of every visible row and derives the remainder from the
+  folder total. Split reveals the largest branch as a nested folder tree, so
+  it reads as a tree beside the map instead of repeating Orbit's flat list.
+
+### Verified
+
+- `blood pkg fetch`, `blood check src`, `blood lint src` (only the existing
+  `github_at` advice), `blood test` (57/57), the Windows build/postbuild,
+  `--version`, `index --help` and a JSON `scan` smoke test all pass with Blood
+  0.0.23.
+
 ## 0.7.0 - 2026-12-25
 
 ### Changed

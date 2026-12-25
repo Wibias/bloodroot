@@ -44,14 +44,17 @@ priv fn Bloodroot.finding_row(a: Bloodroot, mut v: ui.View<UiMsg>, i: u64, chose
     let ink = if chosen { p.accent } else { p.text }
     let color = safety_ink(p, f.safety)
     let detail = if added { "In Collector" } else { safety_label(f.safety) }
+    let can_toggle = f.collectable()
+    let text_room = if can_toggle { width - 170.0 } else { width - 142.0 }
     v.stack("finding-$i", ui.Box.fixed(width, 60.0)) { mut v =>
         hot_area(mut v, "select", 0.0, 1.0, width, 57.0, if chosen { p.selected } else { p.base },
             if chosen { p.selected } else { p.hover }, .Review(a.nav.scope, a.nav.filter, .Some(i)))
         box_at(mut v, "tile", 9.0, 11.0, 36.0, 36.0, fill(mut v, if chosen { p.base } else { p.control }, 8.0))
         glyph(mut v, "symbol", 15.0, 17.0, 24.0, finding_symbol(f), 16.0, color)
-        caption(mut v, "name", 55.0, 8.0, width - 142.0, 24.0, f.title, 14.0, true, ink, .Left)
-        caption(mut v, "safety", 55.0, 31.0, width - 142.0, 20.0, detail, 12.0, false, if added { p.accent } else { p.dim }, .Left)
+        caption(mut v, "name", 55.0, 8.0, text_room, 24.0, f.title, 14.0, true, ink, .Left)
+        caption(mut v, "safety", 55.0, 31.0, text_room, 20.0, detail, 12.0, false, if added { p.accent } else { p.dim }, .Left)
         caption(mut v, "amount", width - 85.0, 0.0, 76.0, 58.0, if f.pending { "…" } else { format_size(f.size) }, 13.0, true, p.second, .Right)
+        if can_toggle { collect_toggle(mut v, "collect-$i", width - 126.0, 16.0, added, s.trashing, i, p) }
     }
 }
 
@@ -128,8 +131,8 @@ pub fn Bloodroot.findings_page(a: Bloodroot, mut v: ui.View<UiMsg>) {
         a.heading(mut v, "Findings", title, 310.0)
         if scope != 0 { button(mut v, "all", w - 318.0, 29.0, 112.0, 34.0, "All findings", .Page(.Findings), p, p.base) }
         let total = if items.pending { "Calculating…" } else { format_size(items.safe) }
-        caption(mut v, "safe", w - 198.0, 20.0, 130.0, 31.0, total, 20.0, true, p.safe, .Right)
-        caption(mut v, "label", w - 198.0, 51.0, 130.0, 21.0, "Safe to delete", 12.0, false, p.dim, .Right)
+        caption(mut v, "safe", w - 232.0, 20.0, 164.0, 31.0, total, 20.0, true, p.safe, .Right)
+        caption(mut v, "label", w - 232.0, 51.0, 164.0, 21.0, "Safe to delete", 12.0, false, p.dim, .Right)
         glyph(mut v, "tick", w - 61.0, 29.0, 36.0, "checkmark.circle", 28.0, p.safe)
     }
     if count == 0 {

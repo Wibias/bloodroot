@@ -73,6 +73,6 @@ pub fn Bloodroot.heading(a: Bloodroot, mut v: ui.View<UiMsg>, title: str, detail
     let w = a.content_width()
     mark(mut v, 0.0, HEADER - 1.0, w, 1.0, p.line, 0.0)
     mark(mut v, 26.0, 20.0, 4.0, 28.0, p.accent, 2.0)
-    caption(mut v, "title", 40.0, 16.0, w - 70.0 - space, 35.0, title, 27.0, true, p.text, .Left)
+    heading_caption(mut v, "title", 40.0, 16.0, w - 70.0 - space, 35.0, title, 27.0, true, p.text, .Left)
     caption(mut v, "subtitle", 41.0, 51.0, w - 70.0 - space, 24.0, detail, 14.0, false, p.dim, .Left)
 }

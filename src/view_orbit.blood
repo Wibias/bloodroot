@@ -26,14 +26,16 @@ pub fn Bloodroot.breakdown(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, h: f32) 
     let top: f32 = 146.0
     let room = std.num.max(0.0, h - top - 10.0)
     let cap = (room / BREAKDOWN_ROW).to_u64()
-    let children = s.view.children(s.focus)
+    let child_count = s.view.children_len(s.focus)
     let total = std.num.max(1u64, focus_size).to_f32()
     // Leave one row for the aggregated "smaller items" entry when needed.
-    let shown = std.num.min(children.len(), if cap > 0 { cap - 1u64 } else { 0u64 })
+    let shown = std.num.min(child_count, if cap > 0 { cap - 1u64 } else { 0u64 })
     let hovered = if a.hover is .Some(.Node(ix)) { ix } else { 0u64 }
+    let shown_bytes: u64 = 0
     for i in 0..shown {
-        let ix = children[i]
+        let .Some(ix) = s.view.child_at(s.focus, i) else { continue }
         let child_size = s.view.size(ix)
+        shown_bytes += child_size
         let child_name = s.view.name(ix)
         let color = a.chart.swatch_of(ix) ?? 0x8c8c8c
         let row_y = top + i.to_f32() * BREAKDOWN_ROW
@@ -54,10 +56,11 @@ pub fn Bloodroot.breakdown(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, h: f32) 
             caption(mut v, "pct-$i", inner - 42.0, 19.0, 50.0, 18.0, pct, 11.5, false, p.dim, .Right)
         }
     }
-    if shown < children.len() && shown < cap {
-        let rest = children.len() - shown
-        let bytes: u64 = 0
-        for i in shown..children.len() { bytes += s.view.size(children[i]) }
+    if shown < child_count && shown < cap {
+        let rest = child_count - shown
+        // The folder total already includes every child; subtracting the
+        // visible rows avoids touching the unseen tail of huge directories.
+        let bytes = focus_size.saturating_sub(shown_bytes)
         let row_y = top + shown.to_f32() * BREAKDOWN_ROW
         mark(mut v, x, row_y + 9.0, 10.0, 10.0, 0x8c8c8c, 5.0)
         caption(mut v, "more-name", x + 18.0, row_y + 1.0, inner - 88.0, 22.0, "${format_count(rest)} smaller items", 13.0, false, p.dim, .Left)
