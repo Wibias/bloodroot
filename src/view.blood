@@ -108,8 +108,8 @@ priv fn fit_text(mut v: ui.View<UiMsg>, label: str, face: ui.Font, width: f32) -
     result
 }
 
-pub fn draw_text(mut v: ui.View<UiMsg>, key: str, x: f32, y: f32, w: f32, h: f32,
-    label: str, pt: f32, bold: bool, color: ui.Color, align: ui.TextAlign) {
+priv fn draw_text_with_role(mut v: ui.View<UiMsg>, key: str, x: f32, y: f32, w: f32, h: f32,
+    label: str, pt: f32, bold: bool, color: ui.Color, align: ui.TextAlign, heading: bool) {
     if w <= 0.0 || h <= 0.0 { return }
     let style = v.style(ui.Style {
         font: font(pt, bold), text_align: .Some(align), color: .Some(color),
@@ -117,13 +117,25 @@ pub fn draw_text(mut v: ui.View<UiMsg>, key: str, x: f32, y: f32, w: f32, h: f32
     })
     v.stack(key, point_box(x, y, w, h)) { mut v =>
         v.text_box("text", label, .Fixed(w), .Fixed(h), style)
+        if heading { v.describe_heading() }
     }
+}
+
+pub fn draw_text(mut v: ui.View<UiMsg>, key: str, x: f32, y: f32, w: f32, h: f32,
+    label: str, pt: f32, bold: bool, color: ui.Color, align: ui.TextAlign) {
+    draw_text_with_role(mut v, key, x, y, w, h, label, pt, bold, color, align, false)
 }
 
 priv fn caption(mut v: ui.View<UiMsg>, key: str, x: f32, y: f32, w: f32, h: f32,
     label: str, pt: f32, bold: bool, color: u32, align: ui.TextAlign) {
     let fitted = fit_text(mut v, label, font(pt, bold), w)
     draw_text(mut v, key, x, y, w, h, fitted, pt, bold, ui_rgb(color), align)
+}
+
+priv fn heading_caption(mut v: ui.View<UiMsg>, key: str, x: f32, y: f32, w: f32, h: f32,
+    label: str, pt: f32, bold: bool, color: u32, align: ui.TextAlign) {
+    let fitted = fit_text(mut v, label, font(pt, bold), w)
+    draw_text_with_role(mut v, key, x, y, w, h, fitted, pt, bold, ui_rgb(color), align, true)
 }
 
 priv fn box_at(mut v: ui.View<UiMsg>, key: str, x: f32, y: f32, w: f32, h: f32, style: ui.StyleId) {
@@ -206,6 +218,22 @@ priv fn button(mut v: ui.View<UiMsg>, key: str, x: f32, y: f32, width: f32, heig
         if disabled { v.describe(ui.DISABLED, label) }
         if action is .Collect(_) { v.describe(0u8, tip_text(.Add)); tip(mut v, .Add) }
         if action is .Remove(_) { v.describe(0u8, tip_text(.Remove)); tip(mut v, .Remove) }
+    }
+}
+
+priv fn collect_toggle(mut v: ui.View<UiMsg>, key: str, x: f32, y: f32,
+    added: bool, disabled: bool, finding: u64, p: Palette) {
+    let bg = if disabled { p.control } else if added { p.selected } else { p.panel }
+    let hover = if disabled { p.control } else if added { p.selected } else { p.hover }
+    let style = v.style(ui.Style { bg: .Some(ui_rgb(bg)), hover_bg: .Some(ui_rgb(hover)), radius: 6.0 })
+    v.stack(key, point_box(x, y, 28.0, 28.0)) { mut v =>
+        v.rect("hit", ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), style })
+        if !disabled {
+            v.on_click(.Fix(finding))
+            v.describe(0u8, if added { "Remove from Collector" } else { "Add to Collector" })
+        }
+        caption(mut v, "mark", 0.0, 0.0, 28.0, 28.0, if added { "✓" } else { "＋" }, 15.0, true,
+            if disabled { p.muted } else if added { p.accent } else { p.second }, .Center)
     }
 }
 

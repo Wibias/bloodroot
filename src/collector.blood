@@ -37,10 +37,11 @@ pub fn Session.is_collected(s: Session, ix: u64) -> bool needs { WinListSys } {
     false
 }
 
-pub fn Session.selection_changed(mut s: Session) {
+pub fn Session.selection_changed(mut s: Session) needs { WinListSys } {
     s.collector_version += 1
-    s.collector_frees = .None
-    s.estimate_due = !s.collector.is_empty()
+    // The scan already carries exact logical sizes (with hard links counted
+    // once). Re-walking selected folders from disk made this look like a hang.
+    s.collector_frees = if s.collector.is_empty() { .None } else { .Some(s.collected_size()) }
 }
 
 pub fn Session.collect(mut s: Session, ix: u64) needs { WinListSys } {
@@ -133,13 +134,13 @@ pub fn Session.uncollect_finding(mut s: Session, ix: u64) needs { WinListSys } {
     }
 }
 
-pub fn Session.uncollect(mut s: Session, ix: u64) {
+pub fn Session.uncollect(mut s: Session, ix: u64) needs { WinListSys } {
     if s.trashing || !s.collector.contains(ix) { return }
     s.collector.retain { member => member != ix }
     s.selection_changed()
 }
 
-pub fn Session.empty_collector(mut s: Session) {
+pub fn Session.empty_collector(mut s: Session) needs { WinListSys } {
     if s.trashing { return }
     s.collector.clear()
     s.selection_changed()
@@ -196,6 +197,8 @@ pub fn Session.trash_collector(mut s: Session) needs { Platform, DialogServices,
     if confirm_action("Move $what to the Recycle Bin?", detail, "Move to Recycle Bin") {
         s.trashing = true
         s.trash_due = true
+        s.trash_done = 0u64
+        s.trash_total = s.collector.len()
     }
 }
 
@@ -228,6 +231,8 @@ pub fn Session.trash_result(mut s: Session, finder_error: str) needs { Platform,
     let moved = removed.len()
     s.collector = move failed
     s.trashing = false
+    s.trash_done = 0u64
+    s.trash_total = 0u64
     s.selection_changed()
     s.rebuild_findings()
     s.revision += 1

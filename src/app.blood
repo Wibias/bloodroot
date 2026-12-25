@@ -18,7 +18,7 @@ pub enum UiMsg {
     Review(u64, Option<Safety>, Option<u64>), Filter(Option<Safety>), CollectorScroll(f32),
     Query(str), Choose(u64), SearchStep(bool), Shortcut(u64)
     , IndexQuery(str), IndexReveal(u64), IndexCopy(u64), IndexStart, IndexRebuild,
-    CancelScan, ScanView, Visit(u64)
+    CancelScan, ScanView, Visit(u64), DismissClosePrompt, ConfirmCloseAfterCurrent
 }
 
 @derive(Copy, Eq)
@@ -37,6 +37,8 @@ priv struct Grab {
 pub struct Bloodroot {
     launch_timing: Option<u64> = .None
     capture: bool = false
+    close_prompt: bool = false
+    close_confirmed: bool = false
     session: Session = Session {}
     chart: Chart = Chart {}
     nav: Explorer = Explorer {}
@@ -90,6 +92,17 @@ pub struct Bloodroot {
 
 pub fn Bloodroot.results(a: Bloodroot) -> bool {
     !a.session.scanning && !a.session.root.is_empty() && a.session.focus < a.session.tree.count()
+}
+
+/// Window-close policy: an active Recycle Bin move asks first. Closing then
+/// stops before the next queued item; the item already in PowerShell finishes.
+pub fn Bloodroot.request_close(mut a: Bloodroot) -> bool {
+    if a.close_confirmed { return true }
+    if a.session.trashing {
+        a.close_prompt = true
+        return false
+    }
+    true
 }
 
 pub fn Bloodroot.reset_hover(mut a: Bloodroot) {

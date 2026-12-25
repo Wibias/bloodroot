@@ -1,6 +1,6 @@
 Package {
     name: "bloodroot"
-    version: "0.7.0"
+    version: "0.7.1"
     src: "src"
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
@@ -16,6 +16,6 @@ Package {
             libs: ["kernel32", "advapi32", "shell32"]
         }
     }
-    toolchain: "0.0.22"
+    toolchain: "0.0.23"
 }
 

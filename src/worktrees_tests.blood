@@ -77,7 +77,30 @@ test "linked worktrees stay review-only while build artifacts inside them can be
     s.collect_finding(1)
     assert s.collector == [3]
     assert s.is_collected(3)
+    assert s.collector_frees == .Some(80)
+    s.uncollect_finding(1)
+    assert s.collector.is_empty()
+    assert s.collector_frees.is_none()
     }
+}
+
+test "closing during a Recycle Bin move asks first and confirms before stopping" {
+    let a = Bloodroot {}
+    a.session.trashing = true
+    a.session.trash_total = 3
+    a.session.trash_done = 1
+    assert !a.request_close()
+    assert a.close_prompt && !a.close_confirmed
+    a.close_prompt = false
+    assert !a.request_close()
+    assert a.close_prompt
+    a.close_prompt = false
+    a.close_confirmed = true
+    assert a.request_close()
+    assert a.session.trashing
+    a.close_confirmed = false
+    a.session.trashing = false
+    assert a.request_close()
 }
 
 test "worktrees CLI accepts online and JSON flags only on worktrees" {

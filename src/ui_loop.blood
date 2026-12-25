@@ -5,7 +5,10 @@ priv fn interactive(mut a: Bloodroot, worker: Worker, client: IndexClient, mut s
     let wait: u64 = 0
     loop {
         let alive = sh.poll_inputs(wait, mut events.items.slice_mut(0, 32), mut scene, mut a, ui.OutlineText {})
-        if !alive { break }
+        let had_prompt = a.close_prompt
+        let close_now = if alive { false } else { a.request_close() }
+        if !alive && a.close_prompt && !had_prompt { scene.invalidate() }
+        if close_now { break }
         let search_was_open = a.nav.panel == .Search
         let old_layout = a.nav.layout
         let dark = a.nav.dark
@@ -19,6 +22,11 @@ priv fn interactive(mut a: Bloodroot, worker: Worker, client: IndexClient, mut s
             a.nav.collector_scroll = std.num.min(a.nav.collector_scroll, a.collector_max())
         }
         let changed = a.tick(worker, client, sh)
+        if a.close_confirmed { break }
+        if a.close_prompt && !a.session.trashing {
+            a.close_prompt = false
+            changed = true
+        }
         if dark != a.nav.dark || collapsed != a.nav.collapsed || old_layout != a.nav.layout { a.save_preferences() }
         if dark != a.nav.dark { let _ = sh.set_theme(if a.nav.dark { .Dark } else { .Light }) }
         if changed || resized { scene.invalidate() }

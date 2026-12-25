@@ -238,10 +238,6 @@ priv fn estimate_paths_sum(paths: Vec<str>, watch: std.sync.Atomic<u64>, expecte
     total
 }
 
-pub fn frees_while_current(paths: Vec<str>, selection: std.sync.Atomic<u64>, version: u64) -> u64 needs { Platform, WinListSys } {
-    estimate_paths_sum(paths, selection, version)
-}
-
 pub fn estimate_paths(paths: Vec<str>, token: std.sync.Atomic<u64>, _generation: u64, _spare: u64) -> u64 needs { Platform, WinListSys } {
     estimate_paths_sum(paths, token, 0u64)
 }

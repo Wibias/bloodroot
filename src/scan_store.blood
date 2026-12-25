@@ -167,7 +167,6 @@ pub fn Session.restore(mut s: Session, move saved: SavedScan) needs { Platform, 
     s.focus = 0
     s.findings = from_tree(s.tree, Bases.for_root(s.tree.root_path))
     s.labels = Labels.new(s.findings)
-    s.surveys_due = true
     s.fraction = 1.0
     s.revision += 1
 }

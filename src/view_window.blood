@@ -77,6 +77,11 @@ priv fn Bloodroot.explorer(a: Bloodroot, mut v: ui.View<UiMsg>) {
 }
 
 priv fn Bloodroot.keys(a: Bloodroot, mut v: ui.View<UiMsg>) {
+    if a.close_prompt {
+        v.key(.Escape, ui.Mods {}, .DismissClosePrompt)
+        v.key(.Enter, ui.Mods {}, .DismissClosePrompt)
+        return
+    }
     let cmd = ui.Mods { cmd: true }
     v.key(.Char('o'), cmd, .Open)
     v.key(.Char('r'), cmd, .Rescan)
@@ -188,7 +193,14 @@ pub fn Bloodroot.draw_window(a: Bloodroot, mut v: ui.View<UiMsg>) {
                 a.panel(mut v)
             }
         }
-        if !a.notice.is_empty() {
+        if a.session.trashing && a.nav.page != .Collector {
+            let total = a.session.trash_total
+            let done = std.num.min(a.session.trash_done, total)
+            let label = if total == 1 { "Moving $done of 1 item to the Recycle Bin…" }
+                else { "Moving $done of ${format_count(total)} items to the Recycle Bin…" }
+            let width = std.num.min(w - 40.0, v.measure_text(label, font(13.0, true)) + 36.0)
+            overlay_label(mut v, "trash-progress", (w - width) / 2.0, h - 53.0, width, label, .Idle)
+        } else if !a.notice.is_empty() {
             let width = std.num.min(w - 40.0, v.measure_text(a.notice, font(13.0, true)) + 36.0)
             overlay_label(mut v, "notice", (w - width) / 2.0, h - 53.0, width, a.notice, .DismissNotice)
         } else if a.nav.undo.is_some() && a.nav.panel == .Closed {
@@ -205,6 +217,34 @@ pub fn Bloodroot.draw_window(a: Bloodroot, mut v: ui.View<UiMsg>) {
             let width = v.measure_text(label, font(13.0, true)) + 28.0
             overlay_label(mut v, "tooltip", std.num.min(x + 10.0, w - width - 8.0), std.num.min(y + 18.0, h - 36.0), width, label, .Idle)
         } else { a.map_hint(mut v) }
+        if a.close_prompt { a.close_dialog(mut v, w, h) }
+    }
+}
+
+priv fn Bloodroot.close_dialog(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, h: f32) {
+    let p = a.ink()
+    let total = a.session.trash_total
+    let done = std.num.min(a.session.trash_done, total)
+    let fraction = if total == 0u64 { 0.0 } else { done.to_f32() / total.to_f32() }
+    let dlg_w = std.num.min(w - 36.0, 540.0)
+    let dlg_h: f32 = 268.0
+    let x = (w - dlg_w) * 0.5
+    let y = (h - dlg_h) * 0.5
+    let count = if total == 1u64 { "1 item" } else { "${format_count(total)} items" }
+    let detail = "The current item finishes before Bloodroot closes. Items already moved stay in the Recycle Bin; remaining items stay in Collector."
+    v.stack("close-modal", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0x050505, 0.42)) }) }) { mut v =>
+        v.stack("close-sheet", point_box(x, y, dlg_w, dlg_h)) { mut v =>
+            let card = v.style(ui.Style { bg: .Some(ui_rgb(p.panel)), radius: 12.0, border_w: 1.0,
+                border: .Some(ui_rgb(p.line)), shadow_alpha: 0.35, shadow_blur: 26.0, shadow_dy: 8.0, blocks_input: true })
+            v.rect("card", ui.Box { w: .Fixed(dlg_w), h: .Fixed(dlg_h), style: card })
+            glyph(mut v, "icon", 24.0, 23.0, 22.0, "exclamationmark.circle", 17.0, p.warn)
+            caption(mut v, "title", 56.0, 18.0, dlg_w - 80.0, 32.0, "Moving to the Recycle Bin", 19.0, true, p.text, .Left)
+            caption(mut v, "progress-title", 24.0, 64.0, dlg_w - 48.0, 24.0, "Moving $done of $count…", 14.0, true, p.second, .Left)
+            meter(mut v, 24.0, 96.0, dlg_w - 48.0, fraction, p)
+            paragraph(mut v, detail, 24.0, 116.0, dlg_w - 48.0, 3, p)
+            button(mut v, "keep-moving", 24.0, dlg_h - 62.0, 150.0, 38.0, "Keep moving", .DismissClosePrompt, p, p.base)
+            button(mut v, "close-after", dlg_w - 246.0, dlg_h - 62.0, 222.0, 38.0, "Close after this item", .ConfirmCloseAfterCurrent, p, p.button)
+        }
     }
 }
 

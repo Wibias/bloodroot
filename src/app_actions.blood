@@ -17,6 +17,8 @@ pub fn Bloodroot.action(mut a: Bloodroot, sh: ui.Window, msg: UiMsg) needs { UiS
     }
     match msg {
         .Idle => {}
+        .DismissClosePrompt => { a.close_prompt = false; return }
+        .ConfirmCloseAfterCurrent => { a.close_prompt = false; a.close_confirmed = true; return }
         .Page(page) => a.show_page(page)
         .Layout(layout) => a.show_layout(layout)
         .ToggleSidebar => { a.nav.collapsed = !a.nav.collapsed; a.reset_hover() }
@@ -136,7 +138,10 @@ pub fn Bloodroot.action(mut a: Bloodroot, sh: ui.Window, msg: UiMsg) needs { UiS
                         // empty worktree would only select its .git pointer file.
                         a.navigate(at, false)
                         a.select_item(ix)
-                    } else { a.visit(ix) }
+                    } else {
+                        a.visit(ix)
+                        if a.nav.layout == .Split { a.initial_disclosure() }
+                    }
                 }
             }
         }

@@ -231,6 +231,14 @@ pub fn Bloodroot.show_layout(mut a: Bloodroot, layout: Layout) needs { WinListSy
     a.nav.layout = layout
     a.show_page(.Explore)
     a.sync_selection()
+    if layout == .Split {
+        // Split should read as a folder tree beside the map, unlike Orbit's
+        // flat breakdown. Reveal the largest branch when no branch is open.
+        let nested = for row in a.nav.rows {
+            if row.depth > 0 { break true }
+        } else { false }
+        if !nested { a.initial_disclosure() }
+    }
     if layout != .Orbit && a.nav.reveal_on_switch {
         a.reveal_row()
         a.nav.reveal_on_switch = false
@@ -312,8 +320,8 @@ pub fn Bloodroot.move_selection(mut a: Bloodroot, dir: Direction) needs { WinLis
     a.reveal_row()
 }
 
-// Show a little of the largest branch on first inspection. Never expand a
-// huge directory automatically, and respect subsequent disclosure choices.
+// Show a little of the largest branch on first inspection and when Split
+// opens without any nested rows. Never expand a huge directory automatically.
 pub fn Bloodroot.initial_disclosure(mut a: Bloodroot) needs { WinListSys } {
     if !a.results() { return }
     let ix = a.session.first_child()
@@ -323,6 +331,7 @@ pub fn Bloodroot.initial_disclosure(mut a: Bloodroot) needs { WinListSys } {
         let _ = a.nav.expanded.insert(ix)
         ix = a.session.tree.children(ix)[0]
     }
+    if a.nav.layout == .Split { a.rebuild_rows() }
 }
 
 // Undo changes to the staging list only. A refreshed tree or a Trash job
