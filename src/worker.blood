@@ -176,7 +176,7 @@ priv fn watch_roots(w: Worker) needs { Platform } {
     }
 }
 
-pub fn run_app(initial: Option<str>) -> u8 needs { UiServices, AdminServices, WinListSys, WinIconSys, WinDiskSys, WinIpcSys } {
+pub fn run_app(initial: Option<str>) -> u8 needs { UiServices, AdminServices, WinListSys, WinIconSys, WinDiskSys, bloodroot_index.WinIpcSys } {
     let w = Worker.new()
     let client = IndexClient.new()
     let status = scope {

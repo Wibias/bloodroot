@@ -33,17 +33,17 @@ pub fn cmd_serve(o: IndexArgs) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Cl
         let exe = current_exe()
         if !exe.is_empty() {
             let scope_arg = if o.all_drives { "--all" } else if o.drive_given { o.drive.clone() } else { "" }
-            let params = "serve ${scope_arg} --elevated --interval ${o.interval_ms}"
+            let params = "index serve ${scope_arg} --elevated --interval ${o.interval_ms}${if o.quiet { " --quiet" } else { "" }}"
             let rc = ipc_runas(exe, params)
             if rc == 0 { return 0u8 }
             let why = if rc == -1223 { "elevation was cancelled" } else { "elevation failed (${rc})" }
-            std.sys.Stdio.eprintln("bloodroot-index: ${why}; serving with standard-user walk snapshots")
+            if !o.quiet { std.sys.Stdio.eprintln("bloodroot index: ${why}; serving with standard-user walk snapshots") }
         }
     }
     let elevated = ipc_is_elevated()
     let roots: Vec<str> = if o.all_drives || !o.drive_given { local_drives() } else { [o.drive.clone()] }
     if roots.is_empty() {
-        std.sys.Stdio.eprintln("bloodroot-index: no local drives to index")
+        if !o.quiet { std.sys.Stdio.eprintln("bloodroot index: no local drives to index") }
         return 1u8
     }
     let server = ipc_listen()
@@ -51,10 +51,10 @@ pub fn cmd_serve(o: IndexArgs) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Cl
         let existing = ipc_connect()
         if existing > 0i64 {
             let _ = WinIpcSys.close(existing)
-            std.sys.Stdio.eprintln("bloodroot-index: service is already running")
+            if !o.quiet { std.sys.Stdio.eprintln("bloodroot index: service is already running") }
             return 0u8
         }
-        std.sys.Stdio.eprintln("bloodroot-index: couldn't open the local search pipe")
+        if !o.quiet { std.sys.Stdio.eprintln("bloodroot index: couldn't open the local search pipe") }
         return 1u8
     }
     let shared = ServiceShared { state: std.sync.Mutex.new(ServiceState {}), stop: std.sync.Atomic.new(false) }
@@ -68,7 +68,7 @@ pub fn cmd_serve(o: IndexArgs) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Cl
             }
         }
     }
-    std.sys.Stdio.eprintln("bloodroot-index: serving ${roots.len()} drive(s) on the local search pipe (elevated=${if elevated { "yes" } else { "no" }})")
+    if !o.quiet { std.sys.Stdio.eprintln("bloodroot index: serving ${roots.len()} drive(s) on the local search pipe (elevated=${if elevated { "yes" } else { "no" }})") }
     let interval = if o.interval_ms < 100i64 { 2000u64 } else { o.interval_ms.to_u64() }
     let out_dir = index_dir() ?? ""
     let build_missing = o.drive_given || o.all_drives

@@ -1,32 +1,32 @@
 namespace bloodroot_index
 
-// Argument parsing and dispatch for bloodroot-index.exe.
+// Argument parsing and dispatch for the built-in index commands.
 
 pub const INDEX_USAGE: str = """
 Usage:
-  bloodroot-index build [DRIVE] [--walk]
+  bloodroot index build [DRIVE] [--walk]
       Index DRIVE (default: system drive). The NTFS MFT path is read-only and
       needs an elevated (Administrator) prompt; --walk uses the directory
       lister instead and works without elevation (slower).
-  bloodroot-index search [DRIVE] QUERY [--limit N] [--dirs|--files] [--json]
+  bloodroot index search [DRIVE] QUERY [--limit N] [--dirs|--files] [--json]
       Search one saved index, or every indexed drive when DRIVE is omitted.
       Supports ext:, size:, type:, path:, drive:, content:, /regex/, globs,
       -negation, parentheses and OR (a | b).
-  bloodroot-index update [DRIVE]
+  bloodroot index update [DRIVE]
       Apply USN journal changes since the last build/update.
-  bloodroot-index watch [DRIVE] [--interval MS]
+  bloodroot index watch [DRIVE] [--interval MS]
       Keep applying USN journal changes and save the index when something changed.
-  bloodroot-index info [DRIVE]
+  bloodroot index info [DRIVE]
       Show index statistics.
-  bloodroot-index verify [DRIVE]
+  bloodroot index verify [DRIVE]
       Compare the index totals of every top-level folder with a real directory
       scan and report mismatches (read-only verification of the recorded items).
-  bloodroot-index serve [--all] [--interval MS]
+  bloodroot index serve [--all] [--interval MS]
       Run the background service: index local drives, keep MFT indexes fresh
       from the USN journal and answer Bloodroot window searches over a local pipe.
-  bloodroot-index status
+  bloodroot index status
       Ask a running service for its drives, states and live update mode.
-  bloodroot-index service install|uninstall|start|stop|status
+  bloodroot index service install|uninstall|start|stop|status
       Manage the per-user logon task (install/uninstall prompt for elevation).
 """
 
@@ -43,6 +43,7 @@ pub struct IndexArgs {
     all_drives: bool = false
     elevated_child: bool = false
     no_elevate: bool = false
+    quiet: bool = false
     interval_ms: i64 = 2000i64
 }
 
@@ -96,6 +97,7 @@ priv fn parse_index_args(args: Vec<str>) -> Result<IndexArgs, str> needs { std.s
                 "--all" => o.all_drives = true,
                 "--elevated" => o.elevated_child = true,
                 "--no-elevate" => o.no_elevate = true,
+                "--quiet" => o.quiet = true,
                 "--json" => o.json = true,
                 "--dirs" => o.dirs_only = true,
                 "--files" => o.files_only = true,
@@ -152,13 +154,13 @@ pub fn index_cli(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.
         return 0u8
     }
     if command != "build" && command != "search" && command != "update" && command != "watch" && command != "info" && command != "verify" && command != "serve" && command != "status" && command != "service" {
-        std.sys.Stdio.eprintln("bloodroot-index: unknown command ${std.json.encode(command)}\n\n${INDEX_USAGE}")
+        std.sys.Stdio.eprintln("bloodroot index: unknown command ${std.json.encode(command)}\n\n${INDEX_USAGE}")
         return 2u8
     }
     let o = match parse_index_args(args) {
         .Ok(v) => v,
         .Err(message) => {
-            std.sys.Stdio.eprintln("bloodroot-index: ${message}")
+            std.sys.Stdio.eprintln("bloodroot index: ${message}")
             return 2u8
         }
     }

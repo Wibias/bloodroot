@@ -131,7 +131,7 @@ test "MFT record parser reads name, parent, size and kind" {
 
 test "directory-walk index searches names and applies updates" {
     provide { std.sys.Host, std.os.Libc, WinListSys, NtfsSys } {
-        let temp = std.r#test.TempDir.with_prefix("bloodroot-index")?
+        let temp = std.r#test.TempDir.with_prefix("bloodroot index")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let root = normalize_path(temp.path())
         std.sys.write_text("$root/report.txt", "12345")?

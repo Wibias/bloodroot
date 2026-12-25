@@ -53,25 +53,12 @@ jobs:
           blood build bloodroot.main -o dist/bloodroot.exe
           python scripts/postbuild.py dist/bloodroot.exe
           & .\dist\bloodroot.exe --version
-          Push-Location extensions/index
-          blood check
-          blood lint
-          blood test
-          blood build bloodroot_index.main -o ..\..\dist\bloodroot-index.exe
-          Pop-Location
-          & .\dist\bloodroot-index.exe --help | Select-Object -First 1
+          & .\dist\bloodroot.exe index --help | Select-Object -First 1
       - name: Upload bloodroot.exe
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bloodroot-windows-x64
           path: dist/bloodroot.exe
-          archive: false
-          if-no-files-found: error
-      - name: Upload bloodroot-index.exe
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: bloodroot-index-windows-x64
-          path: dist/bloodroot-index.exe
           archive: false
           if-no-files-found: error
       - name: Tag and publish release
@@ -90,5 +77,5 @@ jobs:
             Write-Host "Release $tag already exists."
             exit 0
           }
-          gh release create $tag dist/bloodroot.exe dist/bloodroot-index.exe --target $env:GITHUB_SHA --title "Bloodroot $tag" --generate-notes
+          gh release create $tag dist/bloodroot.exe --target $env:GITHUB_SHA --title "Bloodroot $tag" --generate-notes
 

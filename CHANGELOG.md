@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.5.0 - 2026-12-25
+
+### Changed
+
+- **One executable for app and index.** The Index CLI, query engine, NTFS/USN
+  readers, background service and autostart helpers are now compiled into
+  `bloodroot.exe` (sources live in `src/index_*.blood` and `native/` next to the
+  app scanner). Releases publish only `bloodroot.exe`; `bloodroot-index.exe` is
+  no longer built or shipped.
+- Index commands use the documented `bloodroot index <command>` spelling
+  (`build`, `search`, `update`, `watch`, `info`, `verify`, `serve`, `status`,
+  `service`). The previous top-level spellings (`bloodroot build`, `bloodroot
+  search`, ...) keep working for compatibility.
+- The window's auto-started service is the same `bloodroot.exe` re-launched as
+  `bloodroot index serve --no-elevate --quiet`; UAC re-launches and the
+  `BloodrootIndex` logon task likewise invoke `bloodroot.exe index ...`.
+- The old separate `extensions/index` project and `bloodroot-index.exe` build
+  artifacts are removed; its 26 tests now run in the main suite (55 total).
+
+### Fixed
+
+- Starting the Index search page no longer reports `Index service is not
+  available. Build bloodroot-index.exe next to bloodroot.exe.`; the service is
+  part of the same binary and failure to launch reports a single-exe hint
+  (`Run bloodroot index serve in a terminal to check.`).
+
+
 ## 0.4.0 - 2026-12-25
 
 ### Added
