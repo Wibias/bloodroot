@@ -22,13 +22,21 @@
   sparse paged bitset instead of an in-memory set of millions of 64-bit keys;
   non-NTFS volumes keep an exact open-addressing fallback. Hard-linked bytes
   are still counted exactly once.
+- **Low-memory renderer by default.** The window now selects `ui`'s CPU
+  rasterizer (WARP) unless hardware rendering is requested with
+  `BLOODROOT_USE_GPU=1` (or `BLOOD_UI_FORCE_WARP=0`). On the development machine
+  the D3D12 hardware path kept about 79 MB of GPU-driver allocations and a busy
+  driver thread even in an empty window; WARP uses about 30 MB active private
+  working set empty and about 42 MB with the full C: snapshot. The tradeoff is
+  higher CPU use during hover/animation; hardware D3D12 remains an opt-in.
 - **Measured memory on a full C: snapshot.** On the 8,646,120-node saved scan
-  (592 MB v2 migrated to 688 MB v3), the restored window used about 116–124 MB
-  active private working set depending on the active view, instead of about
-  1.8 GB, and mapped read-only private bytes stayed around 251 MB instead of
-  938 MB for an eager writable mapping. The empty Windows app itself measured
-  about 113 MB private working set on that machine; tree-specific overhead is
-  now only a few megabytes and restoring/closing took about 1.1 s / 42 ms.
+  (592 MB v2 migrated to 688 MB v3), the default WARP window used about 42 MB
+  active private working set (about 106 MB private bytes) with the snapshot
+  memory-mapped read-only. The hardware-D3D12 opt-in used about 116–124 MB
+  active private working set (empty baseline ~109–113 MB). Before the compact
+  tree the restored window used about 1.8 GB; tree-specific overhead is now
+  only a few megabytes. Opening took about 1–2 s and closing the hardware
+  restored scan measured 42 ms.
 
 ### Added
 
