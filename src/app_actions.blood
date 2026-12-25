@@ -46,25 +46,35 @@ pub fn Bloodroot.action(mut a: Bloodroot, sh: ui.Window, msg: UiMsg) needs { UiS
         }
         .Shortcut(i) => a.shortcut(i)
         .Open => {
-            if pick_folder() is .Some(path) { a.begin(path) }
+            if pick_folder() is .Some(path) { a.request_scan(path) }
         }
         .Home => {
             let path = a.home.clone()
-            a.go_to_path(path)
+            if !path.is_empty() { a.request_scan(path) }
         }
         .Disk(i) => {
             if i < a.disks.len() {
                 let path = a.disks[i].path.clone()
-                a.begin(path)
+                a.request_scan(path)
             }
         }
         .Disks => {
-            if a.results() {
+            if a.session.scanning {
+                a.show_scan_view()
+            } else if a.results() {
                 a.reset_hover()
                 a.disks = volumes()
                 a.nav.panel = .Volumes
             } else { a.begin("") }
         }
+        .CancelScan => {
+            if a.session.scanning {
+                a.pending_scan = .None
+                a.begin("")
+            }
+        }
+        .ScanView => { if a.session.scanning { a.show_scan_view() } }
+        .Visit(ix) => a.visit(ix)
         .Rescan => {
             let root = a.session.root.clone()
             if !root.is_empty() { a.begin(root) }

@@ -78,7 +78,29 @@ priv fn Bloodroot.finding_detail(a: Bloodroot, mut v: ui.View<UiMsg>, i: u64, w:
     let plural = f.nodes.len() > 1
     v.stack("detail", ui.Box { w: .Fixed(w), h: .Fixed(h), style: fill(mut v, p.panel, 10.0) }) { mut v =>
         mark(mut v, inset, h - 135.0, inner, 1.0, p.line, 0.0)
-        if art >= 64.0 { storage_stack(mut v, "illustration", (w - art * 1.65) / 2.0, (y - art) / 2.0, art, finding_symbol(f), p) }
+        if plural {
+            caption(mut v, "breakdown-title", inset, 14.0, inner, 22.0, "Breakdown by location (largest first)", 12.5, true, p.second, .Left)
+            let shown = std.num.min(5u64, f.nodes.len())
+            let row_y = 40.0
+            for k in 0..shown {
+                let ix = f.nodes[k]
+                let node = s.tree.nodes[ix]
+                let ry = row_y + k.to_f32() * 42.0
+                hot_area(mut v, "loc-$k", inset, ry, inner, 40.0, p.base, p.hover, .Visit(ix))
+                glyph(mut v, "loc-icon-$k", inset + 8.0, ry + 9.0, 22.0, item_symbol(node), 15.0, color)
+                caption(mut v, "loc-name-$k", inset + 38.0, ry, inner - 138.0, 22.0, node.name, 13.5, true, p.text, .Left)
+                let short = fit_path(mut v, a.shorten(s.tree.path_of(ix)), inner - 138.0)
+                caption(mut v, "loc-path-$k", inset + 38.0, ry + 20.0, inner - 138.0, 18.0, short, 11.0, false, p.dim, .Left)
+                caption(mut v, "loc-size-$k", w - inset - 96.0, ry, 92.0, 40.0, format_size(node.size), 13.0, true, p.text, .Right)
+            }
+            if f.nodes.len() > shown {
+                let rest_count = f.nodes.len() - shown
+                let rest_size = 0u64
+                for k in shown..f.nodes.len() { rest_size += s.tree.nodes[f.nodes[k]].size }
+                caption(mut v, "loc-rest", inset + 8.0, row_y + shown.to_f32() * 42.0 + 2.0, inner - 16.0, 20.0,
+                    "+${format_count(rest_count)} more locations  ·  ${format_size(rest_size)}", 12.0, false, p.dim, .Left)
+            }
+        } else if art >= 64.0 { storage_stack(mut v, "illustration", (w - art * 1.65) / 2.0, (y - art) / 2.0, art, finding_symbol(f), p) }
         glyph(mut v, "status", inset, y + 1.0, 16.0, if f.safety == .Safe { "checkmark.circle" } else { "info.circle" }, 13.0, color)
         caption(mut v, "safety", inset + 21.0, y, inner - 21.0, 19.0, safety_label(f.safety), 12.5, true, color, .Left)
         caption(mut v, "name", inset, y + 21.0, inner, 31.0, f.title, 20.0, true, p.text, .Left)
@@ -89,13 +111,14 @@ priv fn Bloodroot.finding_detail(a: Bloodroot, mut v: ui.View<UiMsg>, i: u64, w:
         caption(mut v, "scope", inset + inner * 0.55, h - 125.0, inner * 0.45, 20.0, if plural { "Locations" } else { "Files" }, 12.0, false, p.dim, .Left)
         caption(mut v, "count", inset + inner * 0.55, h - 105.0, inner * 0.45, 26.0, value, 16.0, true, p.text, .Left)
         let act = command || f.collectable()
+        let show_w: f32 = if plural { 104.0 } else { 92.0 }
         if act {
-            button(mut v, "fix", inset, h - 60.0, inner - 102.0, 39.0, label, if s.trashing { .Idle } else { .Fix(i) }, p, if selected { p.base } else { p.button })
+            button(mut v, "fix", inset, h - 60.0, inner - show_w - 10.0, 39.0, label, if s.trashing { .Idle } else { .Fix(i) }, p, if selected { p.base } else { p.button })
         }
         if !f.nodes.is_empty() {
-            let width = if act { 92.0 } else { inner }
+            let width = if act { show_w } else { inner }
             button(mut v, "show", w - inset - width, h - 60.0, width, 39.0,
-                if plural { "Show first" } else { "Explore  ↗" }, .Finding(i), p, if act { p.base } else { p.button })
+                if plural { "Largest  ↗" } else { "Explore  ↗" }, .Finding(i), p, if act { p.base } else { p.button })
         }
     }
 }

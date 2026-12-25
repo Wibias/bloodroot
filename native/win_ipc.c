@@ -113,6 +113,21 @@ int64_t bloodroot_ipc_recv(int64_t handle, uint8_t* out, size_t cap) {
     return (int64_t)got;
 }
 
+// Waits up to timeout_ms for bytes to become readable without blocking the
+// caller forever. Returns 1 when data is ready, 0 on timeout, -1 on error.
+int32_t bloodroot_ipc_recv_wait(int64_t handle, int32_t timeout_ms) {
+    if (handle <= 0) return -1;
+    HANDLE h = (HANDLE)(uintptr_t)handle;
+    ULONGLONG start = GetTickCount64();
+    for (;;) {
+        DWORD available = 0u;
+        if (!PeekNamedPipe(h, NULL, 0u, NULL, &available, NULL)) return -1;
+        if (available > 0u) return 1;
+        if (timeout_ms <= 0 || GetTickCount64() - start >= (ULONGLONG)timeout_ms) return 0;
+        Sleep(10u);
+    }
+}
+
 int32_t bloodroot_ipc_flush(int64_t handle) {
     if (handle <= 0) return -1;
     return FlushFileBuffers((HANDLE)(uintptr_t)handle) ? 0 : -1;

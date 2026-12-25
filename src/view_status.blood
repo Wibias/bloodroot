@@ -62,7 +62,7 @@ pub fn Bloodroot.scanning(a: Bloodroot, mut v: ui.View<UiMsg>) {
     let stats = "${file_count(s.files)}   ·   ${format_size(s.bytes)}   ·   ${elapsed_text(s.elapsed)}"
     v.stack("scan-heading", ui.Box.fixed(w, HEADER)) { mut v =>
         a.heading(mut v, "Scanning $name", stats, 110.0)
-        button(mut v, "cancel", w - 114.0, 29.0, 85.0, 36.0, "Cancel", .Disks, p, p.base)
+        button(mut v, "cancel", w - 114.0, 29.0, 85.0, 36.0, "Cancel", .CancelScan, p, p.base)
     }
     a.chart_view(mut v)
     v.stack("progress", ui.Box { h: .Fixed(FOOTER), style: fill(mut v, p.panel, 0.0) }) { mut v =>

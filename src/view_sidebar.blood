@@ -164,7 +164,7 @@ pub fn Bloodroot.sidebar(a: Bloodroot, mut v: ui.View<UiMsg>) {
         }
         icon_button(mut v, "toggle", w - 46.0, 13.0, "sidebar.left", .ToggleSidebar, p, p.side, p.dim, .Sidebar)
         caption(mut v, "workspace", 24.0, NAV_TOP - 26.0, w - 40.0, 22.0, "WORKSPACE", 11.0, true, p.dim, .Left)
-        nav_item(mut v, "explore", NAV_TOP, w, "Explore", "safari", if ready { .Page(.Explore) } else if active { .Idle } else { .Open },
+        nav_item(mut v, "explore", NAV_TOP, w, "Explore", "safari", if ready { .Page(.Explore) } else if s.scanning { .ScanView } else if active { .Idle } else { .Open },
             active && page == .Explore, false, 0, p)
         nav_item(mut v, "findings", NAV_TOP + NAV_ROW, w, "Findings", "sparkles", if ready { .Page(.Findings) } else { .Idle },
             page == .Findings, false, s.findings.len(), p)

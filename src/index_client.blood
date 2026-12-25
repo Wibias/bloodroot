@@ -64,15 +64,17 @@ pub enum IndexUpdate {
 pub struct IndexClient {
     jobs: std.sync.Channel<IndexJob>
     updates: std.sync.Channel<IndexUpdate>
+    stop: std.sync.Atomic<bool>
 }
 
 pub fn IndexClient.new() -> IndexClient {
-    IndexClient { jobs: std.sync.Channel.new(0), updates: std.sync.Channel.new(0) }
+    IndexClient { jobs: std.sync.Channel.new(0), updates: std.sync.Channel.new(0), stop: std.sync.Atomic.new(false) }
 }
 
 pub fn IndexClient.submit(c: IndexClient, move job: IndexJob) { let _ = c.jobs.send(move job) }
 
 pub fn IndexClient.shutdown(c: IndexClient) {
+    c.stop.store(true, .Release)
     c.jobs.close()
     c.updates.close()
 }
@@ -94,12 +96,18 @@ priv fn index_send_line(handle: i64, line: str) -> bool needs { bloodroot_index.
     bloodroot_index.WinIpcSys.send(handle, bytes) == text.len().to_i64()
 }
 
-priv fn index_recv_line(handle: i64) -> Option<str> needs { bloodroot_index.WinIpcSys } {
+priv fn index_recv_line(handle: i64, stop: std.sync.Atomic<bool>) -> Option<str> needs { bloodroot_index.WinIpcSys } {
     let out: Vec<u8> = Vec.with_capacity(65_536u64)
     let scratch: Vec<u8> = Vec.filled(8192u64, 0u8)
     loop {
         let want = std.num.min(8192u64, INDEX_RESPONSE_CAP + 1u64 - out.len())
         if want == 0u64 { return .None }
+        let ready = bloodroot_index.WinIpcSys.recv_wait(handle, 40i32)
+        if ready == 0i32 {
+            if stop.load(.Acquire) { return .None }
+            continue
+        }
+        if ready < 0i32 { return .None }
         let dst: [u8] = scratch.slice_mut(0u64, want)
         let n = bloodroot_index.WinIpcSys.recv(handle, mut dst)
         if n <= 0i64 { return .None }
@@ -122,7 +130,7 @@ priv fn service_exe() -> str needs { bloodroot_index.WinIpcSys } {
     normalize_path(std.text.from_utf8_lossy(dst[0..n.to_u64()]))
 }
 
-priv fn connect_for_request(auto_start: bool) -> i64 needs { bloodroot_index.WinIpcSys, std.sys.Clock, std.sys.Fs } {
+priv fn connect_for_request(auto_start: bool, stop: std.sync.Atomic<bool>) -> i64 needs { bloodroot_index.WinIpcSys, std.sys.Clock, std.sys.Fs } {
     let first = index_connect()
     if first > 0i64 { return first }
     if !auto_start { return -1i64 }
@@ -134,6 +142,7 @@ priv fn connect_for_request(auto_start: bool) -> i64 needs { bloodroot_index.Win
     let param_units: [u16] = wide_params.view_of()
     let _ = bloodroot_index.WinIpcSys.spawn_hidden(exe_units, param_units)
     for _ in 0..24u64 {
+        if stop.load(.Acquire) { return -1i64 }
         std.sys.Clock.sleep(std.time.millis(125))
         let h = index_connect()
         if h > 0i64 { return h }
@@ -141,14 +150,14 @@ priv fn connect_for_request(auto_start: bool) -> i64 needs { bloodroot_index.Win
     -1i64
 }
 
-priv fn exchange(cmd: str, query: str, limit: u64, drive: str, auto_start: bool) -> Result<IndexResponse, str> needs { bloodroot_index.WinIpcSys, std.sys.Clock, std.sys.Fs } {
-    let h = connect_for_request(auto_start)
+priv fn exchange(cmd: str, query: str, limit: u64, drive: str, auto_start: bool, stop: std.sync.Atomic<bool>) -> Result<IndexResponse, str> needs { bloodroot_index.WinIpcSys, std.sys.Clock, std.sys.Fs } {
+    let h = connect_for_request(auto_start, stop)
     if h <= 0i64 {
         return .Err(if auto_start { "The index service could not be started. Run bloodroot index serve in a terminal to check." } else { "Index service is not running." })
     }
     let req = std.json.encode(IndexRequest { cmd: cmd.clone(), query: query.clone(), limit, drive: drive.clone() })
     let sent = index_send_line(h, req)
-    let line: Option<str> = if sent { index_recv_line(h) } else { .None }
+    let line: Option<str> = if sent { index_recv_line(h, stop) } else { .None }
     let _ = bloodroot_index.WinIpcSys.close(h)
     let .Some(text) = line else { return .Err("The index service closed the connection without a reply.") }
     let response = std.json.decode<IndexResponse>(text) catch { std.json.Bad { .. } => return .Err("The index service sent an invalid reply.") }
@@ -156,22 +165,22 @@ priv fn exchange(cmd: str, query: str, limit: u64, drive: str, auto_start: bool)
     .Ok(move response)
 }
 
-priv fn process_index_job(job: IndexJob) -> Option<IndexUpdate> needs { bloodroot_index.WinIpcSys, std.sys.Clock, std.sys.Fs } {
+priv fn process_index_job(job: IndexJob, stop: std.sync.Atomic<bool>) -> Option<IndexUpdate> needs { bloodroot_index.WinIpcSys, std.sys.Clock, std.sys.Fs } {
     match job {
         .Query { gen, query, limit, auto_start } => {
-            match exchange("search", query, limit, "", auto_start) {
+            match exchange("search", query, limit, "", auto_start, stop) {
                 .Ok(response) => .Some(.Reply { gen, response: move response }),
                 .Err(message) => .Some(.Failed { gen, message: move message }),
             }
         }
         .Status { auto_start } => {
-            match exchange("status", "", 0u64, "", auto_start) {
+            match exchange("status", "", 0u64, "", auto_start, stop) {
                 .Ok(response) => .Some(.Reply { gen: 0u64, response: move response }),
                 .Err(message) => .Some(.Failed { gen: 0u64, message: move message }),
             }
         }
         .Rebuild { drive } => {
-            match exchange("rebuild", "", 0u64, drive, true) {
+            match exchange("rebuild", "", 0u64, drive, true, stop) {
                 .Ok(response) => .Some(.Reply { gen: 0u64, response: move response }),
                 .Err(message) => .Some(.Failed { gen: 0u64, message: move message }),
             }
@@ -182,7 +191,8 @@ priv fn process_index_job(job: IndexJob) -> Option<IndexUpdate> needs { bloodroo
 pub fn run_index_client(c: IndexClient) needs { bloodroot_index.WinIpcSys, std.sys.Clock, std.sys.Fs } {
     loop {
         let job = c.jobs.recv() ?? break
-        let update = process_index_job(job)
+        if c.stop.load(.Acquire) { break }
+        let update = process_index_job(job, c.stop)
         if update is .Some(reply) { let _ = c.updates.send(reply) }
     }
 }

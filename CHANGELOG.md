@@ -1,5 +1,49 @@
 # Changelog
 
+## 0.6.0 - 2026-12-25
+
+### Added
+
+- **Windows installer.** `Bloodroot-Setup-<version>.exe` is built with the
+  pinned Inno Setup 6.7.3 compiler (`packaging/bloodroot.iss`,
+  `scripts/build-installer.ps1`) and attached to releases next to the raw
+  `bloodroot.exe`. It installs per user with Start Menu shortcuts, an optional
+  desktop shortcut, Add/Remove Programs registration and an uninstaller; the
+  SHA-256 of the Inno Setup installer is verified in CI.
+- **Findings location breakdown.** Grouped findings show the five largest
+  locations with their sizes and paths plus the combined count/size of the
+  remaining locations, and each row opens that location. The main action is
+  labelled **Largest** so a grouped total (for example several Python virtual
+  environments) cannot be mistaken for the size of its first folder.
+
+### Fixed
+
+- **Scanning continues in the background.** Switching to Index search keeps
+  the scan running and shows a live `Scanning NN%` shortcut in the top bar.
+  Home, Open folder, drive cards and All disks no longer cancel a running scan:
+  a new location is queued and starts after the current scan; only the explicit
+  **Cancel** button stops it.
+- **Fast closing and tab switching.** Whole-tree cleanup estimates/surveys and
+  index pipe reads are now cancellable, saved-scan serialization moved from the
+  UI thread to the scanner worker with preallocation and cancellation checks,
+  and the index client wakes within 40 ms on shutdown. Closing a window while
+  scanning a large tree was measured at **191 ms** instead of waiting seconds.
+- **Light index service.** Ready drives are memory-mapped on demand for each
+  search (`search_mapped`); the service no longer loads gigabytes of parsed
+  `.bri` data into its heap at startup. Metadata is read from the file header,
+  and builds/USN updates run as short-lived children of the same executable, so
+  startup is immediate and steady service memory stays low. Mapped indexes use
+  the existing BRIX v2 format unchanged.
+- Scanner worker saves the finished scan itself (with cancellation) instead of
+  blocking the window after a scan; closing during a save aborts between chunks.
+
+### Changed
+
+- `scripts/sync-version.mjs` keeps `package.blood`, `src/version.blood` and
+  `SERVICE_VERSION` at 0.6.0; CI/release build the installer and upload the
+  `bloodroot-setup-windows-x64` artifact.
+
+
 ## 0.5.0 - 2026-12-25
 
 ### Changed

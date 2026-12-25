@@ -144,3 +144,47 @@ pub fn load_all_indexes() -> Vec<NtfsIndex> needs { std.sys.Env, std.sys.Fs } {
     out
 }
 
+pub struct IndexMeta {
+    pub root: str, pub journal_id: u64, pub next_usn: u64, pub built_at: u64,
+    pub files: u64, pub dirs: u64, pub links: u64, pub bytes: u64,
+    pub source: u8, pub count: u64, pub names_len: u64,
+}
+
+/// Reads only the fixed header of a saved index (no entry/name heap copies),
+/// so status display and the service stay light on memory and startup.
+pub fn read_index_meta_file(path: str) -> Option<IndexMeta> needs { std.sys.Fs } {
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) ?? return .None
+    defer std.sys.Fs.close_quiet(move fd)
+    let head = std.sys.Fs.read_exact_at(fd, 0u64, 12u64) ?? return .None
+    let hb: [u8] = head.view_of()
+    if std.bytes.load_u32_le(hb, 0u64) != INDEX_MAGIC || std.bytes.load_u32_le(hb, 4u64) != INDEX_VERSION { return .None }
+    let root_len = std.bytes.load_u32_le(hb, 8u64).to_u64()
+    if root_len == 0u64 || root_len > 4096u64 { return .None }
+    let tail = std.sys.Fs.read_exact_at(fd, 12u64, root_len + 73u64) ?? return .None
+    let b: [u8] = tail.view_of()
+    if b.len < root_len + 73u64 { return .None }
+    let root = std.text.from_utf8_lossy(b[0..root_len])
+    let at = root_len
+    let journal_id = std.bytes.load_u64_le(b, at)
+    let next_usn = std.bytes.load_u64_le(b, at + 8u64)
+    let built_at = std.bytes.load_u64_le(b, at + 16u64)
+    let files = std.bytes.load_u64_le(b, at + 24u64)
+    let dirs = std.bytes.load_u64_le(b, at + 32u64)
+    let links = std.bytes.load_u64_le(b, at + 40u64)
+    let bytes = std.bytes.load_u64_le(b, at + 48u64)
+    let source = b[at + 56u64]
+    let count = std.bytes.load_u64_le(b, at + 57u64)
+    let names_len = std.bytes.load_u64_le(b, at + 65u64)
+    if count > 100_000_000u64 || names_len > 4_000_000_000u64 { return .None }
+    let entries_bytes = count.checked_mul(36u64) ?? return .None
+    let expected = 12u64 + root_len + 73u64 + entries_bytes + names_len
+    let st = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return .None }
+    if st.len < expected { return .None }
+    .Some(IndexMeta { root, journal_id, next_usn, built_at, files, dirs, links, bytes, source, count, names_len })
+}
+
+pub fn read_index_meta(root: str) -> Option<IndexMeta> needs { std.sys.Env, std.sys.Fs } {
+    let path = index_path(root)?
+    read_index_meta_file(path)
+}
+

@@ -6,7 +6,7 @@ namespace bloodroot
 priv struct WatchRoot { id: u64, path: str }
 priv struct Work { id: u64, action: Operation }
 priv enum Operation {
-    Scan { path: str }
+    Scan { path: str, save_dir: str }
     Estimate { version: u64, paths: Vec<str> }
     Survey { title: str, nodes: Vec<u64>, allocated: u64, paths: Vec<str> }
     Refresh { root: str, stale: Vec<Stale>, startup: bool }
@@ -89,7 +89,8 @@ pub fn Worker.send_update(w: Worker, id: u64, move result: Update) {
 
 pub fn Worker.perform(w: Worker, id: u64, move action: Operation) -> Update needs { AdminServices, WinListSys } {
     match move action {
-        .Scan(path) => {
+        .Scan { path, save_dir } => {
+            let started = now_ms()
             w.progress.with { mut p => p = Progress {} }
             w.cancelled.store(false, .Release)
             // A new generation may have cancelled us between dequeue and reset.
@@ -104,6 +105,11 @@ pub fn Worker.perform(w: Worker, id: u64, move action: Operation) -> Update need
             }
             let findings = if w.cancelled.load(.Acquire) || tree.nodes.is_empty() { [] }
                 else { findings_after_scan(tree, early) }
+            if !w.cancelled.load(.Acquire) && !tree.nodes.is_empty() {
+                let resolved = canonical_path(path) ?? ""
+                let elapsed = now_ms().saturating_sub(started)
+                let _ = save_scan_tree_in(save_dir, path, resolved, elapsed, tree, w.cancelled)
+            }
             .Complete { tree, findings }
         }
         .Estimate { version, paths } => .Estimate { version, bytes: frees_while_current(paths, w.selection, version) }

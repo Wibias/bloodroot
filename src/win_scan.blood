@@ -142,36 +142,42 @@ pub fn scan_tree(root: str, mode: ScanMode) -> Tree needs { Platform, WinListSys
     tree
 }
 
-priv fn subtree_bytes(path: str, depth: u64, mut scratch: Vec<u8>) -> u64 needs { Platform, WinListSys } {
-    if depth > MAX_SCAN_DEPTH { return 0 }
+priv fn cancelled(watch: std.sync.Atomic<u64>, expected: u64) -> bool {
+    watch.load(.Acquire) != expected
+}
+
+priv fn subtree_bytes(path: str, depth: u64, mut scratch: Vec<u8>, watch: std.sync.Atomic<u64>, expected: u64) -> u64 needs { Platform, WinListSys } {
+    if depth > MAX_SCAN_DEPTH || cancelled(watch, expected) { return 0 }
     let entries = match list_dir(path, mut scratch) {
         .Ok(listed) => move listed,
         .Err(_) => return 0,
     }
     let total: u64 = 0
     for entry in entries {
+        if cancelled(watch, expected) { break }
         let next_path = child_path(path, entry.name)
-        if entry.kind is .Dir { total += subtree_bytes(next_path, depth + 1, mut scratch) }
+        if entry.kind is .Dir { total += subtree_bytes(next_path, depth + 1, mut scratch, watch, expected) }
         else { total += entry.size }
     }
     total
 }
 
-priv fn estimate_paths_sum(paths: Vec<str>) -> u64 needs { Platform, WinListSys } {
+priv fn estimate_paths_sum(paths: Vec<str>, watch: std.sync.Atomic<u64>, expected: u64) -> u64 needs { Platform, WinListSys } {
     let total: u64 = 0
     let scratch: Vec<u8> = Vec.new()
     for path in paths {
+        if cancelled(watch, expected) { break }
         let p = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => continue }
-        if p.kind is std.sys.FileKind.Dir { total += subtree_bytes(path, 0, mut scratch) }
+        if p.kind is std.sys.FileKind.Dir { total += subtree_bytes(path, 0, mut scratch, watch, expected) }
         else if p.kind is std.sys.FileKind.File { total += p.len }
     }
     total
 }
 
-pub fn frees_while_current(paths: Vec<str>, _selection: std.sync.Atomic<u64>, _version: u64) -> u64 needs { Platform, WinListSys } {
-    estimate_paths_sum(paths)
+pub fn frees_while_current(paths: Vec<str>, selection: std.sync.Atomic<u64>, version: u64) -> u64 needs { Platform, WinListSys } {
+    estimate_paths_sum(paths, selection, version)
 }
 
-pub fn estimate_paths(paths: Vec<str>, _token: std.sync.Atomic<u64>, _generation: u64, _spare: u64) -> u64 needs { Platform, WinListSys } {
-    estimate_paths_sum(paths)
+pub fn estimate_paths(paths: Vec<str>, token: std.sync.Atomic<u64>, _generation: u64, _spare: u64) -> u64 needs { Platform, WinListSys } {
+    estimate_paths_sum(paths, token, 0u64)
 }
