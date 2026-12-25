@@ -1,0 +1,36 @@
+namespace bloodroot_index
+
+// Local drives (fixed and removable) are indexable. Network and optical
+// drives are deliberately skipped; callers can still index one explicitly.
+pub fn local_drives() -> Vec<str> needs { WinAdminSys, std.sys.Fs } {
+    let out: Vec<str> = []
+    let letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    for i in 0..26u64 {
+        let letter = letters[i..i + 1u64].clone()
+        let path = "${letter}:/"
+        let kind = drive_type(path)
+        if kind != 2 && kind != 3 { continue }
+        if !(std.sys.Fs.exists(path) ?? false) { continue }
+        out.push("${letter}:")
+    }
+    out
+}
+
+pub fn root_path(root: str) -> str {
+    if root.ends_with("/") { root.clone() } else { "${root}/" }
+}
+
+pub fn drive_is_ntfs(root: str) -> bool needs { WinAdminSys } {
+    std.text.lower(volume_fs(root_path(root))) == "ntfs"
+}
+
+pub fn normalize_drive_text(text: str) -> str {
+    let clean = text.trim()
+    let out = ""
+    for i in 0..clean.len() {
+        let c = clean.byte(i)
+        if c == ':' || c == '/' || c == '\\' { break }
+        out.push(clean[i..i + 1u64])
+    }
+    std.text.upper(out)
+}

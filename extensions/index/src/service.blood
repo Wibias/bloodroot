@@ -1,0 +1,331 @@
+namespace bloodroot_index
+
+// Background index service: loads one index per local drive, keeps MFT-built
+// indexes fresh from the USN journal, and answers newline-delimited JSON
+// queries over an owner-only named pipe. No query spawns a process.
+
+priv struct DriveSlot {
+    root: str
+    index: NtfsIndex = NtfsIndex {}
+    loaded: bool = false
+    state: str = "pending"
+    source: str = ""
+    progress: u64 = 0u64
+    error: str = ""
+    rebuild: bool = false
+}
+
+priv struct ServiceState { slots: Vec<DriveSlot> = [] }
+
+priv struct ServiceShared {
+    state: std.sync.Mutex<ServiceState>
+    stop: std.sync.Atomic<bool>
+}
+
+priv struct WorkItem { slot: u64, root: str, update: bool, fresh: bool, index: NtfsIndex }
+
+priv fn slot_source(idx: NtfsIndex) -> str {
+    if idx.source == 0u8 { "mft" } else { "walk" }
+}
+
+pub fn cmd_serve(o: IndexArgs) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, WinIpcSys, WinAdminSys, WinListSys, NtfsSys } {
+    if !o.elevated_child && !o.no_elevate && !ipc_is_elevated() {
+        let exe = current_exe()
+        if !exe.is_empty() {
+            let scope_arg = if o.all_drives { "--all" } else if o.drive_given { o.drive.clone() } else { "" }
+            let params = "serve ${scope_arg} --elevated --interval ${o.interval_ms}"
+            let rc = ipc_runas(exe, params)
+            if rc == 0 { return 0u8 }
+            let why = if rc == -1223 { "elevation was cancelled" } else { "elevation failed (${rc})" }
+            std.sys.Stdio.eprintln("bloodroot-index: ${why}; serving with standard-user walk snapshots")
+        }
+    }
+    let elevated = ipc_is_elevated()
+    let roots: Vec<str> = if o.all_drives || !o.drive_given { local_drives() } else { [o.drive.clone()] }
+    if roots.is_empty() {
+        std.sys.Stdio.eprintln("bloodroot-index: no local drives to index")
+        return 1u8
+    }
+    let server = ipc_listen()
+    if server <= 0i64 {
+        let existing = ipc_connect()
+        if existing > 0i64 {
+            let _ = WinIpcSys.close(existing)
+            std.sys.Stdio.eprintln("bloodroot-index: service is already running")
+            return 0u8
+        }
+        std.sys.Stdio.eprintln("bloodroot-index: couldn't open the local search pipe")
+        return 1u8
+    }
+    let shared = ServiceShared { state: std.sync.Mutex.new(ServiceState {}), stop: std.sync.Atomic.new(false) }
+    shared.state.with { mut st =>
+        for root in roots {
+            let loaded = load_index(root)
+            if loaded is .Some(idx) {
+                st.slots.push(DriveSlot { root: root.clone(), index: idx, loaded: true, state: "ready", source: slot_source(idx), progress: 100u64 })
+            } else {
+                st.slots.push(DriveSlot { root: root.clone() })
+            }
+        }
+    }
+    std.sys.Stdio.eprintln("bloodroot-index: serving ${roots.len()} drive(s) on the local search pipe (elevated=${if elevated { "yes" } else { "no" }})")
+    let interval = if o.interval_ms < 100i64 { 2000u64 } else { o.interval_ms.to_u64() }
+    let out_dir = index_dir() ?? ""
+    let build_missing = o.drive_given || o.all_drives
+    scope {
+        let worker = fork { service_maintenance(shared, elevated, interval, out_dir.clone(), build_missing) }
+        serve_connections(server, shared, elevated)
+        shared.stop.store(true, .Release)
+        std.tasks.Task.join_ok(move worker)
+    }
+    let _ = WinIpcSys.close(server)
+    let _ = std.sync.Atomic.into_inner(move shared.stop)
+    let _ = std.sync.Mutex.into_inner(move shared.state)
+    0u8
+}
+
+priv fn serve_connections(server: i64, shared: ServiceShared, elevated: bool) needs { std.sys.Clock, std.sys.Fs, WinIpcSys, WinAdminSys } {
+    loop {
+        if shared.stop.load(.Acquire) { break }
+        let accepted = WinIpcSys.accept(server)
+        if accepted < 0i32 { break }
+        let line = ipc_recv_line(server, IPC_MAX_REQUEST)
+        let (reply, quit) = match line {
+            .Some(text) => handle_service_request(text, shared, elevated),
+            .None => (response_json(empty_response(false, "empty or oversized request", elevated)), false),
+        }
+        let _ = ipc_send_line(server, reply)
+        let _ = WinIpcSys.flush(server)
+        let _ = WinIpcSys.disconnect(server)
+        if quit { shared.stop.store(true, .Release); break }
+    }
+}
+
+priv fn handle_service_request(text: str, shared: ServiceShared, elevated: bool) -> (str, bool) needs { std.sys.Clock, WinAdminSys, std.sys.Fs } {
+    let req = std.json.decode<ServiceRequest>(text) catch { std.json.Bad { .. } => return (response_json(empty_response(false, "invalid request JSON", elevated)), false) }
+    if req.cmd == "status" || req.cmd == "ping" {
+        let reply = empty_response(true, "", elevated)
+        reply.drives = shared.state.with { mut st =>
+            let out: Vec<ServiceDrive> = []
+            for slot in st.slots {
+                out.push(ServiceDrive {
+                    root: slot.root.clone(), state: slot.state.clone(), source: slot.source.clone(),
+                    files: if slot.loaded { slot.index.files } else { 0u64 },
+                    dirs: if slot.loaded { slot.index.dirs } else { 0u64 },
+                    bytes: if slot.loaded { slot.index.bytes } else { 0u64 },
+                    progress: slot.progress, error: slot.error.clone(),
+                })
+            }
+            out
+        }
+        return (response_json(reply), false)
+    }
+    if req.cmd == "shutdown" {
+        return (response_json(empty_response(true, "", elevated)), true)
+    }
+    if req.cmd == "rebuild" {
+        shared.state.with { mut st =>
+            let all = req.drive.is_empty()
+            let wanted = normalize_drive_text(req.drive.clone())
+            for i in 0..st.slots.len() {
+                if all || normalize_drive_text(st.slots[i].root.clone()) == wanted {
+                    st.slots[i].rebuild = true
+                    st.slots[i].error = ""
+                }
+            }
+        }
+        let reply = empty_response(true, "", elevated)
+        reply.drives = snapshot_drives(shared)
+        return (response_json(reply), false)
+    }
+    if req.cmd != "search" {
+        return (response_json(empty_response(false, "unknown command ${req.cmd}", elevated)), false)
+    }
+    let started = now_ms()
+    let q = match compile_query(req.query) {
+        .Ok(query) => query,
+        .Err(message) => return (response_json(empty_response(false, message, elevated)), false),
+    }
+    let want = if req.limit == 0u64 { 100u64 } else { std.num.min(req.limit, SEARCH_MAX_LIMIT) }
+    let max_collect = search_collect_cap(want)
+    let outcome = shared.state.with { mut st =>
+        let acc = search_acc_new(max_collect)
+        let current = acc
+        for i in 0..st.slots.len() {
+            let slot = st.slots[i]
+            if !slot.loaded || slot.index.entries.is_empty() { continue }
+            current = search_into(slot.index, q, move current)
+        }
+        search_finish(move current, want)
+    }
+    let hits: Vec<ServiceHit> = []
+    for hit in outcome.hits { hits.push(ServiceHit { path: hit.path.clone(), size: hit.size, dir: hit.is_dir, drive: hit.drive.clone() }) }
+    let reply = ServiceResponse {
+        ok: true, error: "", service: SERVICE_VERSION, elevated,
+        hits, limited: outcome.limited, took_ms: now_ms().saturating_sub(started),
+        content_files: outcome.content_files, scanned_content: q.uses_content(),
+        drives: snapshot_drives(shared),
+    }
+    (response_json(reply), false)
+}
+
+priv fn snapshot_drives(shared: ServiceShared) -> Vec<ServiceDrive> needs { } {
+    shared.state.with { mut st =>
+        let out: Vec<ServiceDrive> = []
+        for slot in st.slots {
+            out.push(ServiceDrive {
+                root: slot.root.clone(), state: slot.state.clone(), source: slot.source.clone(),
+                files: if slot.loaded { slot.index.files } else { 0u64 },
+                dirs: if slot.loaded { slot.index.dirs } else { 0u64 },
+                bytes: if slot.loaded { slot.index.bytes } else { 0u64 },
+                progress: slot.progress, error: slot.error.clone(),
+            })
+        }
+        out
+    }
+}
+
+priv fn service_maintenance(shared: ServiceShared, elevated: bool, interval_ms: u64, out_dir: str, build_missing: bool) needs { std.sys.Clock, std.sys.Fs, WinAdminSys, WinListSys, NtfsSys } {
+    let last_update: u64 = 0u64
+    loop {
+        if shared.stop.load(.Acquire) { break }
+        let now = now_ms()
+        let allow_update = now >= last_update + interval_ms
+        let work = shared.state.with { mut st => take_work(mut st, elevated, allow_update, build_missing) }
+        if work is .Some(item) {
+            if item.update {
+                run_update(shared, elevated, move item, out_dir)
+                last_update = now
+            } else {
+                run_build(shared, elevated, item, out_dir)
+            }
+            continue
+        }
+        if allow_update { last_update = now }
+        std.sys.Clock.sleep(std.time.millis(100))
+    }
+}
+
+priv fn take_work(mut st: ServiceState, elevated: bool, allow_update: bool, build_missing: bool) -> Option<WorkItem> {
+    for i in 0..st.slots.len() {
+        if st.slots[i].rebuild || (build_missing && st.slots[i].state == "pending") {
+            let root = st.slots[i].root.clone()
+            st.slots[i].rebuild = false
+            st.slots[i].state = "indexing"
+            st.slots[i].progress = 0u64
+            st.slots[i].error = ""
+            st.slots[i].loaded = false
+            let old = std.mem.take(mut st.slots[i].index)
+            return .Some(WorkItem { slot: i, root, update: false, fresh: true, index: old })
+        }
+    }
+    if allow_update && elevated {
+        for i in 0..st.slots.len() {
+            let s = st.slots[i]
+            if s.loaded && s.state == "ready" && s.source == "mft" && s.error.is_empty() && s.index.journal_id != 0u64 {
+                let root = s.root.clone()
+                let idx = std.mem.take(mut st.slots[i].index)
+                st.slots[i].loaded = false
+                st.slots[i].state = "updating"
+                return .Some(WorkItem { slot: i, root, update: true, fresh: false, index: idx })
+            }
+        }
+    }
+    .None
+}
+
+priv fn finish_slot(shared: ServiceShared, slot: u64, root: str, move idx: NtfsIndex, loaded: bool, error: str) {
+    shared.state.with { mut st =>
+        if slot >= st.slots.len() { return }
+        if st.slots[slot].root != root { return }
+        st.slots[slot].index = idx
+        st.slots[slot].loaded = loaded
+        st.slots[slot].state = "ready"
+        st.slots[slot].source = if loaded { slot_source(st.slots[slot].index) } else { "" }
+        st.slots[slot].progress = 100u64
+        st.slots[slot].error = error.clone()
+    }
+}
+
+priv fn run_build(shared: ServiceShared, elevated: bool, item: WorkItem, out_dir: str) needs { std.sys.Fs, std.sys.Clock, WinAdminSys, WinListSys, NtfsSys } {
+    let built: Result<NtfsIndex, u32> = if elevated && drive_is_ntfs(item.root) {
+        match build_mft_index(item.root) {
+            .Ok(idx) => .Ok(move idx),
+            .Err(_) => .Ok(build_dir_index(item.root)),
+        }
+    } else {
+        .Ok(build_dir_index(item.root))
+    }
+    match built {
+        .Ok(fresh) => {
+            if fresh.entries.len() <= 1u64 {
+                finish_slot(shared, item.slot, item.root, move fresh, false, "no readable entries")
+                return
+            }
+            let saved = save_index_in(out_dir, fresh)
+            finish_slot(shared, item.slot, item.root, move fresh, true, if saved { "" } else { "index could not be saved" })
+        }
+        .Err(code) => finish_slot(shared, item.slot, item.root, NtfsIndex { root: item.root.clone() }, false, win32_hint(code)),
+    }
+}
+
+priv fn run_update(shared: ServiceShared, elevated: bool, move item: WorkItem, out_dir: str) needs { std.sys.Fs, std.sys.Clock, WinAdminSys, WinListSys, NtfsSys } {
+    let idx = item.index
+    match update_index(mut idx) {
+        .Ok(n) => {
+            if n > 0u64 {
+                let _ = save_index_in(out_dir, idx)
+            }
+            finish_slot(shared, item.slot, item.root, move idx, true, "")
+        }
+        .Err(code) => {
+            if code == 5u32 || code == 7u32 || code == 1u32 {
+                finish_slot(shared, item.slot, item.root, move idx, true, win32_hint(code))
+                return
+            }
+            // Stale USN journal or transient read error: rebuild from the MFT
+            // once, and keep the previous index if that also fails.
+            match build_mft_index(item.root) {
+                .Ok(fresh) => {
+                    let _ = save_index_in(out_dir, fresh)
+                    finish_slot(shared, item.slot, item.root, move fresh, true, "")
+                }
+                .Err(rc) => {
+                    let _ = elevated
+                    finish_slot(shared, item.slot, item.root, move idx, true, "MFT rebuild failed: ${win32_hint(rc)}")
+                }
+            }
+        }
+    }
+}
+
+test "service request handler answers JSON search and status queries" {
+    provide { std.sys.Host, std.os.Libc, WinListSys, WinAdminSys, NtfsSys } {
+        let temp = std.r#test.TempDir.with_prefix("bloodroot-service")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = normalize_path(temp.path())
+        std.sys.write_text("$root/finding.txt", "hello")?
+        let idx = build_dir_index(root)
+        idx.root = "C:"
+        let shared = ServiceShared {
+            state: std.sync.Mutex.new(ServiceState { slots: [DriveSlot { root: "C:", index: idx, loaded: true, state: "ready", source: "walk", progress: 100u64 }] }),
+            stop: std.sync.Atomic.new(false),
+        }
+        let (search_reply, quit) = handle_service_request(request_json("search", "finding", 10u64, ""), shared, false)
+        let (status_reply, _) = handle_service_request(request_json("status", "", 0u64, ""), shared, false)
+        let (rebuild_reply, _) = handle_service_request(request_json("rebuild", "", 0u64, ""), shared, false)
+        let (bad_reply, _) = handle_service_request("not json", shared, false)
+        let _ = std.sync.Atomic.into_inner(move shared.stop)
+        let _ = std.sync.Mutex.into_inner(move shared.state)
+        assert !quit
+        let response = std.json.decode<ServiceResponse>(search_reply)?
+        assert response.ok && response.hits.len() == 1u64
+        assert response.hits[0].path == "C:/finding.txt" && response.hits[0].drive == "C:"
+        let status = std.json.decode<ServiceResponse>(status_reply)?
+        assert status.ok && status.drives.len() == 1u64 && status.drives[0].state == "ready"
+        let rebuilt = std.json.decode<ServiceResponse>(rebuild_reply)?
+        assert rebuilt.ok
+        let bad = std.json.decode<ServiceResponse>(bad_reply)?
+        assert !bad.ok
+    }
+}

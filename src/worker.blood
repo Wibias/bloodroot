@@ -176,20 +176,25 @@ priv fn watch_roots(w: Worker) needs { Platform } {
     }
 }
 
-pub fn run_app(initial: Option<str>) -> u8 needs { UiServices, AdminServices, WinListSys, WinIconSys, WinDiskSys } {
+pub fn run_app(initial: Option<str>) -> u8 needs { UiServices, AdminServices, WinListSys, WinIconSys, WinDiskSys, WinIpcSys } {
     let w = Worker.new()
+    let client = IndexClient.new()
     let status = scope {
         let scanner = fork { process_requests(w, false) }
         let surveys = fork { process_requests(w, true) }
         let events = fork { watch_roots(w) }
-        let code = run_app_loop(initial, w)
+        let index = fork { run_index_client(client) }
+        let code = run_app_loop(initial, w, client)
         start_clock()
         w.shutdown()
+        client.shutdown()
+        std.tasks.Task.join_ok(move index)
         std.tasks.Task.join_ok(move events)
         std.tasks.Task.join_ok(move surveys)
         std.tasks.Task.join_ok(move scanner)
         code
     }
     Worker.release(move w)
+    IndexClient.release(move client)
     status
 }

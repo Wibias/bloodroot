@@ -4,7 +4,7 @@ namespace bloodroot
 pub enum Layout { Orbit, Split, Outline }
 
 @derive(Copy, Eq)
-pub enum Workspace { Explore, Findings, Collector }
+pub enum Workspace { Explore, Findings, Collector, Index }
 
 @derive(Copy, Eq)
 pub enum Panel { Closed, Colour, Search, Details(u64), ScanInfo, Path, Volumes }
@@ -204,6 +204,14 @@ pub fn Bloodroot.show_page(mut a: Bloodroot, page: Workspace) {
 }
 
 pub fn Bloodroot.workspace(mut a: Bloodroot, page: Workspace, scope: u64) {
+    if page == .Index {
+        a.reset_hover()
+        a.nav.last_click = .None
+        a.nav.panel = .Closed
+        a.nav.page = .Index
+        a.index_status_at = 0u64
+        return
+    }
     if !a.results() || !a.session.valid(scope) { return }
     if page != a.nav.page || scope != a.nav.scope { a.remember() }
     a.reset_hover()

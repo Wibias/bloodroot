@@ -1,0 +1,109 @@
+namespace bloodroot_index
+
+// Runs a compiled query against one or more loaded indexes. Metadata-only
+// queries never resolve paths for non-matches; content searches read at most
+// 2 MiB per file and 64 MiB per query so a search cannot stall the service.
+
+pub const SEARCH_MAX_LIMIT: u64 = 500u64
+pub const SEARCH_CONTENT_FILE_CAP: u64 = 2_097_152u64
+pub const SEARCH_CONTENT_TOTAL_CAP: u64 = 67_108_864u64
+
+pub struct SearchHit { pub path: str, pub size: u64, pub is_dir: bool, pub drive: str }
+
+pub struct SearchOutcome {
+    pub hits: Vec<SearchHit>
+    pub limited: bool
+    pub content_files: u64
+    pub content_bytes: u64
+}
+
+pub struct SearchAcc {
+    hits: Vec<SearchHit> = []
+    limited: bool = false
+    content_files: u64 = 0u64
+    content_bytes: u64 = 0u64
+    max_collect: u64 = 64u64
+}
+
+pub fn search_collect_cap(limit: u64) -> u64 {
+    std.num.min(std.num.max(limit * 4u64, 64u64), 4000u64)
+}
+
+pub fn search_acc_new(max_collect: u64) -> SearchAcc { SearchAcc { max_collect } }
+
+priv fn read_content_prefix(path: str, limit: u64) -> Vec<u8> needs { std.sys.Fs } {
+    if limit == 0u64 { return Vec.new() }
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) ?? return Vec.new()
+    defer std.sys.Fs.close_quiet(move fd)
+    let data = std.sys.Fs.read_exact_at(fd, 0u64, limit) ?? return Vec.new()
+    data
+}
+
+priv fn record_hit(mut acc: SearchAcc, idx: NtfsIndex, i: u64, size: u64, is_dir: bool) {
+    if acc.hits.len() >= acc.max_collect {
+        acc.limited = true
+        return
+    }
+    acc.hits.push(SearchHit { path: idx.path_of(i), size, is_dir, drive: idx.root.clone() })
+}
+
+pub fn search_into(idx: NtfsIndex, q: Query, move acc: SearchAcc) -> SearchAcc needs { std.sys.Fs } {
+    if acc.limited || idx.entries.is_empty() { return acc }
+    let need_path = q.uses_path()
+    let need_content = q.uses_content()
+    let empty_vec: Vec<u8> = []
+    let empty: [u8] = empty_vec.view_of()
+    for i in 0..idx.entries.len() {
+        if acc.limited { break }
+        let e = idx.entries[i]
+        if e.record_of() == INDEX_ROOT_RECORD { continue }
+        let is_dir = e.kind == 1u8
+        let name = index_name(idx, e)
+        let path = if need_path { idx.path_of(i) } else { "" }
+        let meta = SearchMeta { name, path: path.clone(), size: e.size, is_dir, drive: idx.root.clone() }
+        if need_content {
+            if !q.may_match(meta) { continue }
+            if !is_dir && acc.content_bytes >= SEARCH_CONTENT_TOTAL_CAP {
+                acc.limited = true
+                break
+            }
+            let bytes = if is_dir { Vec.new() } else {
+                let read_path = if path.is_empty() { idx.path_of(i) } else { path.clone() }
+                read_content_prefix(read_path, std.num.min(SEARCH_CONTENT_FILE_CAP, e.size))
+            }
+            if !is_dir {
+                acc.content_files += 1u64
+                acc.content_bytes += bytes.len()
+            }
+            let content: [u8] = bytes.view_of()
+            if q.matches(meta, content, true) { record_hit(mut acc, idx, i, e.size, is_dir) }
+        } else {
+            if q.matches(meta, empty, false) { record_hit(mut acc, idx, i, e.size, is_dir) }
+        }
+    }
+    acc
+}
+
+pub fn search_finish(move acc: SearchAcc, limit: u64) -> SearchOutcome {
+    let hits = std.mem.take(mut acc.hits)
+    hits.sort_by { a, b => std.text.lower(a.path).cmp(std.text.lower(b.path)) }
+    let kept: Vec<SearchHit> = []
+    let extra = for hit in hits {
+        if kept.len() >= limit { break true }
+        kept.push(SearchHit { path: hit.path.clone(), size: hit.size, is_dir: hit.is_dir, drive: hit.drive.clone() })
+    } else { false }
+    SearchOutcome { hits: kept, limited: acc.limited || extra, content_files: acc.content_files, content_bytes: acc.content_bytes }
+}
+
+pub fn search_indexes(indexes: Vec<NtfsIndex>, input: str, limit: u64) -> Result<SearchOutcome, str> needs { std.sys.Fs } {
+    let q = compile_query(input)?
+    let want = std.num.clamp(limit, 1u64, SEARCH_MAX_LIMIT)
+    let max_collect = search_collect_cap(want)
+    let acc = search_acc_new(max_collect)
+    let current = acc
+    for idx in indexes {
+        if current.limited { break }
+        current = search_into(idx, q, move current)
+    }
+    .Ok(search_finish(move current, want))
+}

@@ -22,36 +22,93 @@ priv fn walk_totals(path: str, depth: u64, mut scratch: Vec<u8>, mut seen: Set<u
     }
 }
 
-pub fn cmd_build(o: IndexArgs) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, WinListSys, NtfsSys } {
-    let started = now_ms()
-    match build_index(o.drive, o.walk) {
-        .Ok(idx) => {
-            let saved = save_index(idx)
-            let out = "built ${idx.summary()}\n"
-            out.push("time: ${elapsed_text(now_ms().saturating_sub(started))}\n")
-            if saved { out.push("saved: ${index_path(idx.root) ?? "(unknown)"}\n") }
-            else { out.push("warning: the index could not be saved\n") }
-            let _ = std.sys.Stdio.write_out_or_broken_pipe(out) ?? false
-            if saved { 0u8 } else { 1u8 }
-        }
-        .Err(code) => {
-            std.sys.Stdio.eprintln("bloodroot-index: couldn't index ${o.drive} (${win32_hint(code)})")
-            1u8
+pub fn cmd_build(o: IndexArgs) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, WinListSys, NtfsSys, WinAdminSys, WinIpcSys } {
+    let all = o.all_drives || !o.drive_given
+    let roots: Vec<str> = if all { local_drives() } else { [o.drive.clone()] }
+    if roots.is_empty() {
+        std.sys.Stdio.eprintln("bloodroot-index: no local drives found")
+        return 1u8
+    }
+    if !o.walk && !o.no_elevate && !o.elevated_child && !ipc_is_elevated() {
+        let any_ntfs = false
+        for root in roots { if drive_is_ntfs(root) { any_ntfs = true } }
+        if any_ntfs {
+            let exe = current_exe()
+            if !exe.is_empty() {
+                let params = if all { "build --all --elevated" } else { "build ${o.drive} --elevated" }
+                let rc = ipc_runas(exe, params)
+                if rc == 0 {
+                    let _ = std.sys.Stdio.write_out_or_broken_pipe("built with an elevated process\n") ?? false
+                    return 0u8
+                }
+                let why = if rc == -1223 { "elevation was cancelled" } else { "elevation failed (${rc})" }
+                std.sys.Stdio.eprintln("bloodroot-index: ${why}; falling back to a directory-walk snapshot (use --walk to skip the prompt next time)")
+            }
         }
     }
+    let elevated = ipc_is_elevated()
+    let code: u8 = 0u8
+    let out = ""
+    for root in roots {
+        let started = now_ms()
+        let ntfs = drive_is_ntfs(root)
+        let built: Result<NtfsIndex, u32> = if !o.walk && elevated && ntfs {
+            match build_mft_index(root) {
+                .Ok(idx) => .Ok(move idx),
+                .Err(rc) => {
+                    std.sys.Stdio.eprintln("bloodroot-index: MFT build for ${root} failed (${win32_hint(rc)}); using a directory-walk snapshot")
+                    .Ok(build_dir_index(root))
+                }
+            }
+        } else {
+            if !o.walk && !ntfs { std.sys.Stdio.eprintln("bloodroot-index: ${root} is not NTFS (${volume_fs(root_path(root))}); using a directory-walk snapshot") }
+            else if !o.walk { std.sys.Stdio.eprintln("bloodroot-index: no elevation for ${root}; using a directory-walk snapshot") }
+            .Ok(build_dir_index(root))
+        }
+        match built {
+            .Ok(idx) => {
+                let saved = save_index(idx)
+                out.push("built ${idx.summary()}\n")
+                out.push("time: ${elapsed_text(now_ms().saturating_sub(started))}\n")
+                if saved { out.push("saved: ${index_path(idx.root) ?? "(unknown)"}\n") }
+                else { out.push("warning: the index could not be saved\n"); code = 1u8 }
+            }
+            .Err(rc) => {
+                std.sys.Stdio.eprintln("bloodroot-index: couldn't index ${root} (${win32_hint(rc)})")
+                code = 1u8
+            }
+        }
+    }
+    let _ = std.sys.Stdio.write_out_or_broken_pipe(out) ?? false
+    code
 }
 
-pub fn cmd_search(o: IndexArgs) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+pub fn cmd_search(o: IndexArgs) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, WinIpcSys } {
     if o.query.trim().is_empty() {
         std.sys.Stdio.eprintln("bloodroot-index: search needs a query")
         return 2u8
     }
-    let .Some(idx) = load_index(o.drive) else {
-        std.sys.Stdio.eprintln("bloodroot-index: no index for ${o.drive}; run: bloodroot-index build ${o.drive}")
+    if o.use_service { return cmd_service_search(o) }
+    let indexes: Vec<NtfsIndex> = if o.drive_given && !o.all_drives {
+        let .Some(idx) = load_index(o.drive) else {
+            std.sys.Stdio.eprintln("bloodroot-index: no index for ${o.drive}; run: bloodroot-index build ${o.drive}")
+            return 1u8
+        }
+        [idx]
+    } else { load_all_indexes() }
+    if indexes.is_empty() {
+        std.sys.Stdio.eprintln("bloodroot-index: no saved indexes; run: bloodroot-index build --all")
         return 1u8
     }
-    let filter: IndexFilter = if o.dirs_only { .Dirs } else if o.files_only { .Files } else { .All }
-    let hits = idx.search(o.query, filter, o.limit)
+    let effective = if o.dirs_only { "(${o.query}) type:dir" } else if o.files_only { "(${o.query}) type:file" } else { o.query.clone() }
+    let outcome = match search_indexes(indexes, effective, o.limit) {
+        .Ok(found) => found,
+        .Err(message) => {
+            std.sys.Stdio.eprintln("bloodroot-index: ${message}")
+            return 2u8
+        }
+    }
+    let hits = outcome.hits
     let out = ""
     if o.json {
         out.push("[")
@@ -60,7 +117,9 @@ pub fn cmd_search(o: IndexArgs) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
             if i > 0u64 { out.push(",") }
             out.push("{\"path\":")
             out.push(std.json.encode(h.path))
-            out.push(",\"size_bytes\":${h.size},\"kind\":\"${if h.is_dir { "folder" } else { "file" }}\"}")
+            out.push(",\"size_bytes\":${h.size},\"kind\":\"${if h.is_dir { "folder" } else { "file" }}\",\"drive\":")
+            out.push(std.json.encode(h.drive))
+            out.push("}")
         }
         out.push("]\n")
     } else {
@@ -70,25 +129,46 @@ pub fn cmd_search(o: IndexArgs) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
             out.push("   ${format_size(h.size)}\n")
         }
         if hits.is_empty() { out.push("no matches\n") }
+        if outcome.limited { out.push("showing the first ${hits.len()} matches; narrow the query for more\n") }
     }
     let _ = std.sys.Stdio.write_out_or_broken_pipe(out) ?? false
     0u8
 }
 
 pub fn cmd_info(o: IndexArgs) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
-    let .Some(idx) = load_index(o.drive) else {
+    let indexes: Vec<NtfsIndex> = if o.drive_given { let .Some(idx) = load_index(o.drive) else {
         std.sys.Stdio.eprintln("bloodroot-index: no index for ${o.drive}; run: bloodroot-index build ${o.drive}")
         return 1u8
+    }; [idx] } else { load_all_indexes() }
+    if indexes.is_empty() {
+        std.sys.Stdio.eprintln("bloodroot-index: no saved indexes; run: bloodroot-index build --all")
+        return 1u8
     }
-    let out = "${idx.summary()}\n"
-    out.push("journal: ${if idx.journal_id == 0u64 { "not tracked" } else { "tracked" }}\n")
-    out.push("next usn: ${idx.next_usn}\n")
-    out.push("path: ${index_path(idx.root) ?? "(unknown)"}\n")
+    let out = ""
+    for idx in indexes {
+        out.push("${idx.summary()}\n")
+        out.push("journal: ${if idx.journal_id == 0u64 { "not tracked" } else { "tracked" }}\n")
+        out.push("next usn: ${idx.next_usn}\n")
+        out.push("path: ${index_path(idx.root) ?? "(unknown)"}\n")
+    }
     let _ = std.sys.Stdio.write_out_or_broken_pipe(out) ?? false
     0u8
 }
 
-pub fn cmd_update(o: IndexArgs) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, NtfsSys } {
+pub fn cmd_update(o: IndexArgs) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, NtfsSys, WinAdminSys, WinIpcSys } {
+    if !o.elevated_child && !o.no_elevate && !ipc_is_elevated() {
+        let exe = current_exe()
+        if !exe.is_empty() {
+            let rc = ipc_runas(exe, "update ${o.drive} --elevated")
+            if rc == 0 {
+                let _ = std.sys.Stdio.write_out_or_broken_pipe("updated in the elevated process\n") ?? false
+                return 0u8
+            }
+            let why = if rc == -1223 { "elevation was cancelled" } else { "elevation failed (${rc})" }
+            std.sys.Stdio.eprintln("bloodroot-index: ${why}; USN updates need NTFS and an elevated process (use build --walk for an unelevated snapshot)")
+            return 1u8
+        }
+    }
     let .Some(idx) = load_index(o.drive) else {
         std.sys.Stdio.eprintln("bloodroot-index: no index for ${o.drive}; run: bloodroot-index build ${o.drive}")
         return 1u8
@@ -124,7 +204,17 @@ pub fn cmd_update(o: IndexArgs) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.C
     }
 }
 
-pub fn cmd_watch(o: IndexArgs) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, NtfsSys } {
+pub fn cmd_watch(o: IndexArgs) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, NtfsSys, WinAdminSys, WinIpcSys } {
+    if !o.elevated_child && !o.no_elevate && !ipc_is_elevated() {
+        let exe = current_exe()
+        if !exe.is_empty() {
+            let rc = ipc_runas(exe, "watch ${o.drive} --elevated --interval ${o.interval_ms}")
+            if rc == 0 { return 0u8 }
+            let why = if rc == -1223 { "elevation was cancelled" } else { "elevation failed (${rc})" }
+            std.sys.Stdio.eprintln("bloodroot-index: ${why}; watch needs an elevated process for live USN updates")
+            return 1u8
+        }
+    }
     let .Some(loaded) = load_index(o.drive) else {
         std.sys.Stdio.eprintln("bloodroot-index: no index for ${o.drive}; run: bloodroot-index build ${o.drive}")
         return 1u8

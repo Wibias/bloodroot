@@ -40,8 +40,8 @@ pub fn Bloodroot.start_page(a: Bloodroot, mut v: ui.View<UiMsg>) {
                 button(mut v, "open", if a.home.is_empty() { (w - 178.0) / 2.0 } else { w / 2.0 }, 10.0, 178.0, 37.0, "Open folder…    Ctrl+O", .Open, p, p.base)
             }
             v.stack("index-note", ui.Box.fixed(w, 44.0)) { mut v =>
-                caption(mut v, "index", 0.0, 2.0, w, 22.0, "Optional index search: bloodroot-index.exe is a separate extension.", 12.5, false, p.dim, .Center)
-                caption(mut v, "index-help", 0.0, 21.0, w, 22.0, "Whether and how it works: README › Bloodroot Index extension", 12.5, false, p.dim, .Center)
+                caption(mut v, "index", 0.0, 2.0, w, 22.0, "Instant search across drives: open Index search in the sidebar (Ctrl+Shift+F).", 12.5, false, p.dim, .Center)
+                caption(mut v, "index-help", 0.0, 21.0, w, 22.0, "Optional autostart: bloodroot-index.exe service install · details in README › Bloodroot Index", 12.5, false, p.dim, .Center)
             }
             if show_tip {
                 v.stack("privacy", ui.Box.fixed(w, 62.0)) { mut v =>

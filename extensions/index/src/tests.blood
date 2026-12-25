@@ -99,7 +99,7 @@ test "MFT record parser reads name, parent, size and kind" {
         assert name == "hello.txt"
         // A directory record reports kind 1 and size 0.
         let dir_raw: Vec<u8> = Vec.filled(1024u64, 0u8)
-        let dir_used = t_make_record(mut dir_raw, "docs", "", 0x0005000000000005u64, 0u64, 0x10u32, 0u64)
+        let dir_used = t_make_record(mut dir_raw, "docs", "", 0x0005000000000005u64, 0u64, 0x10000000u32, 0u64)
         assert dir_used > 0u64
         let dir_out: Vec<u8> = Vec.filled(256u64, 0u8)
         let dir_dst: [u8] = dir_out.slice_mut(0u64, 256u64)
@@ -139,14 +139,14 @@ test "directory-walk index searches names and applies updates" {
         std.sys.write_text("$root/docs/notes.md", "1234567")?
         let idx = build_dir_index(root)
         assert idx.entries.len() >= 4u64
-        let hits = idx.search("REPORT", .All, 10u64)
+        let hits = legacy_search(idx, "REPORT", .All, 10u64)
         assert hits.len() == 1u64
         assert hits[0].path == "$root/report.txt"
         assert hits[0].size == 5u64
         assert !hits[0].is_dir
-        let dirs = idx.search("docs", .Dirs, 10u64)
+        let dirs = legacy_search(idx, "docs", .Dirs, 10u64)
         assert dirs.len() == 1u64 && dirs[0].is_dir
-        let files_only = idx.search("docs", .Files, 10u64)
+        let files_only = legacy_search(idx, "docs", .Files, 10u64)
         assert files_only.len() == 0u64
         let report_rec: u64 = 0u64
         let notes_rec: u64 = 0u64
@@ -167,11 +167,11 @@ test "directory-walk index searches names and applies updates" {
         }]
         let deleted: Vec<u64> = [notes_rec]
         apply_updates(mut idx, mut changed, mut deleted)
-        let after = idx.search("summary", .All, 10u64)
+        let after = legacy_search(idx, "summary", .All, 10u64)
         assert after.len() == 1u64 && after[0].size == 9u64
         assert after[0].path == "$root/summary.txt"
-        assert idx.search("report", .All, 10u64).len() == 0u64
-        assert idx.search("notes", .All, 10u64).len() == 0u64
+        assert legacy_search(idx, "report", .All, 10u64).len() == 0u64
+        assert legacy_search(idx, "notes", .All, 10u64).len() == 0u64
         assert idx.files == 1u64
     }
 }
@@ -210,8 +210,8 @@ test "updates replace all hard-link names and compaction shrinks the arena" {
         let none: Vec<u64> = []
         apply_updates(mut idx, mut changed, mut none)
         assert idx.files == 1u64 && idx.links == 1u64 && idx.bytes == 9u64
-        assert idx.search("alias", .All, 10u64).len() == 1u64
-        assert idx.search("report", .All, 10u64).len() == 0u64
+        assert legacy_search(idx, "alias", .All, 10u64).len() == 1u64
+        assert legacy_search(idx, "report", .All, 10u64).len() == 0u64
         // A later refresh with one name drops the extra link again.
         let off3 = idx.names.len().to_u32()
         idx.names.push_bytes(b"final.txt")
@@ -221,8 +221,8 @@ test "updates replace all hard-link names and compaction shrinks the arena" {
         let none2: Vec<u64> = []
         apply_updates(mut idx, mut changed2, mut none2)
         assert idx.files == 1u64 && idx.links == 0u64 && idx.bytes == 4u64
-        assert idx.search("alias", .All, 10u64).len() == 0u64
-        assert idx.search("final", .All, 10u64).len() == 1u64
+        assert legacy_search(idx, "alias", .All, 10u64).len() == 0u64
+        assert legacy_search(idx, "final", .All, 10u64).len() == 1u64
         // Repeated renames grow the arena; compaction drops the dead names
         // while keeping every live entry searchable.
         let filler: Vec<u8> = Vec.filled(30000u64, 120u8)
@@ -239,8 +239,8 @@ test "updates replace all hard-link names and compaction shrinks the arena" {
         compact_names(mut idx)
         assert idx.names.len() < before
         assert idx.names.len() == 30001u64
-        assert idx.search("xxxx", .All, 10u64).len() == 1u64
-        assert idx.search("final", .All, 10u64).len() == 0u64
+        assert legacy_search(idx, "xxxx", .All, 10u64).len() == 1u64
+        assert legacy_search(idx, "final", .All, 10u64).len() == 0u64
     }
 }
 

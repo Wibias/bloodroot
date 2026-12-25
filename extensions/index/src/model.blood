@@ -25,6 +25,7 @@ pub struct IndexEntry {
     link: u8 = 0u8
 }
 
+@derive(std.Default)
 pub struct NtfsIndex {
     root: str = ""
     names: Vec<u8> = []
@@ -122,7 +123,7 @@ priv fn contains_folded(hay: [u8], needle: [u8]) -> bool {
     false
 }
 
-pub fn NtfsIndex.search(idx: NtfsIndex, query: str, filter: IndexFilter, limit: u64) -> Vec<IndexHit> {
+priv fn legacy_search(idx: NtfsIndex, query: str, filter: IndexFilter, limit: u64) -> Vec<IndexHit> {
     let hits: Vec<IndexHit> = []
     let needle: [u8] = query.trim()
     if needle.len == 0u64 || limit == 0u64 { return hits }

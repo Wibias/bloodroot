@@ -28,7 +28,10 @@ int64_t bloodroot_ntfs_usn_changes(uint64_t handle, BloodrootUsnState* state, ui
     size_t buf_sz = 256u * 1024u;
     uint8_t* buf = (uint8_t*)malloc(buf_sz);
     if (!buf) { if (err) *err = ERROR_NOT_ENOUGH_MEMORY; return -2; }
-    READ_USN_JOURNAL_DATA_V0 rd;
+    // Request USN_RECORD_V2 explicitly. Newer Windows versions can return
+    // version 4 records by default, whose header layout differs and would make
+    // the V2/V3 unpacking below silently skip every change.
+    READ_USN_JOURNAL_DATA_V1 rd;
     memset(&rd, 0, sizeof(rd));
     rd.StartUsn = (USN)state->next_usn;
     rd.ReasonMask = 0xFFFFFFFFu;
@@ -36,6 +39,8 @@ int64_t bloodroot_ntfs_usn_changes(uint64_t handle, BloodrootUsnState* state, ui
     rd.Timeout = 0;
     rd.BytesToWaitFor = 0;
     rd.UsnJournalID = (DWORDLONG)state->journal_id;
+    rd.MinMajorVersion = 2u;
+    rd.MaxMajorVersion = 2u;
     DWORD got = 0;
     if (!DeviceIoControl(nh->volume, FSCTL_READ_USN_JOURNAL, &rd, sizeof(rd), buf, (DWORD)buf_sz, &got, NULL)) {
         if (err) *err = (int32_t)GetLastError();

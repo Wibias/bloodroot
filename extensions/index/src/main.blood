@@ -4,7 +4,7 @@ namespace bloodroot_index
 // depends on nothing but std, so it can be built and released on its own.
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.os.Libc, WinListSys, NtfsSys } {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, WinListSys, NtfsSys, WinIpcSys, WinAdminSys } {
         let args = std.os.args()
         index_cli(args)
     }

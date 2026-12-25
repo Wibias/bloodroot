@@ -1,0 +1,96 @@
+namespace bloodroot
+
+priv fn index_drive_status(a: Bloodroot) -> str {
+    if !a.index_connected { return "Index service not running" }
+    let text = ""
+    for d in a.index_drives {
+        if !text.is_empty() { text.push("   ·   ") }
+        if d.state == "ready" {
+            let source = if d.source == "mft" { "MFT + USN" } else { "walk snapshot" }
+            text.push("${d.root}  ${format_count(d.files)} files  ·  ${source}")
+        } else if d.state == "indexing" { text.push("${d.root}  indexing…")
+        } else if d.state == "updating" { text.push("${d.root}  updating…")
+        } else if d.state == "pending" { text.push("${d.root}  pending…")
+        } else { text.push("${d.root}  ${d.state}") }
+    }
+    if text.is_empty() { text = "No drives indexed yet" }
+    text
+}
+
+priv fn Bloodroot.index_row(a: Bloodroot, mut v: ui.View<UiMsg>, i: u64, w: f32) {
+    let hit = a.index_hits[i]
+    let p = a.ink()
+    let name = display_name(hit.path)
+    let short = fit_path(mut v, a.shorten(hit.path), w - 185.0)
+    v.stack("hit-$i", ui.Box { w: .Fixed(w), h: .Fixed(54.0), style: fill(mut v, p.panel, 8.0) }) { mut v =>
+        hot_area(mut v, "open", 0.0, 0.0, w - 42.0, 54.0, p.panel, p.hover, .IndexReveal(i))
+        glyph(mut v, "icon", 13.0, 15.0, 24.0, if hit.dir { "folder" } else { "doc" }, 17.0, if hit.dir { p.accent } else { p.second })
+        caption(mut v, "name", 46.0, 5.0, w - 190.0, 23.0, name, 14.0, true, p.text, .Left)
+        caption(mut v, "path", 46.0, 27.0, w - 190.0, 20.0, short, 12.0, false, p.dim, .Left)
+        caption(mut v, "size", w - 150.0, 0.0, 96.0, 54.0, if hit.dir { "Folder" } else { format_size(hit.size) }, 13.0, true, p.second, .Right)
+        hot_area(mut v, "copy", w - 44.0, 12.0, 32.0, 30.0, p.panel, p.hover, .IndexCopy(i))
+        glyph(mut v, "copy-icon", w - 38.0, 19.0, 18.0, "doc.on.doc", 13.0, p.dim)
+    }
+}
+
+pub fn Bloodroot.index_page(a: Bloodroot, mut v: ui.View<UiMsg>) {
+    let p = a.ink()
+    let w = a.content_width()
+    let query_text = a.index_query.clone()
+    let status = index_drive_status(a)
+    v.col("index-page", ui.Box.fill()) { mut v =>
+        v.stack("index-head", ui.Box { h: .Fixed(HEADER) }) { mut v =>
+            a.heading(mut v, "Index search", "Search every indexed drive without walking folders", 330.0)
+            let online = a.index_connected
+            caption(mut v, "service", w - 318.0, 22.0, 280.0, 24.0, if online { "Index service running" } else { "Index service offline" }, 14.0, true, if online { p.safe } else { p.warn }, .Right)
+            let mode = if online { if a.index_elevated { "elevated · live USN updates" } else { "standard user · walk snapshots" } } else { "start it once, no process per search" }
+            caption(mut v, "mode", w - 318.0, 46.0, 280.0, 22.0, mode, 12.0, false, p.dim, .Right)
+        }
+        v.col("index-search", ui.Box { h: .Fixed(60.0), pad: ui.Insets { left: 28.0, right: 28.0, top: 7.0, bottom: 7.0 } }) { mut v =>
+            let style = v.style(ui.Style { font: font(16.0, false), bg: .Some(ui_rgb(p.control)), color: .Some(ui_rgb(p.text)),
+                radius: 9.0, border_w: 1.0, border: .Some(ui_rgb(if a.index_pending { p.accent } else { p.line })), pad: ui.Insets.xy(12.0, 11.0) })
+            v.field("query", "Search names, sizes, paths and content…", query_text, ui.FieldSpec { w: .Fixed(w - 56.0), h: .Fixed(44.0), style }, |move text| .IndexQuery(move text))
+        }
+        v.stack("index-syntax", ui.Box { h: .Fixed(26.0) }) { mut v =>
+            caption(mut v, "hint", 30.0, 0.0, w - 60.0, 24.0, "ext:rs · size:>10mb · type:file · path:foo · content:bar · /regex/i · -exclude · a | b", 12.0, false, p.dim, .Left)
+        }
+        v.stack("index-status", ui.Box { h: .Fixed(46.0) }) { mut v =>
+            caption(mut v, "drives", 30.0, 12.0, w - 250.0, 24.0, status, 12.5, false, if a.index_connected { p.second } else { p.warn }, .Left)
+            if !a.index_connected {
+                button(mut v, "start", w - 204.0, 3.0, 176.0, 34.0, "Start index service", .IndexStart, p, p.button)
+            } else {
+                button(mut v, "rebuild", w - 164.0, 3.0, 136.0, 34.0, "Rebuild index", .IndexRebuild, p, p.base)
+            }
+        }
+        let count = a.index_hits.len()
+        let line = if a.index_pending { "Searching…" }
+            else if !a.index_error.is_empty() { a.index_error.clone() }
+            else if query_text.trim().is_empty() { "Type a name or operator. Results come from the background index." }
+            else if count == 0 { "No matches" }
+            else {
+                let text = "${format_count(count)} ${if count == 1u64 { "result" } else { "results" }}  ·  ${a.index_took_ms} ms"
+                if a.index_scanned_content { text.push("  ·  read ${format_count(a.index_content_files)} files") }
+                if a.index_limited { text.push("  ·  refine the query for more") }
+                text
+            }
+        v.stack("index-count", ui.Box { h: .Fixed(30.0) }) { mut v =>
+            caption(mut v, "count", 31.0, 2.0, w - 62.0, 24.0, line, 12.5, true, if !a.index_error.is_empty() { p.warn } else { p.dim }, .Left)
+        }
+        v.col("index-results-area", ui.Box { h: .Fill, pad: ui.Insets { left: 28.0, right: 28.0, top: 2.0, bottom: 8.0 } }) { mut v =>
+            if count == 0 {
+                let title = if !a.index_connected { "Start the index service" } else if a.index_pending { "Searching indexed drives…" } else { "No results yet" }
+                let sub = if !a.index_connected { "One background process keeps the indexes fresh; this window talks to it locally." } else { "Try ext:rs, content:todo, size:>100mb, path:src, or a regular expression like /report.*2026/i." }
+                v.stack("index-empty", ui.Box.fill()) { mut v =>
+                    caption(mut v, "title", 0.0, 80.0, w - 56.0, 30.0, title, 20.0, true, p.text, .Center)
+                    caption(mut v, "sub", 0.0, 118.0, w - 56.0, 24.0, sub, 13.0, false, p.dim, .Center)
+                }
+            } else {
+                v.scroll("index-scroll", ui.Box.fill()) { mut v =>
+                    v.col("hits", ui.Box { gap: 4.0 }) { mut v =>
+                        for i in 0..count { a.index_row(mut v, i, w - 56.0) }
+                    }
+                }
+            }
+        }
+    }
+}

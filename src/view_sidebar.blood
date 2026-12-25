@@ -83,7 +83,7 @@ pub fn Bloodroot.volume_index(a: Bloodroot) -> u64 {
 
 priv const NAV_TOP: f32 = 90.0
 priv const NAV_ROW: f32 = 38.0
-priv const PLACES_TOP: f32 = 249.0
+priv const PLACES_TOP: f32 = 287.0
 
 pub fn Bloodroot.over_collector(a: Bloodroot, x: f32, y: f32) -> bool {
     x >= 10.0 && x < a.sidebar_width() - 10.0 && y >= NAV_TOP + 2.0 * NAV_ROW && y < NAV_TOP + 3.0 * NAV_ROW
@@ -170,6 +170,8 @@ pub fn Bloodroot.sidebar(a: Bloodroot, mut v: ui.View<UiMsg>) {
             page == .Findings, false, s.findings.len(), p)
         nav_item(mut v, "collector", NAV_TOP + 2.0 * NAV_ROW, w, "Collector", "tray", if ready { .Page(.Collector) } else { .Idle },
             page == .Collector || drop, false, s.collector.len(), p)
+        nav_item(mut v, "index", NAV_TOP + 3.0 * NAV_ROW, w, "Index search", "magnifyingglass", .Page(.Index),
+            page == .Index, false, 0, p)
         caption(mut v, "locations", 24.0, PLACES_TOP - 26.0, w - 40.0, 22.0, "LOCATIONS", 11.0, true, p.dim, .Left)
         nav_item(mut v, "disks", PLACES_TOP, w, "All disks", "externaldrive", .Disks, !active, false, 0, p)
         let is_home = ready && s.shown_path(s.focus) == a.home

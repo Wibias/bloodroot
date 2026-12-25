@@ -95,7 +95,12 @@ priv fn Bloodroot.keys(a: Bloodroot, mut v: ui.View<UiMsg>) {
     v.key(.Char('['), cmd, .Back)
     v.key(.Char(']'), cmd, .Forward)
     v.key(.Char('f'), cmd, .Panel(.Search))
+    v.key(.Char('f'), ui.Mods { cmd: true, shift: true }, .Page(.Index))
     v.key(.Char('/'), ui.Mods {}, .Panel(.Search))
+    if a.nav.page == .Index {
+        if a.results() { v.key(.Escape, ui.Mods {}, .Page(.Explore)) }
+        return
+    }
     v.key(.Up, cmd, .Up)
     if a.nav.page != .Explore {
         v.key(.Escape, ui.Mods {}, .Page(.Explore))
@@ -163,13 +168,15 @@ pub fn Bloodroot.draw_window(a: Bloodroot, mut v: ui.View<UiMsg>) {
             a.sidebar(mut v)
             v.col("main", ui.Box.fill()) { mut v =>
                 a.top_bar(mut v, a.content_width())
-                if a.session.root.is_empty() { a.start_page(mut v) }
+                if a.nav.page == .Index { a.index_page(mut v) }
+                else if a.session.root.is_empty() { a.start_page(mut v) }
                 else if !a.results() { a.scanning(mut v) }
                 else {
                     match a.nav.page {
                         .Explore => a.explorer(mut v)
                         .Findings => a.findings_page(mut v)
                         .Collector => a.collector(mut v)
+                        .Index => a.index_page(mut v)
                     }
                 }
             }

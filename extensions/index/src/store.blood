@@ -37,6 +37,10 @@ pub fn index_path(root: str) -> Option<str> needs { std.sys.Env } {
 
 pub fn save_index(idx: NtfsIndex) -> bool needs { std.sys.Env, std.sys.Fs } {
     let dir = index_dir() ?? return false
+    save_index_in(dir, idx)
+}
+
+pub fn save_index_in(dir: str, idx: NtfsIndex) -> bool needs { std.sys.Fs } {
     std.sys.Fs.make_dir_all(dir) ?? return false
     let out = std.bytes.Bytes.new()
     out.push_u32_le(INDEX_MAGIC)
@@ -71,6 +75,10 @@ pub fn save_index(idx: NtfsIndex) -> bool needs { std.sys.Env, std.sys.Fs } {
 pub fn load_index(root: str) -> Option<NtfsIndex> needs { std.sys.Env, std.sys.Fs } {
     let dir = index_dir() ?? return .None
     let path = join_rel(dir, index_file_name(root))
+    load_index_file(path)
+}
+
+pub fn load_index_file(path: str) -> Option<NtfsIndex> needs { std.sys.Fs } {
     if !(std.sys.Fs.exists(path) ?? false) { return .None }
     let data = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return .None }
     let bytes: [u8] = data.view_of()
@@ -114,8 +122,25 @@ pub fn load_index(root: str) -> Option<NtfsIndex> needs { std.sys.Env, std.sys.F
     let names: Vec<u8> = Vec.with_capacity(names_len)
     names.push_bytes(bytes[at..at + names_len])
     .Some(NtfsIndex {
-        root: if stored_root.is_empty() { root.clone() } else { stored_root },
+        root: stored_root,
         names, entries, journal_id, next_usn, built_at, files, dirs, links, bytes: total_bytes, source,
     })
+}
+
+pub fn load_all_indexes() -> Vec<NtfsIndex> needs { std.sys.Env, std.sys.Fs } {
+    let out: Vec<NtfsIndex> = []
+    let dir = index_dir() ?? return out
+    let entries = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return out }
+    for entry in entries {
+        if entry.kind != .File { continue }
+        let name = entry.name.clone()
+        if !std.text.lower(name).ends_with(".bri") { continue }
+        let loaded = load_index_file(join_rel(dir, name))
+        if loaded is .Some(idx) {
+            if !idx.root.is_empty() { out.push(idx) }
+        }
+    }
+    out.sort_by { a, b => a.root.cmp(b.root) }
+    out
 }
 
