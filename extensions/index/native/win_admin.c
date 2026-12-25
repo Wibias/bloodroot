@@ -1,0 +1,87 @@
+// native/win_admin.c - Windows elevation, drive and filesystem queries used
+// by the Index service and its installer.
+
+#include <windows.h>
+#include <shellapi.h>
+#include <stdint.h>
+#include <stdlib.h>
+
+int32_t bloodroot_admin_elevated(void) {
+    HANDLE token = NULL;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return 0;
+    TOKEN_ELEVATION elevation;
+    DWORD len = 0u;
+    BOOL ok = GetTokenInformation(token, TokenElevation, &elevation, (DWORD)sizeof(elevation), &len);
+    CloseHandle(token);
+    return (ok && elevation.TokenIsElevated != 0u) ? 1 : 0;
+}
+
+static wchar_t* bloodroot_wide(const uint16_t* text, size_t len) {
+    wchar_t* out = (wchar_t*)malloc((len + 1u) * sizeof(wchar_t));
+    if (!out) return NULL;
+    for (size_t i = 0u; i < len; i++) out[i] = (wchar_t)text[i];
+    out[len] = 0;
+    return out;
+}
+
+// Runs exe with params through the UAC "runas" verb, waits for it and
+// returns its exit code (>= 0) or -GetLastError() when launch/UAC failed.
+int32_t bloodroot_admin_runas(const uint16_t* exe, size_t exe_len, const uint16_t* params, size_t params_len) {
+    wchar_t* wexe = bloodroot_wide(exe, exe_len);
+    wchar_t* wparams = bloodroot_wide(params, params_len);
+    if (!wexe || !wparams) { free(wexe); free(wparams); return -(int32_t)ERROR_NOT_ENOUGH_MEMORY; }
+    SHELLEXECUTEINFOW sei;
+    for (size_t i = 0u; i < sizeof(sei); i++) ((uint8_t*)&sei)[i] = 0u;
+    sei.cbSize = (DWORD)sizeof(sei);
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+    sei.lpVerb = L"runas";
+    sei.lpFile = wexe;
+    sei.lpParameters = params_len > 0u ? wparams : NULL;
+    sei.nShow = SW_SHOWNORMAL;
+    int32_t result = 0;
+    if (!ShellExecuteExW(&sei)) {
+        DWORD err = GetLastError();
+        result = -(int32_t)(err ? err : 1u);
+    } else if (sei.hProcess != NULL) {
+        WaitForSingleObject(sei.hProcess, INFINITE);
+        DWORD code = 1u;
+        if (GetExitCodeProcess(sei.hProcess, &code)) result = (int32_t)code;
+        else result = -(int32_t)GetLastError();
+        CloseHandle(sei.hProcess);
+    }
+    free(wexe);
+    free(wparams);
+    return result;
+}
+
+int32_t bloodroot_drive_type(const uint16_t* path, size_t len) {
+    wchar_t* wpath = bloodroot_wide(path, len);
+    if (!wpath) return 0;
+    int32_t kind = (int32_t)GetDriveTypeW(wpath);
+    free(wpath);
+    return kind;
+}
+
+// Writes the UTF-8 filesystem name (for example "NTFS") into out.
+// Returns the byte length, or -1 when the volume cannot be queried.
+int32_t bloodroot_volume_fs(const uint16_t* path, size_t len, uint8_t* out, size_t cap) {
+    wchar_t* wpath = bloodroot_wide(path, len);
+    if (!wpath) return -1;
+    wchar_t name[64];
+    BOOL ok = GetVolumeInformationW(wpath, NULL, 0u, NULL, NULL, NULL, name, 64u);
+    free(wpath);
+    if (!ok || cap == 0u) return -1;
+    int n = WideCharToMultiByte(CP_UTF8, 0, name, -1, (char*)out, (int)cap, NULL, NULL);
+    if (n <= 0) return -1;
+    return n - 1;
+}
+
+// Writes the full UTF-8 path of this executable into out.
+// Returns the byte length, or -1 when the path cannot be read.
+int32_t bloodroot_admin_exe(uint8_t* out, size_t cap) {
+    wchar_t path[32768];
+    DWORD n = GetModuleFileNameW(NULL, path, 32768u);
+    if (n == 0u || n >= 32768u || cap == 0u) return -1;
+    int len = WideCharToMultiByte(CP_UTF8, 0, path, (int)n, (char*)out, (int)cap, NULL, NULL);
+    return len > 0 ? len : -1;
+}

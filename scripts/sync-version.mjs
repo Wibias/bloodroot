@@ -20,6 +20,7 @@ const updates = new Map();
 update("package.blood", /^(\s*version: )"[^"]+"/m, `$1"${version}"`);
 update("extensions/index/package.blood", /^(\s*version: )"[^"]+"/m, `$1"${version}"`);
 update("src/version.blood", /^(pub const BLOODROOT_VERSION: str = )"[^"]+"/m, `$1"${version}"`);
+update("extensions/index/src/ipc_proto.blood", /^(pub const SERVICE_VERSION: str = )"[^"]+"/m, `$1"${version}"`);
 
 for (const [file, text] of updates) {
   if (text === read(file)) continue;

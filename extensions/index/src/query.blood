@@ -1,0 +1,1502 @@
+namespace bloodroot_index
+
+// Query language for bloodroot-index: parses field filters, globs, and a small
+// bounded regex engine into a compact tree evaluated with three-valued logic.
+// Content leaves are Unknown while content is unavailable so metadata-only
+// prefiltering (may_match) never drops a possible content match.
+
+pub struct SearchMeta {
+    pub name: str,
+    pub path: str,
+    pub size: u64,
+    pub is_dir: bool,
+    pub drive: str,
+}
+
+priv const QN_LEAF: u8 = 1u8
+priv const QN_AND: u8 = 2u8
+priv const QN_OR: u8 = 3u8
+priv const QN_NOT: u8 = 4u8
+
+priv const QF_NAME: u8 = 0u8
+priv const QF_PATH: u8 = 1u8
+priv const QF_EXT: u8 = 2u8
+priv const QF_TYPE: u8 = 3u8
+priv const QF_DRIVE: u8 = 4u8
+priv const QF_SIZE: u8 = 5u8
+priv const QF_CONTENT: u8 = 6u8
+
+priv const QM_PLAIN: u8 = 0u8
+priv const QM_GLOB: u8 = 1u8
+priv const QM_REGEX: u8 = 2u8
+priv const QM_TYPE: u8 = 3u8
+priv const QM_DRIVE: u8 = 4u8
+priv const QM_SIZE: u8 = 5u8
+
+priv const QOP_EQ: u8 = 0u8
+priv const QOP_GT: u8 = 1u8
+priv const QOP_GE: u8 = 2u8
+priv const QOP_LT: u8 = 3u8
+priv const QOP_LE: u8 = 4u8
+
+priv const TV_FALSE: u8 = 0u8
+priv const TV_UNKNOWN: u8 = 1u8
+priv const TV_TRUE: u8 = 2u8
+
+@derive(Copy)
+priv struct QNode {
+    kind: u8,
+    left: u64,
+    right: u64,
+    leaf: u64,
+}
+
+@derive(Copy)
+priv struct QLeaf {
+    field: u8,
+    mode: u8,
+    op: u8,
+    text: u64,
+    regex: u64,
+    size: u64,
+    type_dir: bool,
+}
+
+// Regex VM instructions and character classes live in Query-owned arenas to
+// avoid recursive inline types in Blood.
+priv const RE_NONE: u64 = 0xFFFFFFFFFFFFFFFFu64
+priv const RE_INF: u64 = 0xFFFFFFFFFFFFFFFFu64
+priv const RE_MAX_INSTS: u64 = 50000u64
+priv const RE_STEP_BUDGET: u64 = 100000u64
+
+priv const RE_LIT: u8 = 1u8
+priv const RE_ANY: u8 = 2u8
+priv const RE_CLASS: u8 = 3u8
+priv const RE_BOL: u8 = 4u8
+priv const RE_EOL: u8 = 5u8
+priv const RE_CONCAT: u8 = 6u8
+priv const RE_ALT: u8 = 7u8
+priv const RE_REPEAT: u8 = 8u8
+priv const RE_EMPTY: u8 = 9u8
+
+priv const RE_OP_CHAR: u8 = 1u8
+priv const RE_OP_ANY: u8 = 2u8
+priv const RE_OP_CLASS: u8 = 3u8
+priv const RE_OP_BOL: u8 = 4u8
+priv const RE_OP_EOL: u8 = 5u8
+priv const RE_OP_SPLIT: u8 = 6u8
+priv const RE_OP_JUMP: u8 = 7u8
+priv const RE_OP_MATCH: u8 = 8u8
+
+@derive(Copy)
+priv struct ReInst {
+    op: u8,
+    a: u64,
+    b: u64,
+}
+
+priv struct ReClass {
+    negated: bool,
+    lo: Vec<u8>,
+    hi: Vec<u8>,
+}
+
+priv struct Regex {
+    insts: Vec<ReInst> = [],
+    classes: Vec<ReClass> = [],
+}
+
+@derive(Copy)
+priv struct ReNode {
+    kind: u8,
+    a: u64,
+    b: u64,
+    min: u64,
+    max: u64,
+    ch: u8,
+    class_id: u64,
+}
+
+priv struct ReParser {
+    pat: str,
+    at: u64 = 0u64,
+    nodes: Vec<ReNode> = [],
+    classes: Vec<ReClass> = [],
+    error: str = "",
+    failed: bool = false,
+    depth: u64 = 0u64,
+}
+
+@derive(Copy)
+priv struct SizeSpec {
+    op: u8,
+    value: u64,
+}
+
+priv struct QParser {
+    src: str,
+    at: u64 = 0u64,
+    nodes: Vec<QNode> = [],
+    leaves: Vec<QLeaf> = [],
+    texts: Vec<str> = [],
+    regexes: Vec<Regex> = [],
+    uses_path: bool = false,
+    uses_content: bool = false,
+    failed: bool = false,
+    error: str = "",
+    depth: u64 = 0u64,
+}
+
+pub struct Query {
+    nodes: Vec<QNode> = [],
+    leaves: Vec<QLeaf> = [],
+    texts: Vec<str> = [],
+    regexes: Vec<Regex> = [],
+    root: u64 = 0u64,
+    has_path: bool = false,
+    has_content: bool = false,
+}
+
+// ----- shared byte helpers -----
+
+priv fn fold_byte(c: u8) -> u8 {
+    if c >= 'A' && c <= 'Z' { c + 32u8 } else { c }
+}
+
+priv fn upper_byte(c: u8) -> u8 {
+    if c >= 'a' && c <= 'z' { c - 32u8 } else { c }
+}
+
+priv fn bytes_contains_folded(hay: [u8], needle: str) -> bool {
+    if needle.len() == 0u64 { return true }
+    if needle.len() > hay.len { return false }
+    let limit = hay.len - needle.len()
+    let i: u64 = 0u64
+    while i <= limit {
+        let j: u64 = 0u64
+        while j < needle.len() {
+            if fold_byte(hay[i + j]) != fold_byte(needle.byte(j)) { break }
+            j += 1u64
+        }
+        if j == needle.len() { return true }
+        i += 1u64
+    }
+    false
+}
+
+// Anchored whole-value glob: * any run, ? one byte, backslash escapes next.
+priv fn glob_match(pattern: str, hay: [u8]) -> bool {
+    let pi: u64 = 0u64
+    let hi: u64 = 0u64
+    let star_pi: u64 = RE_NONE
+    let star_hi: u64 = 0u64
+    let plen = pattern.len()
+    let hlen = hay.len
+    while hi < hlen {
+        let matched = false
+        if pi < plen {
+            let pc = pattern.byte(pi)
+            if pc == '*' {
+                star_pi = pi + 1u64
+                star_hi = hi
+                pi += 1u64
+                continue
+            }
+            if pc == '?' {
+                pi += 1u64
+                hi += 1u64
+                continue
+            }
+            if pc == '\\' {
+                if pi + 1u64 < plen {
+                    if fold_byte(pattern.byte(pi + 1u64)) == fold_byte(hay[hi]) {
+                        pi += 2u64
+                        hi += 1u64
+                        matched = true
+                    }
+                } else if hay[hi] == '\\' {
+                    pi += 1u64
+                    hi += 1u64
+                    matched = true
+                }
+            } else if fold_byte(pc) == fold_byte(hay[hi]) {
+                pi += 1u64
+                hi += 1u64
+                matched = true
+            }
+        }
+        if matched { continue }
+        if star_pi != RE_NONE {
+            star_hi += 1u64
+            hi = star_hi
+            pi = star_pi
+            continue
+        }
+        return false
+    }
+    while pi < plen && pattern.byte(pi) == '*' { pi += 1u64 }
+    pi == plen
+}
+
+priv fn drive_key(s: str) -> str {
+    let low = std.text.lower(s)
+    if low.ends_with(":") { return low[0u64..low.len() - 1u64].clone() }
+    low
+}
+
+priv fn extension_of(name: str) -> str {
+    if name.len() == 0u64 { return "" }
+    let i = name.len()
+    while i > 0u64 {
+        i -= 1u64
+        if name.byte(i) == '.' {
+            if i + 1u64 >= name.len() { return "" }
+            return std.text.lower(name[i + 1u64..name.len()])
+        }
+    }
+    ""
+}
+
+// ----- regex parser, compiler and matcher -----
+
+priv fn re_node(kind: u8) -> ReNode {
+    ReNode {
+        kind, a: RE_NONE, b: RE_NONE, min: 0u64, max: 0u64, ch: 0u8, class_id: 0u64,
+    }
+}
+
+priv fn re_add(mut p: ReParser, node: ReNode) -> u64 {
+    let ix = p.nodes.len()
+    p.nodes.push(node)
+    ix
+}
+
+priv fn re_fail(mut p: ReParser, msg: str) -> u64 {
+    if !p.failed {
+        p.failed = true
+        p.error = msg.clone()
+    }
+    RE_NONE
+}
+
+priv fn re_new_class(mut p: ReParser, negated: bool) -> u64 {
+    let cid = p.classes.len()
+    p.classes.push(ReClass { negated, lo: [], hi: [] })
+    cid
+}
+
+priv fn re_class_range(mut p: ReParser, cid: u64, lo: u8, hi: u8) {
+    p.classes[cid].lo.push(lo)
+    p.classes[cid].hi.push(hi)
+}
+
+priv fn re_add_ranges(mut p: ReParser, cid: u64, code: u8) {
+    if code == 0u8 {
+        re_class_range(mut p, cid, '0', '9')
+    } else if code == 1u8 {
+        re_class_range(mut p, cid, 'a', 'z')
+        re_class_range(mut p, cid, 'A', 'Z')
+        re_class_range(mut p, cid, '0', '9')
+        re_class_range(mut p, cid, '_', '_')
+    } else if code == 2u8 {
+        re_class_range(mut p, cid, ' ', ' ')
+        re_class_range(mut p, cid, '\t', '\t')
+        re_class_range(mut p, cid, '\n', '\n')
+        re_class_range(mut p, cid, '\r', '\r')
+        re_class_range(mut p, cid, 11u8, 11u8)
+        re_class_range(mut p, cid, 12u8, 12u8)
+    } else if code == 3u8 {
+        re_class_range(mut p, cid, 0u8, 47u8)
+        re_class_range(mut p, cid, 58u8, 255u8)
+    } else if code == 4u8 {
+        re_class_range(mut p, cid, 0u8, 47u8)
+        re_class_range(mut p, cid, 58u8, 64u8)
+        re_class_range(mut p, cid, 91u8, 94u8)
+        re_class_range(mut p, cid, 96u8, 96u8)
+        re_class_range(mut p, cid, 123u8, 255u8)
+    } else {
+        re_class_range(mut p, cid, 0u8, 8u8)
+        re_class_range(mut p, cid, 11u8, 12u8)
+        re_class_range(mut p, cid, 14u8, 31u8)
+        re_class_range(mut p, cid, 33u8, 255u8)
+    }
+}
+
+priv fn re_preset_class(mut p: ReParser, code: u8, negated: bool) -> u64 {
+    let cid = re_new_class(mut p, negated)
+    re_add_ranges(mut p, cid, code)
+    let n = re_node(RE_CLASS)
+    n.class_id = cid
+    re_add(mut p, n)
+}
+
+priv fn re_escape_char(e: u8) -> u8 {
+    if e == 'n' { 10u8 } else if e == 'r' { 13u8 } else if e == 't' { 9u8 } else { e }
+}
+
+priv fn re_parse_escape(mut p: ReParser) -> u64 {
+    if p.at >= p.pat.len() { return re_fail(mut p, "trailing backslash in regex") }
+    let e = p.pat.byte(p.at)
+    p.at += 1u64
+    if e == 'd' { return re_preset_class(mut p, 0u8, false) }
+    if e == 'D' { return re_preset_class(mut p, 3u8, false) }
+    if e == 'w' { return re_preset_class(mut p, 1u8, false) }
+    if e == 'W' { return re_preset_class(mut p, 4u8, false) }
+    if e == 's' { return re_preset_class(mut p, 2u8, false) }
+    if e == 'S' { return re_preset_class(mut p, 5u8, false) }
+    let n = re_node(RE_LIT)
+    n.ch = re_escape_char(e)
+    re_add(mut p, n)
+}
+
+priv fn re_parse_class(mut p: ReParser) -> u64 {
+    let negated = false
+    if p.at < p.pat.len() && p.pat.byte(p.at) == '^' {
+        negated = true
+        p.at += 1u64
+    }
+    let cid = re_new_class(mut p, negated)
+    let count: u64 = 0u64
+    let closed: bool = false
+    while p.at < p.pat.len() {
+        let c = p.pat.byte(p.at)
+        if c == ']' {
+            if count == 0u64 { return re_fail(mut p, "empty character class") }
+            p.at += 1u64
+            closed = true
+            break
+        }
+        let is_literal = false
+        let literal: u8 = 0u8
+        if c == '\\' {
+            p.at += 1u64
+            if p.at >= p.pat.len() { return re_fail(mut p, "trailing backslash in regex") }
+            let e = p.pat.byte(p.at)
+            p.at += 1u64
+            if e == 'd' {
+                re_add_ranges(mut p, cid, 0u8)
+                count += 1u64
+            } else if e == 'D' {
+                re_add_ranges(mut p, cid, 3u8)
+                count += 1u64
+            } else if e == 'w' {
+                re_add_ranges(mut p, cid, 1u8)
+                count += 1u64
+            } else if e == 'W' {
+                re_add_ranges(mut p, cid, 4u8)
+                count += 1u64
+            } else if e == 's' {
+                re_add_ranges(mut p, cid, 2u8)
+                count += 1u64
+            } else if e == 'S' {
+                re_add_ranges(mut p, cid, 5u8)
+                count += 1u64
+            } else {
+                literal = re_escape_char(e)
+                is_literal = true
+            }
+        } else {
+            literal = c
+            is_literal = true
+            p.at += 1u64
+        }
+        if is_literal {
+            let has_range = p.at + 1u64 < p.pat.len() && p.pat.byte(p.at) == '-' && p.pat.byte(p.at + 1u64) != ']'
+            if has_range {
+                p.at += 1u64
+                let hc = p.pat.byte(p.at)
+                let hi: u8 = 0u8
+                if hc == '\\' {
+                    p.at += 1u64
+                    if p.at >= p.pat.len() { return re_fail(mut p, "trailing backslash in regex") }
+                    let he = p.pat.byte(p.at)
+                    p.at += 1u64
+                    if he == 'd' || he == 'D' || he == 'w' || he == 'W' || he == 's' || he == 'S' {
+                        return re_fail(mut p, "invalid range endpoint in character class")
+                    }
+                    hi = re_escape_char(he)
+                } else {
+                    hi = hc
+                    p.at += 1u64
+                }
+                if hi < literal { return re_fail(mut p, "character range is reversed") }
+                re_class_range(mut p, cid, literal, hi)
+            } else {
+                re_class_range(mut p, cid, literal, literal)
+            }
+            count += 1u64
+        }
+    }
+    if !closed { return re_fail(mut p, "unclosed character class") }
+    let n = re_node(RE_CLASS)
+    n.class_id = cid
+    re_add(mut p, n)
+}
+
+priv fn re_parse_atom(mut p: ReParser) -> u64 {
+    if p.failed { return RE_NONE }
+    if p.at >= p.pat.len() { return re_fail(mut p, "unexpected end of regex") }
+    let c = p.pat.byte(p.at)
+    p.at += 1u64
+    if c == '.' {
+        return re_add(mut p, re_node(RE_ANY))
+    }
+    if c == '^' {
+        return re_add(mut p, re_node(RE_BOL))
+    }
+    if c == '$' {
+        return re_add(mut p, re_node(RE_EOL))
+    }
+    if c == '(' {
+        if p.depth >= 64u64 { return re_fail(mut p, "regex nesting too deep") }
+        p.depth += 1u64
+        let inner = re_parse_alt(mut p)
+        p.depth -= 1u64
+        if p.failed { return RE_NONE }
+        if p.at >= p.pat.len() || p.pat.byte(p.at) != ')' {
+            return re_fail(mut p, "unclosed group in regex")
+        }
+        p.at += 1u64
+        return inner
+    }
+    if c == '[' {
+        return re_parse_class(mut p)
+    }
+    if c == '\\' {
+        return re_parse_escape(mut p)
+    }
+    if c == '*' || c == '+' || c == '?' || c == '{' {
+        return re_fail(mut p, "quantifier without a target")
+    }
+    if c == ')' {
+        return re_fail(mut p, "unmatched ')' in regex")
+    }
+    let n = re_node(RE_LIT)
+    n.ch = c
+    re_add(mut p, n)
+}
+
+priv fn re_read_number(mut p: ReParser) -> u64 {
+    let start = p.at
+    let n: u64 = 0u64
+    while p.at < p.pat.len() {
+        let c = p.pat.byte(p.at)
+        if c < '0' || c > '9' { break }
+        let m = n.checked_mul(10u64) ?? return re_fail(mut p, "quantifier number is too large")
+        let a = m.checked_add((c - '0').to_u64()) ?? return re_fail(mut p, "quantifier number is too large")
+        n = a
+        p.at += 1u64
+    }
+    if p.at == start { return re_fail(mut p, "expected a number in quantifier") }
+    n
+}
+
+priv fn re_parse_quantified(mut p: ReParser) -> u64 {
+    let node = re_parse_atom(mut p)
+    if p.failed { return RE_NONE }
+    if p.at >= p.pat.len() { return node }
+    let c = p.pat.byte(p.at)
+    if c == '*' || c == '+' || c == '?' {
+        p.at += 1u64
+        let n = re_node(RE_REPEAT)
+        n.a = node
+        if c == '*' {
+            n.min = 0u64
+            n.max = RE_INF
+        } else if c == '+' {
+            n.min = 1u64
+            n.max = RE_INF
+        } else {
+            n.min = 0u64
+            n.max = 1u64
+        }
+        return re_add(mut p, n)
+    }
+    if c != '{' { return node }
+    p.at += 1u64
+    let lo = re_read_number(mut p)
+    if p.failed { return RE_NONE }
+    let hi: u64 = lo
+    if p.at >= p.pat.len() { return re_fail(mut p, "unclosed quantifier") }
+    let sep = p.pat.byte(p.at)
+    if sep == '}' {
+        p.at += 1u64
+    } else if sep == ',' {
+        p.at += 1u64
+        if p.at >= p.pat.len() { return re_fail(mut p, "unclosed quantifier") }
+        if p.pat.byte(p.at) == '}' {
+            hi = RE_INF
+            p.at += 1u64
+        } else {
+            let upper = re_read_number(mut p)
+            if p.failed { return RE_NONE }
+            if p.at >= p.pat.len() || p.pat.byte(p.at) != '}' {
+                return re_fail(mut p, "unclosed quantifier")
+            }
+            p.at += 1u64
+            if upper < lo { return re_fail(mut p, "quantifier range is reversed") }
+            hi = upper
+        }
+    } else {
+        return re_fail(mut p, "invalid quantifier")
+    }
+    let n = re_node(RE_REPEAT)
+    n.a = node
+    n.min = lo
+    n.max = hi
+    re_add(mut p, n)
+}
+
+priv fn re_parse_concat(mut p: ReParser) -> u64 {
+    let first: u64 = RE_NONE
+    loop {
+        if p.failed { return RE_NONE }
+        if p.at >= p.pat.len() { break }
+        let c = p.pat.byte(p.at)
+        if c == '|' || c == ')' { break }
+        let piece = re_parse_quantified(mut p)
+        if p.failed { return RE_NONE }
+        if first == RE_NONE {
+            first = piece
+        } else {
+            let n = re_node(RE_CONCAT)
+            n.a = first
+            n.b = piece
+            first = re_add(mut p, n)
+        }
+    }
+    if first == RE_NONE { return re_add(mut p, re_node(RE_EMPTY)) }
+    first
+}
+
+priv fn re_parse_alt(mut p: ReParser) -> u64 {
+    if p.failed { return RE_NONE }
+    let left = re_parse_concat(mut p)
+    if p.failed { return RE_NONE }
+    while p.at < p.pat.len() && p.pat.byte(p.at) == '|' {
+        p.at += 1u64
+        let right = re_parse_concat(mut p)
+        if p.failed { return RE_NONE }
+        let n = re_node(RE_ALT)
+        n.a = left
+        n.b = right
+        left = re_add(mut p, n)
+    }
+    left
+}
+
+priv fn re_patch(mut insts: Vec<ReInst>, at: u64, a: u64, b: u64) {
+    let op = insts[at].op
+    insts[at] = ReInst { op, a, b }
+}
+
+priv fn re_emit_star(mut p: ReParser, child_ix: u64, mut insts: Vec<ReInst>) {
+    let child = p.nodes[child_ix]
+    if child.kind == RE_EMPTY { return }
+    let loop_pc = insts.len()
+    insts.push(ReInst { op: RE_OP_SPLIT, a: 0u64, b: 0u64 })
+    let body_start = insts.len()
+    re_emit(mut p, child_ix, mut insts)
+    if p.failed { return }
+    if insts.len() == body_start {
+        let end = insts.len()
+        insts[loop_pc] = ReInst { op: RE_OP_JUMP, a: end, b: 0u64 }
+        return
+    }
+    if insts.len() > RE_MAX_INSTS {
+        let _ = re_fail(mut p, "regex is too complex")
+        return
+    }
+    insts.push(ReInst { op: RE_OP_JUMP, a: loop_pc, b: 0u64 })
+    let end = insts.len()
+    re_patch(mut insts, loop_pc, body_start, end)
+}
+
+priv fn re_emit_repeat(mut p: ReParser, n: ReNode, mut insts: Vec<ReInst>) {
+    if p.failed { return }
+    let child = p.nodes[n.a]
+    if child.kind == RE_EMPTY { return }
+    let req: u64 = 0u64
+    while req < n.min {
+        re_emit(mut p, n.a, mut insts)
+        if p.failed { return }
+        if insts.len() > RE_MAX_INSTS {
+            let _ = re_fail(mut p, "regex is too complex")
+            return
+        }
+        req += 1u64
+    }
+    if n.max == RE_INF {
+        re_emit_star(mut p, n.a, mut insts)
+        return
+    }
+    if n.max <= n.min { return }
+    let extra = n.max - n.min
+    let splits: Vec<u64> = []
+    let k: u64 = 0u64
+    while k < extra {
+        let sp = insts.len()
+        insts.push(ReInst { op: RE_OP_SPLIT, a: 0u64, b: 0u64 })
+        let before = insts.len()
+        re_emit(mut p, n.a, mut insts)
+        if p.failed { return }
+        if insts.len() == before {
+            splits.push(sp)
+            break
+        }
+        splits.push(sp)
+        if insts.len() > RE_MAX_INSTS {
+            let _ = re_fail(mut p, "regex is too complex")
+            return
+        }
+        k += 1u64
+    }
+    let end = insts.len()
+    let si: u64 = 0u64
+    while si < splits.len() {
+        let sp = splits[si]
+        re_patch(mut insts, sp, sp + 1u64, end)
+        si += 1u64
+    }
+}
+
+priv fn re_emit(mut p: ReParser, node_ix: u64, mut insts: Vec<ReInst>) {
+    if p.failed { return }
+    if node_ix >= p.nodes.len() { return }
+    if insts.len() > RE_MAX_INSTS {
+        let _ = re_fail(mut p, "regex is too complex")
+        return
+    }
+    let n = p.nodes[node_ix]
+    if n.kind == RE_LIT {
+        insts.push(ReInst { op: RE_OP_CHAR, a: n.ch.to_u64(), b: 0u64 })
+        return
+    }
+    if n.kind == RE_ANY {
+        insts.push(ReInst { op: RE_OP_ANY, a: 0u64, b: 0u64 })
+        return
+    }
+    if n.kind == RE_CLASS {
+        insts.push(ReInst { op: RE_OP_CLASS, a: n.class_id, b: 0u64 })
+        return
+    }
+    if n.kind == RE_BOL {
+        insts.push(ReInst { op: RE_OP_BOL, a: 0u64, b: 0u64 })
+        return
+    }
+    if n.kind == RE_EOL {
+        insts.push(ReInst { op: RE_OP_EOL, a: 0u64, b: 0u64 })
+        return
+    }
+    if n.kind == RE_EMPTY { return }
+    if n.kind == RE_CONCAT {
+        re_emit(mut p, n.a, mut insts)
+        if p.failed { return }
+        re_emit(mut p, n.b, mut insts)
+        return
+    }
+    if n.kind == RE_ALT {
+        let split_pc = insts.len()
+        insts.push(ReInst { op: RE_OP_SPLIT, a: 0u64, b: 0u64 })
+        let a_start = insts.len()
+        re_emit(mut p, n.a, mut insts)
+        if p.failed { return }
+        let jump_pc = insts.len()
+        insts.push(ReInst { op: RE_OP_JUMP, a: 0u64, b: 0u64 })
+        let b_start = insts.len()
+        re_emit(mut p, n.b, mut insts)
+        if p.failed { return }
+        let end = insts.len()
+        re_patch(mut insts, split_pc, a_start, b_start)
+        re_patch(mut insts, jump_pc, end, 0u64)
+        return
+    }
+    if n.kind == RE_REPEAT {
+        re_emit_repeat(mut p, n, mut insts)
+    }
+}
+
+priv fn re_compile(pattern: str) -> Result<Regex, str> {
+    if pattern.len() > 256u64 { return .Err("regex pattern exceeds 256 bytes") }
+    let p = ReParser { pat: pattern.clone() }
+    let root = re_parse_alt(mut p)
+    if !p.failed && p.at < p.pat.len() {
+        if p.pat.byte(p.at) == ')' {
+            let _ = re_fail(mut p, "unmatched ')' in regex")
+        } else {
+            let _ = re_fail(mut p, "unexpected trailing regex input")
+        }
+    }
+    if p.failed { return .Err(p.error.clone()) }
+    let insts: Vec<ReInst> = []
+    re_emit(mut p, root, mut insts)
+    if p.failed { return .Err(p.error.clone()) }
+    insts.push(ReInst { op: RE_OP_MATCH, a: 0u64, b: 0u64 })
+    .Ok(Regex { insts, classes: p.classes })
+}
+
+priv fn re_class_match(re: Regex, cid: u64, ch: u8) -> bool {
+    if cid >= re.classes.len() { return false }
+    let n = re.classes[cid].lo.len()
+    let lowered = fold_byte(ch)
+    let uppered = upper_byte(ch)
+    let found: bool = false
+    let i: u64 = 0u64
+    while i < n {
+        let lo = re.classes[cid].lo[i]
+        let hi = re.classes[cid].hi[i]
+        if (ch >= lo && ch <= hi) || (lowered >= lo && lowered <= hi) || (uppered >= lo && uppered <= hi) {
+            found = true
+            break
+        }
+        i += 1u64
+    }
+    if re.classes[cid].negated { !found } else { found }
+}
+
+// Returns 0 for no match, 1 for a match, and 2 when the step budget runs out.
+priv fn re_attempt(re: Regex, hay: [u8], start: u64, mut pcs: Vec<u64>, mut poss: Vec<u64>) -> u8 {
+    let insts: [ReInst] = re.insts.view_of()
+    let n = insts.len()
+    if n == 0u64 { return 0u8 }
+    pcs.clear()
+    poss.clear()
+    let hlen = hay.len
+    let pc: u64 = 0u64
+    let pos: u64 = start
+    let steps: u64 = 0u64
+    let result: u8 = 0u8
+    loop {
+        if steps >= RE_STEP_BUDGET {
+            result = 2u8
+            break
+        }
+        steps += 1u64
+        if pc >= n {
+            if pcs.is_empty() {
+                result = 0u8
+                break
+            }
+            pc = pcs.pop() ?? 0u64
+            pos = poss.pop() ?? 0u64
+            continue
+        }
+        let inst = insts[pc]
+        let op = inst.op
+        if op == RE_OP_MATCH {
+            result = 1u8
+            break
+        }
+        if op == RE_OP_SPLIT {
+            pcs.push(inst.b)
+            poss.push(pos)
+            pc = inst.a
+            continue
+        }
+        if op == RE_OP_JUMP {
+            pc = inst.a
+            continue
+        }
+        let ok: bool = false
+        if op == RE_OP_CHAR {
+            if pos < hlen && fold_byte(hay[pos]) == fold_byte(inst.a.to_u8()) {
+                pos += 1u64
+                pc += 1u64
+                ok = true
+            }
+        } else if op == RE_OP_ANY {
+            if pos < hlen {
+                pos += 1u64
+                pc += 1u64
+                ok = true
+            }
+        } else if op == RE_OP_CLASS {
+            if pos < hlen && re_class_match(re, inst.a, hay[pos]) {
+                pos += 1u64
+                pc += 1u64
+                ok = true
+            }
+        } else if op == RE_OP_BOL {
+            if pos == 0u64 {
+                pc += 1u64
+                ok = true
+            }
+        } else if op == RE_OP_EOL {
+            if pos == hlen {
+                pc += 1u64
+                ok = true
+            }
+        }
+        if ok { continue }
+        if pcs.is_empty() {
+            result = 0u8
+            break
+        }
+        pc = pcs.pop() ?? 0u64
+        pos = poss.pop() ?? 0u64
+    }
+    result
+}
+
+priv fn regex_matches_bytes(re: Regex, hay: [u8]) -> bool {
+    let pcs: Vec<u64> = []
+    let poss: Vec<u64> = []
+    let hlen = hay.len
+    let start: u64 = 0u64
+    while start <= hlen {
+        let r = re_attempt(re, hay, start, mut pcs, mut poss)
+        if r == 2u8 { return false }
+        if r == 1u8 { return true }
+        start += 1u64
+    }
+    false
+}
+
+// ----- query parser -----
+
+priv fn qp_is_space(c: u8) -> bool {
+    c == ' ' || c == '\t' || c == '\r' || c == '\n'
+}
+
+priv fn qp_skip_ws(mut p: QParser) {
+    while p.at < p.src.len() && qp_is_space(p.src.byte(p.at)) { p.at += 1u64 }
+}
+
+priv fn qp_eof(p: QParser) -> bool { p.at >= p.src.len() }
+
+priv fn q_fail(mut p: QParser, msg: str) {
+    if !p.failed {
+        p.failed = true
+        p.error = msg.clone()
+    }
+}
+
+priv fn q_add_node(mut p: QParser, node: QNode) -> u64 {
+    let ix = p.nodes.len()
+    p.nodes.push(node)
+    ix
+}
+
+priv fn q_add_text(mut p: QParser, s: str) -> u64 {
+    let ix = p.texts.len()
+    p.texts.push(s.clone())
+    ix
+}
+
+priv fn q_leaf(field: u8, mode: u8) -> QLeaf {
+    QLeaf { field, mode, op: 0u8, text: 0u64, regex: 0u64, size: 0u64, type_dir: false }
+}
+
+priv fn q_add_leaf(mut p: QParser, leaf: QLeaf) -> u64 {
+    if leaf.field == QF_PATH { p.uses_path = true }
+    if leaf.field == QF_CONTENT { p.uses_content = true }
+    let li = p.leaves.len()
+    p.leaves.push(leaf)
+    let ni = p.nodes.len()
+    p.nodes.push(QNode { kind: QN_LEAF, left: 0u64, right: 0u64, leaf: li })
+    ni
+}
+
+priv fn qp_has_wildcard(s: str) -> bool {
+    let i: u64 = 0u64
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '*' || c == '?' { return true }
+        i += 1u64
+    }
+    false
+}
+
+priv fn q_field_prefix(p: QParser) -> i32 {
+    let i = p.at
+    while i < p.src.len() {
+        let c = p.src.byte(i)
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
+            i += 1u64
+        } else {
+            break
+        }
+    }
+    if i == p.at || i >= p.src.len() || p.src.byte(i) != ':' { return -1i32 }
+    let name = std.text.lower(p.src[p.at..i])
+    if name == "name" { 0i32 }
+    else if name == "path" { 1i32 }
+    else if name == "ext" { 2i32 }
+    else if name == "type" { 3i32 }
+    else if name == "drive" { 4i32 }
+    else if name == "size" { 5i32 }
+    else if name == "content" { 6i32 }
+    else { -1i32 }
+}
+
+priv fn q_read_bare(mut p: QParser) -> str {
+    let start = p.at
+    while p.at < p.src.len() {
+        let c = p.src.byte(p.at)
+        if qp_is_space(c) || c == '(' || c == ')' || c == '|' { break }
+        p.at += 1u64
+    }
+    p.src[start..p.at].clone()
+}
+
+priv fn q_parse_quoted(mut p: QParser) -> str {
+    // p.at is the opening quote
+    p.at += 1u64
+    let out = ""
+    let closed = false
+    while p.at < p.src.len() {
+        let c = p.src.byte(p.at)
+        if c == '"' {
+            p.at += 1u64
+            closed = true
+            break
+        }
+        if c == '\\' {
+            p.at += 1u64
+            if p.at >= p.src.len() { break }
+            let e = p.src.byte(p.at)
+            if e == '"' {
+                out.push("\"")
+                p.at += 1u64
+            } else if e == '\\' {
+                out.push("\\")
+                p.at += 1u64
+            } else if e < 128u8 {
+                out.push("\\")
+                out.push_byte(e)
+                p.at += 1u64
+            } else {
+                let n = std.text.decode_char(p.src, p.at).len
+                out.push(p.src[p.at - 1u64..p.at + n].clone())
+                p.at += n
+            }
+            continue
+        }
+        let n = if c < 128u8 { 1u64 } else { std.text.decode_char(p.src, p.at).len }
+        out.push(p.src[p.at..p.at + n].clone())
+        p.at += n
+    }
+    if !closed {
+        q_fail(mut p, "unclosed quoted string")
+        return ""
+    }
+    out
+}
+
+priv fn q_parse_regex_token(mut p: QParser) -> u64 {
+    let start = p.at + 1u64
+    let i = start
+    let found = false
+    let close: u64 = 0u64
+    while i < p.src.len() {
+        let c = p.src.byte(i)
+        if c == '\\' {
+            if i + 1u64 >= p.src.len() {
+                q_fail(mut p, "unclosed regex pattern")
+                return 0u64
+            }
+            i += 2u64
+            continue
+        }
+        if c == '/' {
+            found = true
+            close = i
+            break
+        }
+        i += 1u64
+    }
+    if !found {
+        q_fail(mut p, "unclosed regex pattern")
+        return 0u64
+    }
+    if close - start > 256u64 {
+        q_fail(mut p, "regex pattern exceeds 256 bytes")
+        return 0u64
+    }
+    let f = close + 1u64
+    while f < p.src.len() {
+        let c = p.src.byte(f)
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
+            if c != 'i' && c != 'I' {
+                q_fail(mut p, "unsupported regex flag (only i is supported)")
+                return 0u64
+            }
+            f += 1u64
+        } else {
+            break
+        }
+    }
+    if f < p.src.len() {
+        let c = p.src.byte(f)
+        if !(qp_is_space(c) || c == ')' || c == '|' || c == '(') {
+            q_fail(mut p, "unexpected characters after regex")
+            return 0u64
+        }
+    }
+    let pat: str = p.src[start..close].clone()
+    let compiled = match re_compile(pat) {
+        .Ok(r) => r,
+        .Err(msg) => {
+            q_fail(mut p, msg)
+            return 0u64
+        }
+    }
+    let ix = p.regexes.len()
+    p.regexes.push(compiled)
+    p.at = f
+    ix
+}
+
+priv fn parse_dec_u64(s: str, from: u64, to: u64) -> Option<u64> {
+    if from >= to || to > s.len() { return .None }
+    let n: u64 = 0u64
+    let i = from
+    while i < to {
+        let c = s.byte(i)
+        if c < '0' || c > '9' { return .None }
+        let m = n.checked_mul(10u64) ?? return .None
+        let a = m.checked_add((c - '0').to_u64()) ?? return .None
+        n = a
+        i += 1u64
+    }
+    .Some(n)
+}
+
+priv fn parse_size_spec(text: str) -> Option<SizeSpec> {
+    let n = text.len()
+    if n == 0u64 { return .None }
+    let c0 = text.byte(0u64)
+    let op: u8 = 0u8
+    let at: u64 = 0u64
+    if c0 == '>' {
+        if n > 1u64 && text.byte(1u64) == '=' {
+            op = QOP_GE
+            at = 2u64
+        } else {
+            op = QOP_GT
+            at = 1u64
+        }
+    } else if c0 == '<' {
+        if n > 1u64 && text.byte(1u64) == '=' {
+            op = QOP_LE
+            at = 2u64
+        } else {
+            op = QOP_LT
+            at = 1u64
+        }
+    } else if c0 == '=' {
+        op = QOP_EQ
+        if n > 1u64 && text.byte(1u64) == '=' { at = 2u64 } else { at = 1u64 }
+    } else {
+        return .None
+    }
+    let start = at
+    while at < n {
+        let c = text.byte(at)
+        if c < '0' || c > '9' { break }
+        at += 1u64
+    }
+    if at == start { return .None }
+    let value = parse_dec_u64(text, start, at) ?? return .None
+    let low = std.text.lower(text[at..n])
+    let factor: u64 = 0u64
+    if low == "" || low == "b" {
+        factor = 1u64
+    } else if low == "k" || low == "kb" {
+        factor = 1000u64
+    } else if low == "m" || low == "mb" {
+        factor = 1_000_000u64
+    } else if low == "g" || low == "gb" {
+        factor = 1_000_000_000u64
+    } else if low == "t" || low == "tb" {
+        factor = 1_000_000_000_000u64
+    } else {
+        return .None
+    }
+    let bytes = value.checked_mul(factor) ?? return .None
+    .Some(SizeSpec { op, value: bytes })
+}
+
+priv fn q_finish_field(mut p: QParser, field: u8, val: str, quoted: bool) -> u64 {
+    if field == QF_NAME || field == QF_PATH || field == QF_EXT {
+        let leaf = q_leaf(field, QM_PLAIN)
+        if !quoted && qp_has_wildcard(val) {
+            leaf.mode = QM_GLOB
+            leaf.text = q_add_text(mut p, val)
+        } else {
+            leaf.text = q_add_text(mut p, std.text.lower(val))
+        }
+        return q_add_leaf(mut p, leaf)
+    }
+    if field == QF_TYPE {
+        let low = std.text.lower(val)
+        let leaf = q_leaf(QF_TYPE, QM_TYPE)
+        if low == "file" {
+            leaf.type_dir = false
+        } else if low == "folder" || low == "dir" {
+            leaf.type_dir = true
+        } else {
+            q_fail(mut p, "type must be file, folder or dir")
+            return 0u64
+        }
+        return q_add_leaf(mut p, leaf)
+    }
+    if field == QF_DRIVE {
+        let key = drive_key(val)
+        if key.is_empty() {
+            q_fail(mut p, "drive filter needs a drive letter")
+            return 0u64
+        }
+        let leaf = q_leaf(QF_DRIVE, QM_DRIVE)
+        leaf.text = q_add_text(mut p, key)
+        return q_add_leaf(mut p, leaf)
+    }
+    if field == QF_SIZE {
+        let spec = match parse_size_spec(val) {
+            .Some(s) => s,
+            .None => {
+                q_fail(mut p, "malformed size filter (expected size:>=10mb)")
+                return 0u64
+            }
+        }
+        let leaf = q_leaf(QF_SIZE, QM_SIZE)
+        leaf.op = spec.op
+        leaf.size = spec.value
+        return q_add_leaf(mut p, leaf)
+    }
+    let leaf = q_leaf(QF_CONTENT, QM_PLAIN)
+    leaf.text = q_add_text(mut p, val)
+    q_add_leaf(mut p, leaf)
+}
+
+priv fn q_parse_field(mut p: QParser, field: u8) -> u64 {
+    while p.at < p.src.len() && p.src.byte(p.at) != ':' { p.at += 1u64 }
+    p.at += 1u64
+    if p.at >= p.src.len() {
+        q_fail(mut p, "field needs a value")
+        return 0u64
+    }
+    let c = p.src.byte(p.at)
+    if qp_is_space(c) || c == ')' || c == '|' || c == '(' {
+        q_fail(mut p, "field needs a value")
+        return 0u64
+    }
+    if c == '"' {
+        let val = q_parse_quoted(mut p)
+        if p.failed { return 0u64 }
+        return q_finish_field(mut p, field, val, true)
+    }
+    if c == '/' && (field == QF_NAME || field == QF_PATH || field == QF_CONTENT) {
+        let ridx = q_parse_regex_token(mut p)
+        if p.failed { return 0u64 }
+        let leaf = q_leaf(field, QM_REGEX)
+        leaf.regex = ridx
+        return q_add_leaf(mut p, leaf)
+    }
+    let val = q_read_bare(mut p)
+    if val.is_empty() {
+        q_fail(mut p, "field needs a value")
+        return 0u64
+    }
+    q_finish_field(mut p, field, val, false)
+}
+
+priv fn q_add_plain_term(mut p: QParser, val: str) -> u64 {
+    let low = std.text.lower(val)
+    let leaf = q_leaf(QF_NAME, QM_PLAIN)
+    leaf.text = q_add_text(mut p, low)
+    q_add_leaf(mut p, leaf)
+}
+
+priv fn qp_at_or_keyword(p: QParser) -> bool {
+    if p.at + 2u64 > p.src.len() { return false }
+    let b0 = p.src.byte(p.at)
+    let b1 = p.src.byte(p.at + 1u64)
+    if fold_byte(b0) != 'o' || fold_byte(b1) != 'r' { return false }
+    if p.at + 2u64 >= p.src.len() { return true }
+    let c = p.src.byte(p.at + 2u64)
+    qp_is_space(c) || c == '(' || c == ')' || c == '|' || c == '"' || c == '/'
+}
+
+priv fn q_parse_primary(mut p: QParser) -> u64 {
+    qp_skip_ws(mut p)
+    if p.failed { return 0u64 }
+    if qp_eof(p) {
+        q_fail(mut p, "expected a term")
+        return 0u64
+    }
+    let c = p.src.byte(p.at)
+    if c == ')' || c == '|' {
+        q_fail(mut p, "expected a term")
+        return 0u64
+    }
+    if c == '(' {
+        if p.depth >= 64u64 {
+            q_fail(mut p, "query nesting too deep")
+            return 0u64
+        }
+        p.at += 1u64
+        p.depth += 1u64
+        let inner = q_parse_or(mut p)
+        p.depth -= 1u64
+        if p.failed { return 0u64 }
+        qp_skip_ws(mut p)
+        if p.at >= p.src.len() { q_fail(mut p, "unclosed group"); return 0u64 }
+        if p.src.byte(p.at) != ')' {
+            q_fail(mut p, "expected ')'")
+            return 0u64
+        }
+        p.at += 1u64
+        return inner
+    }
+    if c == '"' {
+        let val = q_parse_quoted(mut p)
+        if p.failed { return 0u64 }
+        return q_add_plain_term(mut p, val)
+    }
+    if c == '/' {
+        let ridx = q_parse_regex_token(mut p)
+        if p.failed { return 0u64 }
+        let leaf = q_leaf(QF_NAME, QM_REGEX)
+        leaf.regex = ridx
+        return q_add_leaf(mut p, leaf)
+    }
+    let f = q_field_prefix(p)
+    if f >= 0i32 { return q_parse_field(mut p, f.to_u8()) }
+    let tok = q_read_bare(mut p)
+    if tok.is_empty() {
+        q_fail(mut p, "expected a term")
+        return 0u64
+    }
+    if std.text.lower(tok) == "or" {
+        q_fail(mut p, "unexpected OR")
+        return 0u64
+    }
+    q_add_plain_term(mut p, tok)
+}
+
+priv fn q_parse_unary(mut p: QParser) -> u64 {
+    qp_skip_ws(mut p)
+    if p.failed { return 0u64 }
+    if qp_eof(p) {
+        q_fail(mut p, "expected a term")
+        return 0u64
+    }
+    let c = p.src.byte(p.at)
+    if c == '-' || c == '!' {
+        p.at += 1u64
+        qp_skip_ws(mut p)
+        if p.failed { return 0u64 }
+        if qp_eof(p) {
+            q_fail(mut p, "NOT needs a term or group")
+            return 0u64
+        }
+        let nc = p.src.byte(p.at)
+        if nc == '-' || nc == '!' {
+            q_fail(mut p, "NOT must apply to a term or parenthesized group")
+            return 0u64
+        }
+        if nc == ')' || nc == '|' {
+            q_fail(mut p, "NOT needs a term or group")
+            return 0u64
+        }
+        let child = q_parse_primary(mut p)
+        if p.failed { return 0u64 }
+        return q_add_node(mut p, QNode { kind: QN_NOT, left: child, right: 0u64, leaf: 0u64 })
+    }
+    q_parse_primary(mut p)
+}
+
+priv fn q_parse_and(mut p: QParser) -> u64 {
+    let left = q_parse_unary(mut p)
+    if p.failed { return 0u64 }
+    loop {
+        qp_skip_ws(mut p)
+        if p.failed || qp_eof(p) { break }
+        let c = p.src.byte(p.at)
+        if c == ')' || c == '|' { break }
+        if qp_at_or_keyword(p) { break }
+        let right = q_parse_unary(mut p)
+        if p.failed { return 0u64 }
+        left = q_add_node(mut p, QNode { kind: QN_AND, left, right, leaf: 0u64 })
+    }
+    left
+}
+
+priv fn q_parse_or(mut p: QParser) -> u64 {
+    let left = q_parse_and(mut p)
+    if p.failed { return 0u64 }
+    loop {
+        qp_skip_ws(mut p)
+        if p.failed || qp_eof(p) { break }
+        let c = p.src.byte(p.at)
+        if c == ')' { break }
+        let is_or = false
+        if c == '|' {
+            p.at += 1u64
+            is_or = true
+        } else if qp_at_or_keyword(p) {
+            p.at += 2u64
+            is_or = true
+        }
+        if !is_or { break }
+        qp_skip_ws(mut p)
+        if qp_eof(p) {
+            q_fail(mut p, "OR needs a term on the right")
+            return 0u64
+        }
+        let rc = p.src.byte(p.at)
+        if rc == ')' || rc == '|' {
+            q_fail(mut p, "OR needs a term on the right")
+            return 0u64
+        }
+        let right = q_parse_and(mut p)
+        if p.failed { return 0u64 }
+        left = q_add_node(mut p, QNode { kind: QN_OR, left, right, leaf: 0u64 })
+    }
+    left
+}
+
+pub fn compile_query(input: str) -> Result<Query, str> {
+    let p = QParser { src: input.clone() }
+    qp_skip_ws(mut p)
+    if p.failed { return .Err(p.error.clone()) }
+    if qp_eof(p) { return .Err("empty query") }
+    let root = q_parse_or(mut p)
+    if p.failed { return .Err(p.error.clone()) }
+    qp_skip_ws(mut p)
+    if !qp_eof(p) {
+        if p.src.byte(p.at) == ')' { return .Err("unexpected ')'") }
+        return .Err("unexpected trailing input")
+    }
+    let q = Query {
+        nodes: p.nodes,
+        leaves: p.leaves,
+        texts: p.texts,
+        regexes: p.regexes,
+        root,
+        has_path: p.uses_path,
+        has_content: p.uses_content,
+    }
+    .Ok(move q)
+}
+
+// ----- evaluation -----
+
+priv fn tv_not(a: u8) -> u8 {
+    if a == TV_FALSE { TV_TRUE } else if a == TV_TRUE { TV_FALSE } else { TV_UNKNOWN }
+}
+
+priv fn tv_and(a: u8, b: u8) -> u8 {
+    if a == TV_FALSE || b == TV_FALSE { return TV_FALSE }
+    if a == TV_TRUE && b == TV_TRUE { return TV_TRUE }
+    TV_UNKNOWN
+}
+
+priv fn tv_or(a: u8, b: u8) -> u8 {
+    if a == TV_TRUE || b == TV_TRUE { return TV_TRUE }
+    if a == TV_FALSE && b == TV_FALSE { return TV_FALSE }
+    TV_UNKNOWN
+}
+
+priv fn eval_text_match(q: Query, leaf: QLeaf, target: str) -> u8 {
+    if leaf.mode == QM_PLAIN {
+        let low = std.text.lower(target)
+        if std.text.contains(low, q.texts[leaf.text]) { return TV_TRUE }
+        return TV_FALSE
+    }
+    let bytes = std.bytes.of_str(target)
+    if leaf.mode == QM_GLOB {
+        if glob_match(q.texts[leaf.text], bytes.view_of()) { return TV_TRUE }
+        return TV_FALSE
+    }
+    if leaf.mode == QM_REGEX {
+        if regex_matches_bytes(q.regexes[leaf.regex], bytes.view_of()) { return TV_TRUE }
+        return TV_FALSE
+    }
+    TV_FALSE
+}
+
+priv fn size_matches(op: u8, size: u64, target: u64) -> bool {
+    if op == QOP_EQ { size == target }
+    else if op == QOP_GT { size > target }
+    else if op == QOP_GE { size >= target }
+    else if op == QOP_LT { size < target }
+    else { size <= target }
+}
+
+priv fn eval_leaf(q: Query, leaf: QLeaf, m: SearchMeta, content: [u8], has_content: bool) -> u8 {
+    if leaf.field == QF_NAME { return eval_text_match(q, leaf, m.name) }
+    if leaf.field == QF_PATH { return eval_text_match(q, leaf, m.path) }
+    if leaf.field == QF_EXT {
+        if m.is_dir { return TV_FALSE }
+        let ext = extension_of(m.name)
+        if ext.is_empty() { return TV_FALSE }
+        if leaf.mode == QM_GLOB {
+            let bytes = std.bytes.of_str(ext)
+            if glob_match(q.texts[leaf.text], bytes.view_of()) { return TV_TRUE }
+            return TV_FALSE
+        }
+        if ext == q.texts[leaf.text] { return TV_TRUE }
+        return TV_FALSE
+    }
+    if leaf.field == QF_TYPE {
+        if m.is_dir == leaf.type_dir { return TV_TRUE }
+        return TV_FALSE
+    }
+    if leaf.field == QF_DRIVE {
+        let key = drive_key(m.drive)
+        if key == q.texts[leaf.text] { return TV_TRUE }
+        return TV_FALSE
+    }
+    if leaf.field == QF_SIZE {
+        if size_matches(leaf.op, m.size, leaf.size) { return TV_TRUE }
+        return TV_FALSE
+    }
+    if leaf.field == QF_CONTENT {
+        if m.is_dir { return TV_FALSE }
+        if !has_content { return TV_UNKNOWN }
+        if leaf.mode == QM_REGEX {
+            if regex_matches_bytes(q.regexes[leaf.regex], content) { return TV_TRUE }
+            return TV_FALSE
+        }
+        if bytes_contains_folded(content, q.texts[leaf.text]) { return TV_TRUE }
+        return TV_FALSE
+    }
+    TV_FALSE
+}
+
+priv fn eval_node(q: Query, ix: u64, m: SearchMeta, content: [u8], has_content: bool) -> u8 {
+    if ix >= q.nodes.len() { return TV_FALSE }
+    let n = q.nodes[ix]
+    if n.kind == QN_LEAF { return eval_leaf(q, q.leaves[n.leaf], m, content, has_content) }
+    if n.kind == QN_NOT { return tv_not(eval_node(q, n.left, m, content, has_content)) }
+    if n.kind == QN_AND {
+        let l = eval_node(q, n.left, m, content, has_content)
+        if l == TV_FALSE { return TV_FALSE }
+        let r = eval_node(q, n.right, m, content, has_content)
+        return tv_and(l, r)
+    }
+    if n.kind == QN_OR {
+        let l = eval_node(q, n.left, m, content, has_content)
+        if l == TV_TRUE { return TV_TRUE }
+        let r = eval_node(q, n.right, m, content, has_content)
+        return tv_or(l, r)
+    }
+    TV_FALSE
+}
+
+pub fn Query.uses_content(q: Query) -> bool { q.has_content }
+
+pub fn Query.uses_path(q: Query) -> bool { q.has_path }
+
+pub fn Query.may_match(q: Query, m: SearchMeta) -> bool {
+    let empty: Vec<u8> = []
+    let bytes: [u8] = empty.view_of()
+    eval_node(q, q.root, m, bytes, false) != TV_FALSE
+}
+
+pub fn Query.matches(q: Query, m: SearchMeta, content: [u8], has_content: bool) -> bool {
+    eval_node(q, q.root, m, content, has_content) == TV_TRUE
+}
+

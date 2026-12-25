@@ -94,3 +94,101 @@ pub shareable extern service NtfsSys {
     fn parse_record(raw: [u8], record_no: u32, mut out: [u8]) -> i64 = "bloodroot_ntfs_parse_record";
 }
 
+pub shareable extern service WinIpcSys {
+    fn listen(name: [u16]) -> i64 = "bloodroot_ipc_listen";
+    fn accept(handle: i64) -> i32 = "bloodroot_ipc_accept";
+    fn connect(name: [u16]) -> i64 = "bloodroot_ipc_connect";
+    fn send(handle: i64, data: [u8]) -> i64 = "bloodroot_ipc_send";
+    fn recv(handle: i64, mut out: [u8]) -> i64 = "bloodroot_ipc_recv";
+    fn flush(handle: i64) -> i32 = "bloodroot_ipc_flush";
+    fn disconnect(handle: i64) -> i32 = "bloodroot_ipc_disconnect";
+    fn close(handle: i64) -> i32 = "bloodroot_ipc_close";
+    fn spawn_hidden(exe: [u16], params: [u16]) -> i32 = "bloodroot_ipc_spawn_hidden";
+}
+
+pub shareable extern service WinAdminSys {
+    fn elevated() -> i32 = "bloodroot_admin_elevated";
+    fn runas(exe: [u16], params: [u16]) -> i32 = "bloodroot_admin_runas";
+    fn drive_type(path: [u16]) -> i32 = "bloodroot_drive_type";
+    fn volume_fs(path: [u16], mut out: [u8]) -> i32 = "bloodroot_volume_fs";
+    fn exe_path(mut out: [u8]) -> i32 = "bloodroot_admin_exe";
+}
+
+pub const IPC_PIPE_NAME: str = "BloodrootIndex.v1"
+pub const IPC_MAX_REQUEST: u64 = 16_384u64
+pub const IPC_MAX_RESPONSE: u64 = 4_194_304u64
+
+pub fn ipc_listen() -> i64 needs { WinIpcSys } {
+    let wide = std.utf16.utf8_to_utf16(IPC_PIPE_NAME)
+    let units: [u16] = wide.view_of()
+    WinIpcSys.listen(units)
+}
+
+pub fn ipc_connect() -> i64 needs { WinIpcSys } {
+    let wide = std.utf16.utf8_to_utf16(IPC_PIPE_NAME)
+    let units: [u16] = wide.view_of()
+    WinIpcSys.connect(units)
+}
+
+pub fn ipc_is_elevated() -> bool needs { WinAdminSys } { WinAdminSys.elevated() != 0 }
+
+pub fn ipc_runas(exe: str, params: str) -> i32 needs { WinAdminSys } {
+    let wide_exe = std.utf16.utf8_to_utf16(exe)
+    let wide_params = std.utf16.utf8_to_utf16(params)
+    let exe_units: [u16] = wide_exe.view_of()
+    let param_units: [u16] = wide_params.view_of()
+    WinAdminSys.runas(exe_units, param_units)
+}
+
+pub fn drive_type(path: str) -> i32 needs { WinAdminSys } {
+    let wide = std.utf16.utf8_to_utf16(path)
+    let units: [u16] = wide.view_of()
+    WinAdminSys.drive_type(units)
+}
+
+pub fn volume_fs(path: str) -> str needs { WinAdminSys } {
+    let wide = std.utf16.utf8_to_utf16(path)
+    let units: [u16] = wide.view_of()
+    let out: Vec<u8> = Vec.filled(128u64, 0u8)
+    let dst: [u8] = out.slice_mut(0u64, 128u64)
+    let n = WinAdminSys.volume_fs(units, mut dst)
+    if n <= 0 { return "" }
+    std.text.from_utf8_lossy(dst[0..n.to_u64()])
+}
+
+pub fn current_exe() -> str needs { WinAdminSys } {
+    let out: Vec<u8> = Vec.filled(4096u64, 0u8)
+    let dst: [u8] = out.slice_mut(0u64, 4096u64)
+    let n = WinAdminSys.exe_path(mut dst)
+    if n <= 0 || n.to_u64() > 4096u64 { return "" }
+    normalize_path(std.text.from_utf8_lossy(dst[0..n.to_u64()]))
+}
+
+pub fn ipc_send_line(handle: i64, line: str) -> bool needs { WinIpcSys } {
+    let text = "${line}\n"
+    let bytes: [u8] = text
+    WinIpcSys.send(handle, bytes) == text.len().to_i64()
+}
+
+/// Reads one newline-terminated UTF-8 message. Returns None on EOF, error,
+/// or when the message exceeds max_bytes.
+pub fn ipc_recv_line(handle: i64, max_bytes: u64) -> Option<str> needs { WinIpcSys } {
+    let out: Vec<u8> = Vec.with_capacity(std.num.min(max_bytes, 65_536u64))
+    let scratch: Vec<u8> = Vec.filled(8192u64, 0u8)
+    loop {
+        let want = std.num.min(8192u64, max_bytes + 1u64 - out.len())
+        if want == 0u64 { return .None }
+        let dst: [u8] = scratch.slice_mut(0u64, want)
+        let n = WinIpcSys.recv(handle, mut dst)
+        if n <= 0i64 { return .None }
+        let count = n.to_u64()
+        out.push_bytes(dst[0..count])
+        let len = out.len()
+        if out[len - 1u64] == 10u8 {
+            if len > max_bytes { return .None }
+            return .Some(std.text.from_utf8_lossy(out[0..len - 1u64]))
+        }
+        if len > max_bytes { return .None }
+    }
+}
+

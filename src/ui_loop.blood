@@ -1,6 +1,6 @@
 namespace bloodroot
 
-priv fn interactive(mut a: Bloodroot, worker: Worker, mut sh: ui.Window, mut scene: ui.Scene<UiMsg>) needs { UiServices, WinDiskSys } {
+priv fn interactive(mut a: Bloodroot, worker: Worker, client: IndexClient, mut sh: ui.Window, mut scene: ui.Scene<UiMsg>) needs { UiServices, WinDiskSys } {
     let events = Vec.filled(32, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
     let wait: u64 = 0
     loop {
@@ -18,7 +18,7 @@ priv fn interactive(mut a: Bloodroot, worker: Worker, mut sh: ui.Window, mut sce
             if a.nav.layout != .Orbit { a.scroll = std.num.min(a.scroll, a.scroll_max()) }
             a.nav.collector_scroll = std.num.min(a.nav.collector_scroll, a.collector_max())
         }
-        let changed = a.tick(worker, sh)
+        let changed = a.tick(worker, client, sh)
         if dark != a.nav.dark || collapsed != a.nav.collapsed || old_layout != a.nav.layout { a.save_preferences() }
         if dark != a.nav.dark { let _ = sh.set_theme(if a.nav.dark { .Dark } else { .Light }) }
         if changed || resized { scene.invalidate() }
@@ -36,7 +36,7 @@ priv fn interactive(mut a: Bloodroot, worker: Worker, mut sh: ui.Window, mut sce
     }
 }
 
-pub fn run_app_loop(initial: Option<str>, worker: Worker) -> u8 needs { UiServices, WinIconSys, WinDiskSys } {
+pub fn run_app_loop(initial: Option<str>, worker: Worker, client: IndexClient) -> u8 needs { UiServices, WinIconSys, WinDiskSys } {
     let launched = now_ms()
     let a = Bloodroot { home: home_path(), capture: false, checked_at: launched }
     a.load_preferences()
@@ -62,6 +62,6 @@ pub fn run_app_loop(initial: Option<str>, worker: Worker) -> u8 needs { UiServic
         .None => a.begin(initial ?? ""),
     }
     let scene = ui.Scene.open<UiMsg>(2048, a.width, a.height)
-    interactive(mut a, worker, mut sh, mut scene)
+    interactive(mut a, worker, client, mut sh, mut scene)
     0
 }

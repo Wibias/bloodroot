@@ -1,0 +1,64 @@
+namespace bloodroot_index
+
+test "index search applies operators, regex, size and content filters" {
+    provide { std.sys.Host, std.os.Libc, WinListSys, NtfsSys } {
+        let temp = std.r#test.TempDir.with_prefix("bloodroot-search")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = normalize_path(temp.path())
+        std.sys.write_text("$root/report.txt", "hello NEEDLE world")?
+        std.sys.write_text("$root/notes.md", "nothing here")?
+        std.sys.Fs.make_dir_all("$root/docs")?
+        std.sys.write_text("$root/docs/summary.txt", "0123456789abcdef")?
+        let by_size = match search_indexes([build_dir_index(root)], "size:>17 type:file ext:txt", 20u64) { .Ok(v) => v, .Err(_) => { assert false; return } }
+        assert by_size.hits.len() == 1u64
+        assert by_size.hits[0].path.ends_with("/report.txt")
+        let by_regex = match search_indexes([build_dir_index(root)], "/^rep.*\\.txt$/i", 20u64) { .Ok(v) => v, .Err(_) => { assert false; return } }
+        assert by_regex.hits.len() == 1u64 && by_regex.hits[0].path.ends_with("/report.txt")
+        let by_content = match search_indexes([build_dir_index(root)], "content:needle", 20u64) { .Ok(v) => v, .Err(_) => { assert false; return } }
+        assert by_content.hits.len() == 1u64 && by_content.content_files >= 2u64
+        assert by_content.hits[0].path.ends_with("/report.txt")
+        let by_negated = match search_indexes([build_dir_index(root)], "type:file -content:needle", 20u64) { .Ok(v) => v, .Err(_) => { assert false; return } }
+        assert by_negated.hits.len() == 2u64
+        for hit in by_negated.hits { assert !hit.path.ends_with("/report.txt") }
+        let by_path = match search_indexes([build_dir_index(root)], "path:docs size:>=10", 20u64) { .Ok(v) => v, .Err(_) => { assert false; return } }
+        assert by_path.hits.len() == 1u64 && by_path.hits[0].is_dir == false
+        let folders = match search_indexes([build_dir_index(root)], "type:dir path:docs", 20u64) { .Ok(v) => v, .Err(_) => { assert false; return } }
+        assert folders.hits.len() == 1u64 && folders.hits[0].is_dir
+        let bad = search_indexes([build_dir_index(root)], "size:nope", 20u64)
+        assert bad.is_err()
+    }
+}
+
+test "multi-drive search merges indexes and filters by drive" {
+    provide { std.sys.Host, std.os.Libc, WinListSys, NtfsSys } {
+        let temp = std.r#test.TempDir.with_prefix("bloodroot-multi")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = normalize_path(temp.path())
+        std.sys.Fs.make_dir_all("$root/c")?
+        std.sys.Fs.make_dir_all("$root/d")?
+        std.sys.write_text("$root/c/report-a.txt", "one")?
+        std.sys.write_text("$root/d/report-b.txt", "two")?
+        let both_idx: Vec<NtfsIndex> = [build_dir_index("$root/c"), build_dir_index("$root/d")]
+        both_idx[0].root = "C:"
+        both_idx[1].root = "D:"
+        let both = match search_indexes(both_idx, "report", 20u64) { .Ok(v) => v, .Err(_) => { assert false; return } }
+        assert both.hits.len() == 2u64
+        assert both.hits[0].path == "C:/report-a.txt"
+        assert both.hits[1].path == "D:/report-b.txt" && both.hits[1].drive == "D:"
+        let only_idx: Vec<NtfsIndex> = [build_dir_index("$root/c"), build_dir_index("$root/d")]
+        only_idx[0].root = "C:"
+        only_idx[1].root = "D:"
+        let only_d = match search_indexes(only_idx, "drive:D report", 20u64) { .Ok(v) => v, .Err(_) => { assert false; return } }
+        assert only_d.hits.len() == 1u64 && only_d.hits[0].path == "D:/report-b.txt"
+    }
+}
+
+test "local drives are discoverable and C: reports NTFS" {
+    provide { std.sys.Host, std.os.Libc, WinListSys, WinAdminSys, NtfsSys } {
+        let drives = local_drives()
+        assert drives.contains("C:")
+        assert drive_is_ntfs("C:")
+        assert !drive_is_ntfs("Q:")
+        assert normalize_drive_text("d:/") == "D"
+    }
+}

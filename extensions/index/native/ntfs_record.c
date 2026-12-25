@@ -207,7 +207,10 @@ int64_t bloodroot_ntfs_parse_record(const uint8_t* raw, size_t raw_len, uint32_t
         int n = ntfs_utf16_to_utf8(names[i], units[i], utf8, sizeof(utf8));
         if (n <= 0) continue;
         if (out == NULL || out_cap < (size_t)written + BROOT_MFT_HEADER + (size_t)n) { free(rec); return -1; }
-        int is_dir = (fattrs[i] & FILE_ATTRIBUTE_DIRECTORY) != 0u;
+        // On disk the directory bit in a $FILE_NAME attribute is
+        // 0x10000000 (FILE_ATTRIBUTE_DIRECTORY as exposed by Win32 is
+        // 0x10, which older synthetic fixtures used). Accept both.
+        int is_dir = (fattrs[i] & (FILE_ATTRIBUTE_DIRECTORY | 0x10000000u)) != 0u;
         BloodrootMftEntry hdr;
         memset(&hdr, 0, sizeof(hdr));
         hdr.record = record_no;
@@ -265,7 +268,10 @@ int64_t bloodroot_ntfs_record(uint64_t handle, uint64_t file_ref, uint8_t* out, 
     uint8_t* buf = (uint8_t*)malloc(out_sz);
     if (!buf) { if (err) *err = ERROR_NOT_ENOUGH_MEMORY; return -2; }
     NTFS_FILE_RECORD_INPUT_BUFFER in;
-    in.FileReferenceNumber.QuadPart = (LONGLONG)file_ref;
+    // FSCTL_GET_NTFS_FILE_RECORD addresses the 48-bit record number; USN
+    // journals also carry a 16-bit sequence number in the upper bits.
+    uint64_t rec_no = file_ref & 0x0000FFFFFFFFFFFFULL;
+    in.FileReferenceNumber.QuadPart = (LONGLONG)rec_no;
     DWORD got = 0;
     if (!DeviceIoControl(nh->volume, FSCTL_GET_NTFS_FILE_RECORD, &in, sizeof(in), buf, (DWORD)out_sz, &got, NULL)) {
         int32_t e = (int32_t)GetLastError();
@@ -278,8 +284,7 @@ int64_t bloodroot_ntfs_record(uint64_t handle, uint64_t file_ref, uint8_t* out, 
     size_t rec_off = offsetof(NTFS_FILE_RECORD_OUTPUT_BUFFER, FileRecordBuffer);
     size_t rec_len = rec_out->FileRecordLength;
     if (got < rec_off || rec_len < 48u || rec_off + rec_len > got) { free(buf); return 0; }
-    uint32_t rec_no = (uint32_t)(file_ref & 0x0000FFFFFFFFFFFFULL);
-    int64_t n = bloodroot_ntfs_parse_record(buf + rec_off, rec_len, rec_no, out, out_cap);
+    int64_t n = bloodroot_ntfs_parse_record(buf + rec_off, rec_len, (uint32_t)rec_no, out, out_cap);
     free(buf);
     return n;
 }

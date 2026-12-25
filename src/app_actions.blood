@@ -178,6 +178,25 @@ pub fn Bloodroot.action(mut a: Bloodroot, sh: ui.Window, msg: UiMsg) needs { UiS
             a.tip = .Some((id, x, y))
         }
         .LeaveTip => a.tip = .None
+        .IndexQuery(text) => {
+            a.index_query = text.clone()
+            a.index_dirty = true
+            a.index_query_at = a.now
+        }
+        .IndexReveal(i) => {
+            if i < a.index_hits.len() {
+                if !reveal_path(a.index_hits[i].path) { a.session.notice = "Couldn’t reveal this item in File Explorer." }
+            }
+        }
+        .IndexCopy(i) => {
+            if i < a.index_hits.len() {
+                let path = a.index_hits[i].path.clone()
+                let short = a.shorten(path)
+                a.copy_text(sh, path, "Copied $short")
+            }
+        }
+        .IndexStart => { a.index_start_requested = true; a.index_error = "" }
+        .IndexRebuild => { a.index_rebuild_requested = true; a.index_error = "" }
     }
     if a.session.collector_version != version {
         if outgoing is .Some(prior) && prior.len() > a.session.collector.len() {

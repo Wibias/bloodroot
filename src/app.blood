@@ -17,6 +17,7 @@ pub enum UiMsg {
     Toggle(u64), Sort(Sort), Move(Direction),
     Review(u64, Option<Safety>, Option<u64>), Filter(Option<Safety>), CollectorScroll(f32),
     Query(str), Choose(u64), SearchStep(bool), Shortcut(u64)
+    , IndexQuery(str), IndexReveal(u64), IndexCopy(u64), IndexStart, IndexRebuild
 }
 
 @derive(Copy, Eq)
@@ -64,6 +65,25 @@ pub struct Bloodroot {
     width: f32 = 1240.0
     height: f32 = 800.0
     messages: Vec<UiMsg> = []
+    index_query: str = ""
+    index_hits: Vec<IndexHit> = []
+    index_drives: Vec<IndexDrive> = []
+    index_limited: bool = false
+    index_error: str = ""
+    index_connected: bool = false
+    index_elevated: bool = false
+    index_service: str = ""
+    index_took_ms: u64 = 0
+    index_content_files: u64 = 0
+    index_scanned_content: bool = false
+    index_gen: u64 = 0
+    index_pending: bool = false
+    index_dirty: bool = false
+    index_query_at: u64 = 0
+    index_status_at: u64 = 0
+    index_refresh_at: u64 = 0
+    index_start_requested: bool = false
+    index_rebuild_requested: bool = false
 }
 
 pub fn Bloodroot.results(a: Bloodroot) -> bool {
@@ -207,7 +227,7 @@ pub fn Bloodroot.snapshots(mut a: Bloodroot) needs { Platform } {
     a.snapshot_summary = "${std.text.join(labels, ", ")} · oldest $date"
 }
 
-pub fn Bloodroot.tick(mut a: Bloodroot, worker: Worker, sh: ui.Window) -> bool needs { UiServices, WinDiskSys } {
+pub fn Bloodroot.tick(mut a: Bloodroot, worker: Worker, client: IndexClient, sh: ui.Window) -> bool needs { UiServices, WinDiskSys } {
     let before = a.now
     a.now = now_ms()
     let changed = !a.messages.is_empty()
@@ -238,6 +258,7 @@ pub fn Bloodroot.tick(mut a: Bloodroot, worker: Worker, sh: ui.Window) -> bool n
         }
         changed = true
     }
+    changed = a.poll_index(client, mut changed)
     if a.nav.panel == .Search && (a.session.revision != revision || a.session.finding_order != finding_order) {
         let term = a.nav.search.text.clone()
         a.nav.search.start(a.session, term)
@@ -284,6 +305,92 @@ pub fn Bloodroot.tick(mut a: Bloodroot, worker: Worker, sh: ui.Window) -> bool n
                 changed = true
             }
         }
+    }
+    changed
+}
+
+priv fn index_drives_working(drives: Vec<IndexDrive>) -> bool {
+    for d in drives { if d.state == "indexing" || d.state == "updating" { return true } }
+    false
+}
+
+pub fn Bloodroot.poll_index(mut a: Bloodroot, client: IndexClient, mut changed: bool) -> bool {
+    let now = a.now
+    loop {
+        let update = client.updates.try_recv()
+        match update {
+            .Ok(.Reply { gen, response }) => {
+                a.index_connected = true
+                a.index_elevated = response.elevated
+                a.index_service = response.service.clone()
+                if !response.drives.is_empty() { a.index_drives = response.drives.clone() }
+                if gen != 0u64 && gen == a.index_gen {
+                    a.index_pending = false
+                    a.index_error = ""
+                    a.index_hits = response.hits.clone()
+                    a.index_limited = response.limited
+                    a.index_took_ms = response.took_ms
+                    a.index_content_files = response.content_files
+                    a.index_scanned_content = response.scanned_content
+                }
+                changed = true
+            }
+            .Ok(.Failed { gen, message }) => {
+                if gen == 0u64 {
+                    a.index_connected = false
+                    a.index_error = message.clone()
+                } else if gen == a.index_gen {
+                    a.index_pending = false
+                    a.index_error = message.clone()
+                    a.index_hits = []
+                    a.index_limited = false
+                }
+                changed = true
+            }
+            .Err(_) => break,
+        }
+    }
+    if a.index_start_requested {
+        a.index_start_requested = false
+        a.index_status_at = now + 1000u64
+        client.submit(.Status { auto_start: true })
+        changed = true
+    }
+    if a.index_rebuild_requested {
+        a.index_rebuild_requested = false
+        client.submit(.Rebuild { drive: "" })
+        a.index_refresh_at = now + 1200u64
+        changed = true
+    }
+    if a.index_dirty && now >= a.index_query_at + 200u64 {
+        a.index_dirty = false
+        let text = a.index_query.trim()
+        a.index_gen += 1u64
+        if text.is_empty() {
+            a.index_hits = []
+            a.index_pending = false
+            a.index_error = ""
+            a.index_limited = false
+        } else {
+            a.index_pending = true
+            a.index_error = ""
+            client.submit(.Query { gen: a.index_gen, query: text.clone(), limit: 100u64, auto_start: true })
+        }
+        changed = true
+    }
+    // Refresh a live query while the service is still building missing drives.
+    if a.nav.page == .Index && !a.index_pending && !a.index_query.trim().is_empty()
+        && index_drives_working(a.index_drives) && now >= a.index_refresh_at + 2200u64 {
+        a.index_refresh_at = now
+        a.index_gen += 1u64
+        a.index_pending = true
+        client.submit(.Query { gen: a.index_gen, query: a.index_query.trim().clone(), limit: 100u64, auto_start: true })
+        changed = true
+    }
+    if a.index_status_at == 0u64 { a.index_status_at = now + 50u64 }
+    if now >= a.index_status_at {
+        a.index_status_at = now + 2500u64
+        client.submit(.Status { auto_start: a.nav.page == .Index })
     }
     changed
 }

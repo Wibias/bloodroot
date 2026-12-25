@@ -1,5 +1,64 @@
 # Changelog
 
+## 0.4.0 - 2026-12-25
+
+### Added
+
+- **Background index service.** `bloodroot-index.exe serve [--all] [--interval MS]`
+  keeps one in-memory index per local drive, builds missing NTFS indexes from
+  the MFT when elevated (USN journal updates every interval, automatic MFT
+  rebuild on a stale journal), and falls back to directory-walk snapshots when
+  unelevated or on non-NTFS drives. Queries travel as newline-delimited JSON
+  over an owner-only local named pipe (`\\.\pipe\BloodrootIndex.v1`, remote
+  clients rejected); no search spawns a process.
+- **Autostart task.** `service install|uninstall|start|stop|status` manages a
+  per-user `BloodrootIndex` logon task with highest privileges; install and
+  uninstall self-elevate with a UAC prompt. `status` reports the running
+  service and per-drive state, and `search --service` queries it from a CLI.
+- **Bloodroot window integration.** New **Index search** workspace (sidebar
+  and Ctrl+Shift+F) with a live search field, drive/service status, Rebuild
+  button, result rows with Reveal in Explorer and Copy path. The window keeps
+  one client thread and starts `bloodroot-index.exe serve` once on demand;
+  status refreshes while drives are still indexing.
+- **Multi-drive search.** One index per drive; `search QUERY` without a drive
+  searches every saved index and merges sorted hits with their drive. The
+  service searches all loaded drives in memory; `build --all`, `info` and
+  `verify` accept multiple drives/indexes.
+- **Query language.** Implicit AND, `OR`/`|`, parentheses, `-`/`!` negation,
+  quoted values, globs (`*`, `?`), bounded regex `/pattern/flags`, and fields
+  `name:`, `path:`, `ext:`, `type:file|dir`, `drive:`, `size:` comparisons
+  (`>`, `>=`, `<`, `<=`, `=`, b/kb/mb/gb/tb) and `content:` substring/regex.
+  Content search reads at most 2 MiB per file and 64 MiB per query.
+- **Elevation helpers.** `build`/`update`/`watch` request UAC elevation for
+  MFT/USN access, fall back to a directory-walk snapshot if elevation is
+  cancelled or the volume is non-NTFS, and support `--no-elevate`/`--walk`.
+- Extension tests for the query language, content/size/regex/path filters,
+  multi-drive merging, the service JSON handler and local drive detection.
+
+### Changed
+
+- `scripts/sync-version.mjs` also keeps the extension's `SERVICE_VERSION` in
+  step with the app version.
+- README and `extensions/index/README.md` describe the service, autostart,
+  multi-drive search, query language, elevation and current limits.
+
+### Fixed
+
+- The MFT record parser now recognises the on-disk `0x10000000` directory
+  flag in `$FILE_NAME` attributes (as well as the Win32 `0x10` bit used by
+  synthetic fixtures). A real elevated MFT build of `C:` previously reported
+  folders as zero-byte files or lost them; it now reports files and folders
+  separately (verified live: 7,296,384 files and 1,052,869 folders on the
+  test machine's `C:`).
+- USN updates request `USN_RECORD_V2` explicitly through
+  `READ_USN_JOURNAL_DATA_V1` (newer Windows can return V4 records whose layout
+  the V2 unpacker skipped) and mask the file reference to its 48-bit record
+  number before `FSCTL_GET_NTFS_FILE_RECORD`.
+- `serve` exits cleanly when the pipe already belongs to another running
+  instance; `service install`/`start` stop an existing pipe service before
+  starting the scheduled task.
+
+
 ## 0.3.1 - 2026-12-25
 
 ### Fixed

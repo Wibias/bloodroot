@@ -1,0 +1,60 @@
+namespace bloodroot_index
+
+// One newline-terminated JSON document per local pipe connection. Both sides
+// always send every field so decoding never depends on optional defaults.
+@derive(std.Json)
+pub struct ServiceRequest {
+    pub cmd: str
+    pub query: str
+    pub limit: u64
+    pub drive: str
+}
+
+@derive(std.Json)
+pub struct ServiceHit {
+    pub path: str
+    pub size: u64
+    pub dir: bool
+    pub drive: str
+}
+
+@derive(std.Json)
+pub struct ServiceDrive {
+    pub root: str
+    pub state: str
+    pub source: str
+    pub files: u64
+    pub dirs: u64
+    pub bytes: u64
+    pub progress: u64
+    pub error: str
+}
+
+@derive(std.Json)
+pub struct ServiceResponse {
+    pub ok: bool
+    pub error: str
+    pub service: str
+    pub elevated: bool
+    pub hits: Vec<ServiceHit>
+    pub limited: bool
+    pub took_ms: u64
+    pub content_files: u64
+    pub scanned_content: bool
+    pub drives: Vec<ServiceDrive>
+}
+
+pub fn request_json(cmd: str, query: str, limit: u64, drive: str) -> str {
+    std.json.encode(ServiceRequest { cmd: cmd.clone(), query: query.clone(), limit, drive: drive.clone() })
+}
+
+pub fn response_json(r: ServiceResponse) -> str { std.json.encode(r) }
+
+priv fn empty_response(ok: bool, error: str, elevated: bool) -> ServiceResponse {
+    ServiceResponse {
+        ok, error: error.clone(), service: SERVICE_VERSION, elevated, hits: [], limited: false,
+        took_ms: 0, content_files: 0, scanned_content: false, drives: [],
+    }
+}
+
+pub const SERVICE_VERSION: str = "0.4.0"

@@ -1,0 +1,410 @@
+namespace bloodroot_index
+
+// Tests for the query language: tokenization, field filters, glob and regex
+// engines, three-valued prefiltering, and metadata/content matching.
+
+priv fn test_meta(name: str, path: str, size: u64, is_dir: bool, drive: str) -> SearchMeta {
+    SearchMeta { name: name.clone(), path: path.clone(), size, is_dir, drive: drive.clone() }
+}
+
+priv fn test_file(name: str) -> SearchMeta {
+    test_meta(name, name, 10u64, false, "C:")
+}
+
+priv fn test_compile(query: str) -> Query {
+    match compile_query(query) {
+        .Ok(q) => q,
+        .Err(_) => {
+            assert false
+            Query {}
+        }
+    }
+}
+
+priv fn test_err(query: str) -> str {
+    match compile_query(query) {
+        .Ok(_) => {
+            assert false
+            ""
+        }
+        .Err(e) => e,
+    }
+}
+
+priv fn test_match_meta(query: str, m: SearchMeta) -> bool {
+    let q = test_compile(query)
+    let empty: Vec<u8> = []
+    q.matches(m, empty.view_of(), false)
+}
+
+priv fn test_match_content(query: str, m: SearchMeta, content: str) -> bool {
+    let q = test_compile(query)
+    let bytes = std.bytes.of_str(content)
+    q.matches(m, bytes.view_of(), true)
+}
+
+test "empty and malformed queries are rejected" {
+    assert test_err("").len() > 0u64
+    assert test_err("   \t\n ").len() > 0u64
+    assert std.text.contains(test_err("\"unterminated"), "quote")
+    assert std.text.contains(test_err("(alpha beta"), "group")
+    assert std.text.contains(test_err("()"), "term")
+    assert std.text.contains(test_err("foo)"), "')'")
+    assert std.text.contains(test_err("--foo"), "NOT")
+    assert std.text.contains(test_err("!!foo"), "NOT")
+    assert test_err("-").len() > 0u64
+    assert test_err("!").len() > 0u64
+    assert test_err("- ").len() > 0u64
+    assert test_err("foo OR").len() > 0u64
+    assert test_err("foo |").len() > 0u64
+    assert test_err("OR foo").len() > 0u64
+    assert test_err("foo || bar").len() > 0u64
+    assert test_err("name:").len() > 0u64
+    assert test_err("name: foo").len() > 0u64
+    assert test_err("type:link").len() > 0u64
+    assert test_err("drive:").len() > 0u64
+    assert test_err("size:10mb").len() > 0u64
+    assert test_err("size:>10xb").len() > 0u64
+    assert test_err("size:>=999999999999999999999999tb").len() > 0u64
+    assert test_err("name:/unclosed").len() > 0u64
+}
+
+test "plain terms match name substrings case-insensitively" {
+    let report = test_file("Annual-Report-2026.PDF")
+    assert test_match_meta("report", report)
+    assert test_match_meta("REPORT", report)
+    assert test_match_meta("annual", report)
+    assert test_match_meta("annual report 2026", report)
+    assert !test_match_meta("budget", report)
+    assert test_match_meta("üBer", test_file("ÜBER.txt"))
+    assert test_match_meta("ÜBER", test_file("über.txt"))
+    assert test_match_meta("foo:bar", test_file("xfoo:barx.txt"))
+}
+
+test "quoted strings preserve spaces and decode escapes" {
+    let spaced = test_file("my annual report.txt")
+    assert test_match_meta("\"annual report\"", spaced)
+    assert !test_match_meta("\"annual  report\"", spaced)
+    let quoted = test_file("say \"hi\".txt")
+    assert test_match_meta("\"say \\\"hi\\\"\"", quoted)
+    let slashed = test_file("a\\b.txt")
+    assert test_match_meta("\"a\\\\b\"", slashed)
+}
+
+test "implicit AND binds tighter than OR" {
+    let alpha = test_file("alpha.txt")
+    let beta = test_file("beta.txt")
+    let both = test_file("alpha beta.txt")
+    let gamma = test_file("gamma.txt")
+    assert test_match_meta("alpha beta OR gamma", both)
+    assert test_match_meta("alpha beta OR gamma", gamma)
+    assert !test_match_meta("alpha beta OR gamma", alpha)
+    assert !test_match_meta("alpha beta OR gamma", beta)
+    assert test_match_meta("(alpha OR beta) gamma", test_file("beta gamma.txt"))
+    assert !test_match_meta("(alpha OR beta) gamma", alpha)
+    assert test_match_meta("alpha or beta", alpha)
+    assert test_match_meta("alpha OR beta", beta)
+    assert test_match_meta("alpha Or beta", beta)
+    assert test_match_meta("alpha | beta", beta)
+    assert !test_match_meta("alpha | beta", gamma)
+    assert test_match_meta("orange", test_file("orange.txt"))
+    assert test_match_meta("\"or\"", test_file("or.txt"))
+    assert test_err("or").len() > 0u64
+}
+
+test "prefix NOT applies to terms and parenthesized groups" {
+    let temp = test_file("temp.log")
+    let keep = test_file("keep.log")
+    assert !test_match_meta("-temp", temp)
+    assert test_match_meta("-temp", keep)
+    assert test_match_meta("!temp", keep)
+    assert !test_match_meta("!temp", temp)
+    assert test_match_meta("log -temp", keep)
+    assert !test_match_meta("log -temp", temp)
+    assert !test_match_meta("!(temp OR keep)", temp)
+    assert !test_match_meta("!(temp OR keep)", keep)
+    assert test_match_meta("!(temp OR keep)", test_file("other.log"))
+    assert test_match_meta("-(temp OR keep)", test_file("other.log"))
+    assert test_match_meta("(temp OR keep) -temp", keep)
+    assert test_match_meta("-name:*.tmp", keep)
+    assert !test_match_meta("-name:*.tmp", test_file("x.tmp"))
+    assert test_match_meta("!name:*.tmp", keep)
+}
+
+test "glob fields are anchored, case-insensitive and support wildcards and escapes" {
+    assert test_match_meta("name:*.txt", test_file("readme.TXT"))
+    assert !test_match_meta("name:*.txt", test_file("readme.txt.bak"))
+    assert test_match_meta("name:report?.md", test_file("report1.md"))
+    assert !test_match_meta("name:report?.md", test_file("report12.md"))
+    assert test_match_meta("name:r?port.md", test_file("report.md"))
+    assert test_match_meta("name:*", test_file("a.txt"))
+    assert test_match_meta("name:a\\*b.txt", test_file("a*b.txt"))
+    assert !test_match_meta("name:a\\*b.txt", test_file("axb.txt"))
+    assert test_match_meta("path:*/docs/*.md", test_meta("x", "C:/work/docs/a.md", 1u64, false, "C:"))
+    assert !test_match_meta("path:*/docs/*.md", test_meta("x", "C:/work/other/a.md", 1u64, false, "C:"))
+    assert test_match_meta("path:C:/work/*", test_meta("x", "C:/work/a.md", 1u64, false, "C:"))
+    assert test_match_meta("name:*A?B*", test_file("xxaZbxx"))
+    assert !test_match_meta("name:\"*.txt\"", test_file("readme.txt"))
+}
+
+test "extension, type and drive filters" {
+    let main = test_file("main.RS")
+    assert test_match_meta("ext:rs", main)
+    assert test_match_meta("EXT:RS", main)
+    assert !test_match_meta("ext:rs", test_file("rsx.txt"))
+    assert !test_match_meta("ext:rs", test_file("main.rs.bak"))
+    assert test_match_meta("ext:r?", test_file("lib.rb"))
+    assert !test_match_meta("ext:r?", test_file("lib.rb1"))
+    let dir = test_meta("folder.RS", "C:/folder.RS", 0u64, true, "C:")
+    assert !test_match_meta("ext:rs", dir)
+    assert !test_match_meta("ext:r*", dir)
+    assert !test_match_meta("ext:txt", test_file("README"))
+    assert !test_match_meta("ext:txt", test_file("trailing."))
+    assert test_match_meta("type:file", main)
+    assert !test_match_meta("type:file", dir)
+    assert test_match_meta("type:folder", dir)
+    assert test_match_meta("type:dir", dir)
+    assert test_match_meta("TYPE:FOLDER", dir)
+    assert test_match_meta("type:file ext:rs", main)
+    assert !test_match_meta("type:file ext:rs", dir)
+    let cdrive = test_meta("a", "C:/a", 1u64, false, "C:")
+    assert test_match_meta("drive:c", cdrive)
+    assert test_match_meta("drive:C:", cdrive)
+    let cdrive2 = test_meta("a", "C:/a", 1u64, false, "C")
+    assert test_match_meta("drive:c:", cdrive2)
+    assert test_match_meta("drive:C", cdrive2)
+    assert !test_match_meta("drive:d", cdrive)
+    assert test_match_meta("DRIVE:C", cdrive)
+}
+
+test "size comparisons parse decimal suffixes" {
+    let small = test_meta("a", "C:/a", 499u64, false, "C:")
+    let exact500 = test_meta("a", "C:/a", 500u64, false, "C:")
+    let mb10 = test_meta("a", "C:/a", 10_000_000u64, false, "C:")
+    let mb10p = test_meta("a", "C:/a", 10_000_001u64, false, "C:")
+    let gb2 = test_meta("a", "C:/a", 2_000_000_000u64, false, "C:")
+    let gb2p = test_meta("a", "C:/a", 2_000_000_001u64, false, "C:")
+    assert test_match_meta("size:<500", small)
+    assert !test_match_meta("size:<500", exact500)
+    assert test_match_meta("size:<=500", exact500)
+    assert test_match_meta("size:>=10mb", mb10)
+    assert !test_match_meta("size:>10mb", mb10)
+    assert test_match_meta("size:>10mb", mb10p)
+    assert test_match_meta("size:=10mb", mb10)
+    assert !test_match_meta("size:=10mb", mb10p)
+    assert test_match_meta("size:<=2gb", gb2)
+    assert !test_match_meta("size:<=2gb", gb2p)
+    assert test_match_meta("SIZE:>=1KB", test_meta("a", "C:/a", 1000u64, false, "C:"))
+    assert test_match_meta("size:>=1k", test_meta("a", "C:/a", 1000u64, false, "C:"))
+    assert test_match_meta("size:>=1m", test_meta("a", "C:/a", 1_000_000u64, false, "C:"))
+    assert test_match_meta("size:>=1g", test_meta("a", "C:/a", 1_000_000_000u64, false, "C:"))
+    assert test_match_meta("size:>=1t", test_meta("a", "C:/a", 1_000_000_000_000u64, false, "C:"))
+    assert test_match_meta("size:>=1TB", test_meta("a", "C:/a", 1_000_000_000_000u64, false, "C:"))
+    assert test_match_meta("size:=500b", exact500)
+    assert test_match_meta("size:>=0", small)
+    assert test_match_meta("name:a size:>1kb", test_meta("a", "C:/a", 1001u64, false, "C:"))
+    assert !test_match_meta("name:a size:>1kb", test_meta("a", "C:/a", 1000u64, false, "C:"))
+    assert test_match_meta("size:==500", exact500)
+}
+
+test "path terms, globs and regex filters" {
+    let m = test_meta("notes.md", "D:/projects/docs/notes.md", 42u64, false, "D:")
+    assert test_match_meta("path:docs", m)
+    assert test_match_meta("path:D:/projects", m)
+    assert test_match_meta("PATH:DOCS", m)
+    assert test_match_meta("path:*/docs/*.md", m)
+    assert test_match_meta("path:projects/docs/notes.md", m)
+    assert !test_match_meta("path:docs", test_meta("notes.md", "D:/projects/notes.md", 42u64, false, "D:"))
+    let p2 = test_meta("run2.md", "D:/docs/run2.md", 42u64, false, "D:")
+    assert test_match_meta("path:/[0-9]+\\.md$/", p2)
+    assert !test_match_meta("path:/[0-9]+\\.md$/", m)
+}
+
+test "content terms match file bytes and skip directories" {
+    let m = test_file("notes.txt")
+    assert test_match_content("content:secret", m, "top SECRET data")
+    assert !test_match_content("content:secret", m, "nothing here")
+    assert test_match_content("content:\"hello world\"", m, "say hello world!")
+    assert !test_match_content("content:\"hello world\"", m, "hello  world")
+    assert test_match_content("content:/foo[0-9]+bar/", m, "xx Foo123bar yy")
+    assert test_match_content("content:/^needle$/i", m, "NEEDLE")
+    assert !test_match_content("content:/^needle$/i", m, "a needle")
+    let q = test_compile("content:/a/")
+    let raw: Vec<u8> = [255u8, 65u8, 0u8]
+    assert q.matches(m, raw.view_of(), true)
+    let dir = test_meta("dir.txt", "C:/dir.txt", 0u64, true, "C:")
+    assert !test_match_content("content:secret", dir, "secret")
+    let cq = test_compile("content:secret")
+    assert cq.may_match(m)
+    assert !cq.matches(m, raw.view_of(), false)
+    assert !cq.may_match(dir)
+}
+
+test "regex supports literals, anchors, classes, escapes, groups, alternation and quantifiers" {
+    let f = test_file("Abc-123_file.TXT")
+    assert test_match_meta("/abc/", f)
+    assert test_match_meta("/ABC/", f)
+    assert test_match_meta("/abc/i", f)
+    assert test_match_meta("/^abc/", f)
+    assert !test_match_meta("/^123/", f)
+    assert test_match_meta("/\\.txt$/i", f)
+    assert test_match_meta("/a.c/", f)
+    assert test_match_meta("/[a-c]+-[0-9]+/", f)
+    assert test_match_meta("/[^0-9]+/", f)
+    assert !test_match_meta("/^[^a-z]+$/", f)
+    assert test_match_meta("/\\d+/", f)
+    assert test_match_meta("/\\w+_\\w+/", f)
+    assert test_match_meta("/\\s/", test_file("a b.txt"))
+    assert !test_match_meta("/\\s/", f)
+    assert test_match_meta("/foo\\.txt/", test_file("foo.txt"))
+    assert !test_match_meta("/foo\\.txt/", test_file("fooxtxt"))
+    assert test_match_meta("/(ab|cd)+/", test_file("abcdab.txt"))
+    assert test_match_meta("/a?b/", test_file("b.txt"))
+    assert test_match_meta("/a*/", test_file("xyz"))
+    assert test_match_meta("/a+b/", test_file("aaab.txt"))
+    assert !test_match_meta("/a+b/", test_file("b.txt"))
+    assert test_match_meta("/a{2,3}b/", test_file("aaab.txt"))
+    assert !test_match_meta("/^a{4,}b$/", test_file("aaab"))
+    assert test_match_meta("/^a{4,}b$/", test_file("aaaab"))
+    assert test_match_meta("/^a{3}b$/", test_file("aaab"))
+    assert !test_match_meta("/^a{3}b$/", test_file("aab"))
+    assert test_match_meta("/a\\*b/", test_file("a*b.txt"))
+    assert test_match_content("content:/\\d{3}-\\d{4}/", test_file("x"), "call 555-1234 now")
+    assert test_match_meta("name:/^report-\\d+\\.md$/i", test_file("Report-42.MD"))
+    assert test_match_meta("name:/^report-\\d+\\.md$/i", test_file("Report-42.md"))
+    assert !test_match_meta("name:/^report-\\d+\\.md$/i", test_file("report-42.md.bak"))
+}
+
+test "malformed regexes and overlong patterns are rejected" {
+    assert test_err("/[abc/").len() > 0u64
+    assert test_err("/(abc/").len() > 0u64
+    assert test_err("/abc)/").len() > 0u64
+    assert test_err("/[z-a]/").len() > 0u64
+    assert test_err("/[]/").len() > 0u64
+    assert test_err("/abc\\/").len() > 0u64
+    assert test_err("/*a/").len() > 0u64
+    assert test_err("/a{2,1}/").len() > 0u64
+    assert test_err("/a{2,x}/").len() > 0u64
+    assert test_err("/a{2/").len() > 0u64
+    assert test_err("/a/g").len() > 0u64
+    assert test_err("name:/(abc/").len() > 0u64
+    let thousand = ""
+    for _ in 0..1001u64 { thousand.push("a") }
+    assert test_match_meta("/^a{1001}$/", test_file(thousand))
+    assert test_err("/a{999999999999999999999}/").len() > 0u64
+    let long = ""
+    for _ in 0..257u64 { long.push("a") }
+    let over = "/"
+    over.push(long)
+    over.push("/")
+    assert test_err(over).len() > 0u64
+}
+
+test "pathological regexes stop at the step budget" {
+    let q = test_compile("content:/^(a+)+b$/")
+    let m = test_file("x.txt")
+    let bytes = std.bytes.of_str("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    assert !q.matches(m, bytes.view_of(), true)
+}
+
+test "three-valued prefiltering treats unavailable content as unknown" {
+    let report = test_file("report.txt")
+    let other = test_file("other.txt")
+    let empty: Vec<u8> = []
+    let yes = std.bytes.of_str("top secret")
+    let no = std.bytes.of_str("nothing")
+    let c_only = test_compile("content:secret")
+    assert c_only.may_match(report)
+    assert !c_only.matches(report, empty.view_of(), false)
+    assert c_only.matches(report, yes.view_of(), true)
+    assert !c_only.matches(report, no.view_of(), true)
+
+    let or_q = test_compile("name:report OR content:secret")
+    assert or_q.may_match(report)
+    assert or_q.matches(report, empty.view_of(), false)
+    assert or_q.matches(report, no.view_of(), true)
+    assert or_q.may_match(other)
+    assert !or_q.matches(other, empty.view_of(), false)
+    assert or_q.matches(other, yes.view_of(), true)
+
+    let and_q = test_compile("name:report content:secret")
+    assert and_q.may_match(report)
+    assert !and_q.matches(report, empty.view_of(), false)
+    assert and_q.matches(report, yes.view_of(), true)
+    assert !and_q.may_match(other)
+    assert !and_q.matches(other, yes.view_of(), true)
+
+    let not_q = test_compile("-content:secret")
+    assert not_q.may_match(report)
+    assert !not_q.matches(report, empty.view_of(), false)
+    assert not_q.matches(report, no.view_of(), true)
+    assert !not_q.matches(report, yes.view_of(), true)
+
+    let comb = test_compile("name:report OR -content:secret")
+    assert comb.may_match(other)
+    assert !comb.matches(other, empty.view_of(), false)
+    assert comb.matches(other, no.view_of(), true)
+    assert !comb.matches(other, yes.view_of(), true)
+
+    let comb2 = test_compile("name:report -content:secret")
+    assert comb2.may_match(report)
+    assert !comb2.matches(report, empty.view_of(), false)
+    assert comb2.matches(report, no.view_of(), true)
+    assert !comb2.matches(report, yes.view_of(), true)
+    assert !comb2.may_match(other)
+
+    let dir = test_meta("dir", "C:/dir", 0u64, true, "C:")
+    assert !c_only.may_match(dir)
+    assert not_q.may_match(dir)
+    assert not_q.matches(dir, empty.view_of(), false)
+}
+
+test "uses_path and uses_content report structural term presence" {
+    let plain = test_compile("alpha beta")
+    assert !plain.uses_path()
+    assert !plain.uses_content()
+    let p = test_compile("path:docs")
+    assert p.uses_path()
+    assert !p.uses_content()
+    let c = test_compile("content:secret")
+    assert !c.uses_path()
+    assert c.uses_content()
+    let both = test_compile("path:docs content:secret")
+    assert both.uses_path()
+    assert both.uses_content()
+    let neg = test_compile("-content:secret")
+    assert neg.uses_content()
+    assert !neg.uses_path()
+    let orc = test_compile("name:a OR content:b")
+    assert orc.uses_content()
+    assert !orc.uses_path()
+    let glob = test_compile("path:*.rs")
+    assert glob.uses_path()
+    assert !glob.uses_content()
+    let regex_name = test_compile("/abc/")
+    assert !regex_name.uses_path()
+    assert !regex_name.uses_content()
+}
+
+test "field names accept mixed case" {
+    let m = test_meta("Report.MD", "C:/Work/Report.MD", 2048u64, false, "C:")
+    assert test_match_meta("NAME:report", m)
+    assert test_match_meta("Path:work/report", m)
+    assert test_match_meta("EXT:md", m)
+    assert test_match_meta("TYPE:file", m)
+    assert test_match_meta("DRIVE:c:", m)
+    assert test_match_meta("SIZE:>1kb", m)
+    assert test_match_content("Content:REPORT", m, "x report y")
+}
+
+test "implicit AND and OR evaluate with metadata only when content is absent" {
+    let report = test_file("report.txt")
+    let other = test_file("other.txt")
+    let q = test_compile("name:report OR content:secret")
+    assert q.may_match(report)
+    assert q.may_match(other)
+    let q2 = test_compile("name:report content:secret")
+    assert q2.may_match(report)
+    assert !q2.may_match(other)
+}
+

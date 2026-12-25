@@ -33,7 +33,7 @@ That prints the folder total and its largest items, largest first. Open the nati
 - **Collector and Recycle Bin.** Stage paths in the Collector and move the selection to the Windows Recycle Bin after confirmation. Restoring a mistaken item stays a Windows Recycle Bin operation. Linked worktree folders and their `.git` pointer stay review-only, while rebuildable artifacts inside a worktree (such as `node_modules` or a Rust `target` folder) can be collected like any other finding.
 - **Read-only Git worktree review.** Inspect linked worktrees without fetching, pushing or deleting anything. Local Git checks run with hooks, fsmonitor and optional locks disabled, ignore user and system Git config, and read attributes from the empty tree so a repository's `.gitattributes` filters cannot run. Run Git checks only on repositories you trust. `--online` optionally asks GitHub for branch and pull-request state through an authenticated `gh`.
 - **Local CLI and JSON.** `scan`, `findings`, `worktrees` and `search` work without opening a window.
-- **Bloodroot Index (optional extension).** A separate console app, `bloodroot-index.exe`, builds a read-only NTFS index straight from the Master File Table and keeps it fresh from the USN journal, so whole-drive name search is instant. `bloodroot-index build C:` needs an elevated prompt and never writes to the volume; `--walk` builds the same index through the directory lister without elevation. `search`, `update`, `watch`, `info` and `verify` work on the saved index. The extension is its own Blood project in `extensions/index` (own `package.blood`, `src/`, `native/` and tests, depending only on std), so the repository is a small monorepo of two separate projects. The MFT parser is bounds-checked and any failure falls back to the normal scanner.
+- **Bloodroot Index (optional extension).** `bloodroot-index.exe` serves an in-memory index per local drive over an owner-only local pipe and keeps MFT-built indexes fresh from the USN journal. The **Index search** workspace in Bloodroot (sidebar or Ctrl+Shift+F) searches every indexed drive live without spawning a process per query, with drive status, Rebuild, Reveal and Copy actions. The service can be installed as an elevated logon task with `service install`; manual starts auto-elevate for MFT builds or fall back to directory-walk snapshots. Queries support operators, globs, bounded regex, size/path/ext/type/drive filters and bounded content search. The extension remains its own Blood project in `extensions/index` (own `package.blood`, `src/`, `native/` and tests).
 
 ## Requirements
 
@@ -75,6 +75,11 @@ bloodroot PATH                open the app and scan PATH
 bloodroot scan PATH [--json] [--depth N] [--top N]
 bloodroot findings [PATH] [--json]
 bloodroot worktrees [PATH] [--json] [--online]
+bloodroot-index build [DRIVE] [--walk] [--all] [--no-elevate]
+bloodroot-index search [DRIVE] QUERY [--limit N] [--dirs|--files] [--json] [--service]
+bloodroot-index serve [--all] [--interval MS]
+bloodroot-index status
+bloodroot-index service install|uninstall|start|stop|status
 ```
 
 Examples:
@@ -93,42 +98,51 @@ JSON documents use `schema_version: 1` and `bloodroot_version`. The `worktrees` 
 
 ## Bloodroot Index extension
 
-`bloodroot-index.exe` is an optional console extension that gives Bloodroot Everything-style instant file search without walking every folder:
+`bloodroot-index.exe` is an optional console extension plus background service that gives Bloodroot Everything-style instant file search without walking every folder:
 
 ```powershell
-# elevated terminal: read-only MFT build (fastest)
+# one-time autostart setup (UAC prompt; runs elevated at logon)
+.\dist\bloodroot-index.exe service install
+# or run the service by hand (UAC prompt for MFT; walk fallback if cancelled)
+.\dist\bloodroot-index.exe serve --all
+# build one drive explicitly (read-only MFT, fastest)
 .\dist\bloodroot-index.exe build C:
-# without elevation: same index from the directory lister (slower)
+# without elevation: snapshot from the directory lister (slower)
 .\dist\bloodroot-index.exe build C: --walk
-.\dist\bloodroot-index.exe search C: report --limit 20
+.\dist\bloodroot-index.exe search report --limit 20
+.\dist\bloodroot-index.exe search "ext:rs size:>1mb content:todo" --service
 .\dist\bloodroot-index.exe update C:
 .\dist\bloodroot-index.exe watch C: --interval 2000
-.\dist\bloodroot-index.exe info C:
+.\dist\bloodroot-index.exe info
 .\dist\bloodroot-index.exe verify C:
+.\dist\bloodroot-index.exe status
 ```
 
 ### Does it work, and how?
 
-- **Is it part of the app?** It is a separate console executable shipped in the same GitHub release. The Bloodroot window opens, scans, saves scans and cleans up without it; it never starts the indexer for you. The GUI's search does not read the `.bri` index yet, so index search is currently a command-line feature of `bloodroot-index.exe` (or `--json` for scripts).
-- **Does it work?** Yes. `build C: --walk` needs no special rights and works on any drive; it is covered by the extension tests together with the MFT parser, search, update merge and `verify`. The faster MFT path (`build C:` without `--walk`) and USN updates (`update`, `watch`) need an NTFS volume and an elevated terminal. Without elevation, or on a non-NTFS volume, they stop with a clear message instead of guessing.
-- **What is the difference?** An MFT-built index can be kept fresh from the USN journal, so `update` and `watch` only process changes since the stored USN. A `--walk` index is a read-only snapshot built through the normal directory lister; it answers `search`/`info`/`verify`, but cannot be USN-updated and must be rebuilt with `--walk` to refresh it.
-- **How do I check it?** Run `bloodroot-index.exe verify C:`: it compares the index totals of every top-level folder with a real directory scan and prints `MISMATCH` or `MISSING` (exit code 1) when something differs. `info C:` shows file/folder counts, source (MFT or directory walk), whether the USN journal is tracked, and the stored path and USN position.
-- **Where are the details?** [extensions/index/README.md](extensions/index/README.md) lists the source files, storage format, commands and safety checks.
+- **Background service and autostart.** `serve` keeps one index per local fixed/removable drive in memory and answers queries over `\\.\pipe\BloodrootIndex.v1` with the owner-only default security descriptor and `PIPE_REJECT_REMOTE_CLIENTS`. `service install` registers `BloodrootIndex` as a per-user logon task with highest privileges and starts it; `service uninstall` removes it; `service start|stop|status` manage/check it. Without the task, the Bloodroot window starts the service once on demand and reuses it for every search.
+- **Window integration.** **Index search** in the sidebar (Ctrl+Shift+F) sends debounced queries to the service and shows hits with Reveal in Explorer and Copy path. The strip under the field shows each drive as ready (MFT + USN or walk snapshot), indexing, updating or pending; **Rebuild index** asks the service to rebuild every drive.
+- **Multi-drive search.** One saved `.bri` per drive. `search QUERY` without a drive loads all saved indexes, merges and sorts hits, and includes the drive; `search C: QUERY` stays single-drive. The service searches all loaded drives in memory.
+- **Query language.** Implicit AND between terms, `OR` / `|`, parentheses, `-` or `!` negation, quoted values, globs (`*`, `?`), and bounded regex `/pattern/flags`. Fields: `name:`, `path:`, `ext:`, `type:file|dir`, `drive:C`, `size:>10mb` (`> >= < <= =`, b/kb/mb/gb/tb), and `content:term` or `content:/regex/`. Content search reads at most 2 MiB per file and 64 MiB per query, skips directories for positive content terms, and reports how many files it read. Regex patterns are limited to 256 bytes and 100,000 matching steps.
+- **Does it work?** Yes. `--walk` needs no special rights and works on any drive; the MFT/USN path needs NTFS and elevation. `build`, `update` and `watch` request UAC elevation when needed; cancelling the prompt or choosing a non-NTFS drive falls back to a directory-walk snapshot for `build` and reports a clear hint for `update`/`watch`. `serve` uses MFT + USN updates when elevated and walk snapshots otherwise. An installed logon task starts `serve` elevated without a per-logon prompt.
+- **MFT vs walk.** An MFT-built index records the USN journal position and is updated incrementally every interval (loaded by `serve` at startup). A walk index is a snapshot: it answers search/status/verify but cannot be USN-updated; rebuild it with **Rebuild index** in the window, `build C: --walk`/`build --all`, or restart `serve` with an explicit drive/`--all`.
+- **How do I check it?** `verify C:` compares top-level folder totals with a real directory scan and prints `MISMATCH`/`MISSING` (exit code 1). `info` shows counts, source, journal tracking and stored path; `status` shows the running service, elevation and per-drive state.
+- **Where are the details?** [extensions/index/README.md](extensions/index/README.md) lists source files, storage, commands and safety checks.
 
 The extension lives in its own project folder, `extensions/index`, with its own `package.blood`, `src/`, `native/` and tests; run `blood check`, `blood lint`, `blood test` and `blood build bloodroot_index.main` from that folder. It depends only on std and can be built, tested and released on its own.
 
 - **Read-only by construction.** The volume is opened with `GENERIC_READ` only; nothing is written to the disk. The index lives in `%LOCALAPPDATA%\Bloodroot\index\<drive>.bri` and is written atomically.
-- **Bounded parsing.** Every NTFS record, attribute, data run and USN entry is length-checked before it is read; malformed data fails the call and the directory lister remains the fallback. The MFT/USN path requires NTFS and an elevated terminal; without elevation `build` explains the requirement and `--walk` builds the same index from directories.
-- **Updates and heartbeat.** `update` reads the USN journal from the stored USN and refreshes changed records from the MFT; a stale journal or a transient read error triggers an automatic MFT rebuild instead of stopping, and the name arena is compacted after updates. `watch` repeats that on an interval; only access-denied or walk-built indexes stop it.
+- **Bounded parsing.** Every NTFS record, attribute, data run and USN entry is length-checked before it is read; malformed data fails the call and the directory lister remains the fallback.
+- **Updates and heartbeat.** `update` and the service read the USN journal from the stored position and refresh changed records from the MFT; a stale journal or a transient read error triggers an automatic MFT rebuild instead of stopping, and the name arena is compacted after updates. `watch` repeats that on an interval; only access-denied or walk-built indexes stop it.
 - **Hard links are recorded by name.** Every non-DOS `$FILE_NAME` of a record is indexed: the primary name counts its bytes once (files, folders, bytes stats) and extra names stay searchable link entries carrying the real size, so any hard-link path finds the file without double-counting space.
 - **Verification.** `bloodroot-index verify C:` compares the index totals of every top-level folder with a real directory scan and reports any file-count or byte mismatch or missing path.
 - **Index layout.** Entries are sorted by MFT record number, names live in a UTF-8 arena, and path resolution follows parent references with a 256-step cycle guard. A walk-built index reports its source as "directory walk (fallback)" and cannot be USN-updated.
-- **Tests.** `extensions/index/src/tests.blood` covers the MFT record parser on synthetic records (name, parent, size, kind, hard-link names, garbage), directory-walk indexing, search filters, the update merge (rename, delete, hard links), name compaction and top-level totals. The app keeps its own scanner and bulk-listing tests in `src/windows_tests.blood`.
+- **Tests.** `extensions/index/src/tests.blood` covers the MFT record parser on synthetic records (name, parent, size, kind, hard-link names, garbage), directory-walk indexing, the update merge (rename, delete, hard links), name compaction and top-level totals. `query_tests.blood` covers the full query language and `service_tests.blood` covers filters, content reading, regex, size/path/type/negation, multi-drive merging and drive detection; the service file also tests JSON request handling. The app keeps its own scanner and bulk-listing tests in `src/windows_tests.blood`.
 
 ## Windows details and current limits
 
 - Windows sizes are **logical file sizes**, not NTFS cluster allocation or deduplicated clone accounting. Deletion estimates count the files under the selected paths and are approximate.
-- The Bloodroot Index MFT/USN path needs NTFS and an elevated terminal; non-NTFS volumes or unelevated runs use `--walk` (directory lister). The index is a search aid: file sizes come from the MFT `$DATA` attribute (or the `$FILE_NAME` size when an attribute list holds the data), matching logical file sizes.
+- The Bloodroot Index MFT/USN path needs NTFS and an elevated process; non-NTFS volumes or unelevated runs use `--walk` (directory lister snapshots). The installed logon task runs elevated; starting `serve` by hand unelevated skips pending drives until Rebuild unless `--all` was passed explicitly. Index entries carry names, size, type and parent references; modification dates are not part of the index yet, so date filters are not offered. Regex and glob matching fold ASCII case; non-ASCII bytes match literally.
 - Background file-watch events do not currently rewrite the live tree on Windows; use **Rescan** or restart to pick up external changes.
 - Administrator helper, Full Disk Access prompts and APFS snapshot controls are macOS-only features and are disabled in the Windows build.
 - The Leech animated 3D layered path cutaway and its age/category range filter panel are not merged yet.
