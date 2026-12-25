@@ -117,7 +117,17 @@ pub fn Bloodroot.action(mut a: Bloodroot, sh: ui.Window, msg: UiMsg) needs { UiS
         .Finding(i) => {
             if a.results() && i < a.session.findings.len() {
                 let f = a.session.findings[i]
-                if !f.nodes.is_empty() { let ix = f.nodes[0]; a.visit(ix) }
+                if !f.nodes.is_empty() {
+                    let ix = f.nodes[0]
+                    let parent = a.session.tree.nodes[ix].parent
+                    if f.fix is .Worktrees && parent is .Some(at) && a.session.tree.nodes[ix].kind == .Dir {
+                        // Reveal the worktree folder in its parent so its size,
+                        // date and review label are visible. Entering a nearly
+                        // empty worktree would only select its .git pointer file.
+                        a.navigate(at, false)
+                        a.select_item(ix)
+                    } else { a.visit(ix) }
+                }
             }
         }
         .Fix(i) => a.fix(sh, i)

@@ -22,6 +22,9 @@ priv fn Bloodroot.details(a: Bloodroot, mut v: ui.View<UiMsg>, ix: u64, w: f32) 
     caption(mut v, "amount", w - 118.0, 62.0, 94.0, 31.0, format_size(n.size), 16.0, true, p.text, .Right)
     let detail = if virtual { "Volume accounting" } else { fit_path(mut v, a.shorten(s.shown_path(ix)), w - 108.0) }
     caption(mut v, "path", 82.0, 94.0, w - 106.0, 23.0, detail, 12.0, false, p.dim, .Left)
+    if !virtual {
+        caption(mut v, "modified", 24.0, 121.0, w - 48.0, 20.0, "Modified  ${format_modified(n.modified)}", 12.5, false, p.dim, .Left)
+    }
     caption(mut v, "summary", 24.0, 163.0, w - 48.0, 24.0, label, 14.0, true, ink, .Left)
     let note = if virtual { "Open scan details to check permissions and unreadable folders." }
         else if ix == 0 { "Bloodroot keeps the scan root in place. Choose a file or folder inside it to collect." }

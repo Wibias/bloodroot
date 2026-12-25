@@ -209,8 +209,11 @@ pub fn Bloodroot.inspector(a: Bloodroot, mut v: ui.View<UiMsg>) {
         glyph(mut v, "folder", inset, 21.0, 22.0, item_symbol(n), 16.0, a.item_ink(ix))
         caption(mut v, "name", 48.0, 15.0, w - 100.0, 34.0, n.name, 19.0, true, p.text, .Left)
         icon_button(mut v, "info", w - 48.0, 16.0, "info.circle", .Panel(.Details(ix)), p, p.panel, p.dim, .Details)
-        caption(mut v, "share", inset, 48.0, w - 40.0, 22.0, share_text(s, ix), 13.0, false, p.dim, .Left)
-        v.stack("preview-at", point_box((w - d) * 0.5, 75.0, d, d)) { mut v =>
+        caption(mut v, "share", inset, 47.0, w - 40.0, 21.0, share_text(s, ix), 13.0, false, p.dim, .Left)
+        if n.kind != .Other {
+            caption(mut v, "modified", inset, 66.0, w - 40.0, 19.0, "Modified  ${format_modified(n.modified)}", 12.0, false, p.dim, .Left)
+        }
+        v.stack("preview-at", point_box((w - d) * 0.5, 92.0, d, d)) { mut v =>
             v.stack("preview", ui.Box.fixed(d, d)) { mut v =>
                 if has_children {
                     paint_chart(mut v, a.preview, s, .None, .None, p, p.panel)
@@ -224,7 +227,7 @@ pub fn Bloodroot.inspector(a: Bloodroot, mut v: ui.View<UiMsg>) {
                 v.on_click(.Navigate(ix))
             }
         }
-        let y = 86.0 + d
+        let y = 103.0 + d
         v.stack("notes-at", point_box(inset, y, w - 40.0, h - y - 66.0)) { mut v =>
             v.stack("notes", ui.Box.fill()) { mut v => a.inspector_notes(mut v, ix, w - 40.0, h - y - 66.0) }
         }

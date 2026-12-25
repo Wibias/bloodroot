@@ -63,6 +63,7 @@ fn scan_dir(path: str, ix: u64, depth: u64, live: u64,
             let child = nodes.len()
             nodes.push(Node {
                 name: name.clone(), size: 0, kind: .Dir, parent: .Some(ix), children: [], items: 0,
+                modified: entry.modified,
             })
             nodes[ix].children.push(child)
             let child_live = if mode == .Live && live != NO_LIVE && depth < LIVE_DEPTH {
@@ -84,6 +85,7 @@ fn scan_dir(path: str, ix: u64, depth: u64, live: u64,
             let child = nodes.len()
             nodes.push(Node {
                 name, size, kind: .File, parent: .Some(ix), children: [], items: 1,
+                modified: entry.modified,
             })
             nodes[ix].children.push(child)
             nodes[ix].size += size
@@ -139,8 +141,6 @@ pub fn scan_tree(root: str, mode: ScanMode) -> Tree needs { Platform, WinListSys
     let _ = std.sync.Mutex.into_inner(move p)
     tree
 }
-
-pub fn scan(root: str) -> Tree needs { Platform, WinListSys } { scan_tree(root, .Full) }
 
 priv fn subtree_bytes(path: str, depth: u64, mut scratch: Vec<u8>) -> u64 needs { Platform, WinListSys } {
     if depth > MAX_SCAN_DEPTH { return 0 }

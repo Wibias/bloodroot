@@ -17,6 +17,13 @@ pub fn Session.can_collect(s: Session, ix: u64) -> bool {
     for finding in s.findings {
         if finding.collectable() { continue }
         for root in finding.nodes {
+            if finding.fix is .Worktrees {
+                // A linked worktree itself and its .git pointer stay review-only.
+                // Rebuildable artifacts inside a worktree are ordinary cleanup
+                // items, so they must not be blocked by the review bookmark.
+                if ix == root || (s.tree.nodes[ix].kind == .File && s.tree.nodes[ix].parent == .Some(root) && s.tree.nodes[ix].name == ".git") { return false }
+                continue
+            }
             if s.tree.is_ancestor_or_self(root, ix) { return false }
         }
     }
@@ -156,11 +163,12 @@ pub fn Session.trash_path(s: Session, ix: u64) -> Option<str> needs { Platform }
     if s.resolved_root.is_empty() || s.root_in_bundle { return .None }
     let parent = s.tree.nodes[ix].parent?
     let path = s.tree.path_of(parent)
-    let expected = if s.root == "/" { path.clone() } else {
-        let tail = path[s.tree.root_path.len()..path.len()]
-        if tail.is_empty() { s.resolved_root.clone() }
-        else { join_rel(s.resolved_root, tail[1..tail.len()].clone()) }
-    }
+    // A drive root keeps its trailing slash (`D:/`), so the relative tail is
+    // either empty, starts with `/`, or (below a drive root) directly with a name.
+    let tail = path[s.tree.root_path.len()..path.len()]
+    let rel = if tail.starts_with("/") { tail[1..tail.len()].clone() } else { tail.clone() }
+    let expected = if s.root == "/" { path.clone() } else if rel.is_empty() { s.resolved_root.clone() }
+        else { join_rel(s.resolved_root, rel) }
     if canonical_path(path)? != expected || path_in_bundle(expected) { return .None }
     .Some(std.path.join(expected, s.tree.nodes[ix].name))
 }

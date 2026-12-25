@@ -25,9 +25,37 @@ pub fn format_count(n: u64) -> str {
     out
 }
 
+priv fn two_digits(n: u64) -> str {
+    if n < 10u64 { "0$n" } else { "$n" }
+}
+
+/// Formats a local Unix timestamp (as stored in Node.modified) as a short
+/// date and time. Zero means the listing or saved scan had no timestamp.
+pub fn format_modified(seconds: u64) -> str {
+    if seconds == 0u64 { return "not recorded" }
+    let local = seconds.to_i64()
+    let days = std.i64.div_floor(local, 86400)
+    let rest = local - days * 86400
+    let d = std.time.civil_from_days(days)
+    let hour = (rest / 3600).to_u64()
+    let minute = ((rest % 3600) / 60).to_u64()
+    "${d.year}-${two_digits(d.month.to_u64())}-${two_digits(d.day.to_u64())} ${two_digits(hour)}:${two_digits(minute)}"
+}
+
+pub fn format_modified_column(seconds: u64) -> str {
+    if seconds == 0u64 { "—" } else { format_modified(seconds) }
+}
+
 test "formats sizes and counts" {
     assert format_size(512) == "512 bytes"
     assert format_size(1_500_000) == "1.50 MB"
     assert format_size(13_400_000_000) == "13.4 GB"
     assert format_count(1345677) == "1,345,677"
+}
+
+test "formats last-modified timestamps with zero as unknown" {
+    assert format_modified(0u64) == "not recorded"
+    assert format_modified(86400u64 + 3600u64 + 1800u64 + 5u64) == "1970-01-02 01:30"
+    assert format_modified_column(0u64) == "—"
+    assert format_modified_column(86400u64) == "1970-01-02 00:00"
 }
