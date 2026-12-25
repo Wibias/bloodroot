@@ -347,6 +347,8 @@ pub fn git_worktree_commands(paths: Vec<str>) -> str {
 priv struct GitRepo { ix: u64, loose: u64 }
 
 priv fn project_finding(tree: Tree, move nodes: Vec<u64>, cargo: bool, min_size: u64, mut found: Vec<Finding>) {
+    // Largest project first, so "Show first" opens the most useful item.
+    nodes.sort_by { a, b => tree.nodes[b].size.cmp(tree.nodes[a].size) }
     let size: u64 = 0
     for ix in nodes { size += tree.nodes[ix].size }
     if nodes.is_empty() || size < min_size { return }
@@ -461,6 +463,7 @@ priv fn from_tree_min(tree: Tree, bases: Bases, min_size: u64) -> Vec<Finding> n
     for kind in BUILD_KINDS {
         let nodes = build_nodes[kind.ix()].clone()
         if nodes.is_empty() { continue }
+        nodes.sort_by { a, b => tree.nodes[b].size.cmp(tree.nodes[a].size) }
         let size: u64 = 0
         for ix in nodes { size += tree.nodes[ix].size }
         if size < min_size { continue }
@@ -470,14 +473,19 @@ priv fn from_tree_min(tree: Tree, bases: Bases, min_size: u64) -> Vec<Finding> n
         })
     }
     if !worktrees.is_empty() {
+        worktrees.sort_by { a, b => tree.nodes[b].size.cmp(tree.nodes[a].size) }
         let size: u64 = 0
         for ix in worktrees { size += tree.nodes[ix].size }
         if size >= min_size {
             let count = worktrees.len()
-            let noun = if count == 1 { "worktree" } else { "worktrees" }
+            let blurb = if count == 1 {
+                "In 1 worktree; its size includes source files. Review local changes and PRs with `bloodroot worktrees`"
+            } else {
+                "In $count worktrees; sizes include source files. Review local changes and PRs with `bloodroot worktrees`"
+            }
             found.push(Finding {
                 title: "Linked Git worktrees",
-                blurb: "In $count $noun; review local changes and PRs with `bloodroot worktrees`",
+                blurb,
                 safety: .Review, size, allocated: size, path: .Some(tree.path_of(worktrees[0])),
                 nodes: worktrees, fix: .Worktrees,
             })

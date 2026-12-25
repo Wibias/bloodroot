@@ -25,7 +25,9 @@ priv fn wheel(move e: ui.InputEvent) -> ui.Reply<UiMsg> {
 priv struct Columns {
     count: bool
     share: bool
+    modified: bool
     name_end: f32
+    modified_x: f32
     share_x: f32
     size_x: f32
 }
@@ -33,9 +35,12 @@ priv struct Columns {
 priv fn columns(w: f32) -> Columns {
     let count = w >= 520.0
     let share = w >= 385.0
+    let show_modified = w >= 600.0
     let size_x = w - 112.0
     let share_x = if share { size_x - 73.0 } else { size_x }
-    Columns { count, share, name_end: share_x - (if count { 76.0 } else { 8.0 }), share_x, size_x }
+    let modified_x = if show_modified { share_x - 226.0 } else { share_x }
+    let name_end = if show_modified { modified_x - 8.0 } else { share_x - (if count { 76.0 } else { 8.0 }) }
+    Columns { count, share, modified: show_modified, name_end, modified_x, share_x, size_x }
 }
 
 priv fn Bloodroot.table_header(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, cols: Columns) {
@@ -48,6 +53,7 @@ priv fn Bloodroot.table_header(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, cols
         hot_area(mut v, "by-name", 12.0, 5.0, cols.name_end - 14.0, 31.0, p.base, p.panel, .Sort(if order == .Name { .ReverseName } else { .Name }))
         caption(mut v, "name", 23.0, 0.0, cols.name_end - 26.0, TABLE_HEAD, "Name", 12.5, true, p.dim, .Left)
         if names { glyph(mut v, "name-sort", 63.0, 14.0, 14.0, if order == .Name { "chevron.up" } else { "chevron.down" }, 9.0, p.dim) }
+        if cols.modified { caption(mut v, "modified", cols.modified_x, 0.0, 128.0, TABLE_HEAD, "Modified", 12.5, true, p.dim, .Left) }
         if cols.count {
             hot_area(mut v, "by-count", cols.share_x - 74.0, 5.0, 70.0, 31.0, p.base, p.panel, .Sort(if order == .Files { .Fewest } else { .Files }))
             caption(mut v, "files", cols.share_x - 74.0, 0.0, 62.0, TABLE_HEAD, if order == .Files { "Files ↓" } else if order == .Fewest { "Files ↑" } else { "Files" }, 12.5, true, p.dim, .Right)
@@ -97,6 +103,9 @@ priv fn Bloodroot.file_row(a: Bloodroot, mut v: ui.View<UiMsg>, row: TreeRow, w:
         glyph(mut v, "icon", dx + 18.0, 9.0, 20.0, item_symbol(n), 14.0, shade)
         caption(mut v, "name", dx + 43.0, 0.0, columns.name_end - 56.0 - dx - pad, ROW_H, n.name, 14.0, chosen, ink, .Left)
         if collected { glyph(mut v, "added", columns.name_end - 34.0, 11.0, 16.0, "checkmark.circle.fill", 12.0, p.accent) }
+        if columns.modified {
+            caption(mut v, "modified", columns.modified_x, 0.0, 128.0, ROW_H, format_modified_column(n.modified), 12.0, chosen, if chosen { ink } else { p.dim }, .Left)
+        }
         if columns.count {
             let count = if n.kind == .Other { "–" } else { format_count(listed_files(n)) }
             caption(mut v, "count", columns.share_x - 90.0, 0.0, 66.0, ROW_H, count, 13.0, chosen, if chosen { ink } else { p.dim }, .Right)
@@ -105,7 +114,7 @@ priv fn Bloodroot.file_row(a: Bloodroot, mut v: ui.View<UiMsg>, row: TreeRow, w:
         v.spacer("hit", .Fill, .Fill)
         v.on_input() { move e => row_event(move e, ix) }
         let state = if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }
-        v.describe(if expanded { state | ui.EXPANDED } else { state }, "${n.name}, ${format_size(n.size)}")
+        v.describe(if expanded { state | ui.EXPANDED } else { state }, "${n.name}, ${format_size(n.size)}, modified ${format_modified(n.modified)}")
         if !n.children.is_empty() {
             hot_area(mut v, "toggle", dx, 4.0, 19.0, 30.0, bg, if chosen { p.selected } else { p.hover }, .Toggle(ix))
             glyph(mut v, "chevron", dx + 2.0, 11.0, 16.0, if expanded { "chevron.down" } else { "chevron.right" }, 10.0, if chosen { ink } else { p.dim })
@@ -149,4 +158,14 @@ pub fn Bloodroot.outline(a: Bloodroot, mut v: ui.View<UiMsg>) {
             box_at(mut v, "thumb", w - 6.0, TABLE_HEAD + 6.0 + (h - thumb) * offset / max, 3.0, thumb, fill(mut v, p.track, 1.5))
         }
     }
+}
+
+test "outline adds a modified column only when there is room for it" {
+    let wide = columns(665.0)
+    assert wide.modified && wide.count && wide.share
+    assert wide.name_end > 180.0
+    assert wide.modified_x + 128.0 <= wide.share_x - 90.0
+    let narrow = columns(437.0)
+    assert !narrow.modified
+    assert !narrow.count && narrow.share
 }

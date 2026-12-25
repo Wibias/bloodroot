@@ -54,6 +54,30 @@ test "worktree commands are quoted per path and audit stays non-collectable" {
     assert !decoded.findings[0].collectable && decoded.findings[0].frees_bytes.is_none()
 }
 
+test "linked worktrees stay review-only while build artifacts inside them can be collected" {
+    let s = Session {}
+    s.root = "C:/work"
+    s.resolved_root = "C:/work"
+    s.tree = Tree { root_path: "C:/work", nodes: [
+        Node { name: "work", size: 100, kind: .Dir, children: [1] },
+        Node { name: "side", size: 90, kind: .Dir, parent: .Some(0), children: [2, 3, 4] },
+        Node { name: ".git", size: 9, kind: .File, parent: .Some(1) },
+        Node { name: "node_modules", size: 80, kind: .Dir, parent: .Some(1) },
+        Node { name: "src", size: 1, kind: .Dir, parent: .Some(1) },
+    ] }
+    s.findings = [
+        Finding { title: "Linked Git worktrees", blurb: "", safety: .Review, fix: .Worktrees, size: 90, allocated: 90, nodes: [1] },
+        Finding { title: "node_modules", blurb: "", safety: .Safe, fix: .Trash, size: 80, allocated: 80, nodes: [3], pending: false },
+    ]
+    assert !s.can_collect(1)
+    assert !s.can_collect(2)
+    assert s.can_collect(3)
+    assert s.can_collect(4)
+    s.collect_finding(1)
+    assert s.collector == [3]
+    assert s.is_collected(3)
+}
+
 test "worktrees CLI accepts online and JSON flags only on worktrees" {
     let .Ok(w) = parse_cli(["worktrees", "--json", "--online", "/tmp"]) else { assert false; return }
     assert w.worktrees && w.json && w.online && w.path == .Some("/tmp")

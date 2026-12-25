@@ -16,7 +16,7 @@
 #define IO_REPARSE_TAG_APPEXECLINK 0x8000001BL
 #endif
 
-#define BROOT_LIST_HEADER 24u
+#define BROOT_LIST_HEADER 32u
 #define BROOT_LIST_BATCH (64u * 1024u)
 
 typedef struct {
@@ -25,6 +25,7 @@ typedef struct {
     uint8_t pad[3];
     uint64_t size;      // logical size in bytes (files only)
     uint64_t file_id;   // volume file id, 0 when the volume has none
+    uint64_t modified;  // last write time as local Unix seconds, 0 when unavailable
 } BloodrootListHeader;
 
 _Static_assert(sizeof(BloodrootListHeader) == BROOT_LIST_HEADER, "list header layout");
@@ -57,7 +58,7 @@ static wchar_t* bloodroot_wide_path(const uint16_t* path, size_t units) {
 }
 
 // Lists one directory into out as packed records:
-//   header { u32 name_len, u8 kind, u8 pad[3], u64 size, u64 file_id }
+//   header { u32 name_len, u8 kind, u8 pad[3], u64 size, u64 file_id, u64 modified }
 //   followed by name_len bytes of UTF-8 name.
 // Returns the bytes written (>= 0), -1 when out is too small (retry with a
 // larger buffer), or -2 - GetLastError() on failure.
@@ -123,6 +124,19 @@ int64_t bloodroot_list_dir(const uint16_t* path, size_t path_len, uint8_t* out, 
                         LONGLONG eof = e->EndOfFile.QuadPart;
                         hdr->size = (kind == 1 && eof > 0) ? (uint64_t)eof : 0u;
                         hdr->file_id = (uint64_t)e->FileId.QuadPart;
+                        uint64_t modified = 0u;
+                        FILETIME utc;
+                        utc.dwLowDateTime = e->LastWriteTime.LowPart;
+                        utc.dwHighDateTime = e->LastWriteTime.HighPart;
+                        FILETIME local;
+                        if (FileTimeToLocalFileTime(&utc, &local)) {
+                            ULARGE_INTEGER ticks;
+                            ticks.LowPart = local.dwLowDateTime;
+                            ticks.HighPart = local.dwHighDateTime;
+                            const uint64_t epoch = 116444736000000000ULL;
+                            if (ticks.QuadPart > epoch) modified = (ticks.QuadPart - epoch) / 10000000ULL;
+                        }
+                        hdr->modified = modified;
                         memcpy(out + used + BROOT_LIST_HEADER, utf8, (size_t)n);
                         used += BROOT_LIST_HEADER + (size_t)n;
                     }

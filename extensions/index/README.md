@@ -5,6 +5,34 @@ read-only NTFS index written in Blood. It is its own project inside the
 repository (`package.blood`, `src/`, `native/`), depends only on `std`, and
 builds as `bloodroot-index.exe`.
 
+## Does it work, and how?
+
+Yes. The extension is a standalone console program, not a background service
+the Bloodroot window starts. The app scans and saves its own tree
+(`last-scan.bin`) without needing this executable, and the app's search does
+not read `.bri` files yet; use `bloodroot-index.exe search` (or `--json`).
+
+There are two ways to build the index:
+
+- `build C:` reads the NTFS Master File Table directly. It is the fastest path
+  and the only one that records the USN journal position, so `update` and
+  `watch` can apply later changes without rebuilding. It requires NTFS and an
+  elevated terminal; the volume is opened read-only.
+- `build C: --walk` builds the same index through the normal directory lister.
+  It works without elevation on any drive but is a snapshot: `search`, `info`
+  and `verify` work, while USN updates do not. Rebuild with `--walk` to refresh.
+
+`update C:` reads the USN journal from the stored position and refreshes
+changed records from the MFT, falling back to a full MFT rebuild when the
+journal is stale. `watch C:` repeats that heartbeat on an interval; it keeps
+going through a stale journal or transient read errors but stops if access is
+denied or the index was built by `--walk`. `verify C:` compares top-level
+totals with a real directory scan and exits non-zero on a mismatch. `info C:`
+prints the stored source, counts and USN position.
+
+The index is stored atomically at `%LOCALAPPDATA%\Bloodroot\index\<drive>.bri`
+(override the state directory with `BLOODROOT_STATE_DIR`).
+
 ## Commands
 
 ```powershell

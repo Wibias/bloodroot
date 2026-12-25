@@ -90,6 +90,7 @@ test "bulk directory listing carries sizes and file ids" {
         assert listed.len() == 3
         let sizes: Map<str, u64> = Map.new()
         for entry in listed {
+            assert entry.modified > 1_600_000_000u64
             if entry.kind is .Dir {
                 assert entry.name == "sub"
             } else {
@@ -99,5 +100,54 @@ test "bulk directory listing carries sizes and file ids" {
         }
         assert (sizes.lookup("alpha.bin") ?? 0) == 5
         assert (sizes.lookup("beta.bin") ?? 0) == 7
+    }
+}
+
+test "trash paths resolve below a drive root that keeps its trailing separator" {
+    provide { std.sys.Host, std.os.Libc, UserHome("C:/Users/Public"), RealTime, WinListSys } {
+        let temp = std.r#test.TempDir.with_prefix("bloodroot-trash")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = normalize_path(temp.path())
+        let drive = "${root[0..1]}:/"
+        let rel = root[3..root.len()].clone()
+        let names: Vec<str> = []
+        for part in rel.split("/") { names.push(part.clone()) }
+        let nodes: Vec<Node> = [Node { name: root[0..2].clone(), size: 0, kind: .Dir }]
+        let prev: u64 = 0
+        for name in names {
+            let ix = nodes.len()
+            nodes.push(Node { name: name.clone(), size: 0, kind: .Dir, parent: .Some(prev) })
+            nodes[prev].children.push(ix)
+            prev = ix
+        }
+        let leaf = nodes.len()
+        nodes.push(Node { name: "leaf.txt", size: 1, kind: .File, parent: .Some(prev) })
+        nodes[prev].children.push(leaf)
+        let s = Session {}
+        s.root = drive.clone()
+        s.resolved_root = canonical_path(drive) ?? ""
+        assert !s.resolved_root.is_empty()
+        assert s.resolved_root.ends_with("/")
+        s.tree = Tree { root_path: drive, nodes }
+        match s.trash_path(prev) {
+            .Some(path) => assert path == root,
+            .None => assert false,
+        }
+        assert s.trash_path(leaf) == .Some("${root}/leaf.txt")
+    }
+}
+
+test "scan nodes keep the folder and file modification time" {
+    provide { std.sys.Host, std.os.Libc, UserHome("C:/Users/Public"), RealTime, WinListSys } {
+        let temp = std.r#test.TempDir.with_prefix("bloodroot-mtime")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = normalize_path(temp.path())
+        std.sys.Fs.make_dir_all("$root/sub")?
+        std.sys.write_text("$root/file.txt", "abc")?
+        let tree = scan_tree(root, .Full)
+        assert tree.nodes.len() == 3
+        for ix in 1..tree.nodes.len() {
+            assert tree.nodes[ix].modified > 1_600_000_000u64
+        }
     }
 }

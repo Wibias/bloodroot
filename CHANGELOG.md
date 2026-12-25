@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.3.1 - 2026-12-25
+
+### Fixed
+
+- Moving items to the Recycle Bin failed with "The selection has changed.
+  Review it again." when the scan root was a drive root (`C:`, `D:`). The
+  relative path of items below the first level was trimmed at the drive
+  separator, so the path check never matched. Trash paths now handle drive
+  roots with their trailing separator.
+- The Collector ignored build findings (`node_modules`, Cargo `target`, web,
+  Flutter, Java and Python caches) located inside linked Git worktrees because
+  the review-only Linked Git worktrees bookmark covered the whole worktree
+  folder. Worktree folders and their `.git` pointer stay review-only, while
+  rebuildable artifacts inside them can be collected normally.
+- "Show first" for Linked Git worktrees now reveals the largest worktree
+  folder in its parent instead of entering the first folder in scan order
+  (which could be a nearly empty worktree showing only its `.git` pointer),
+  and grouped project findings now put their largest item first as well. The
+  worktree finding explains that its size includes source files.
+
+### Added
+
+- File and folder last-modified dates from the same bulk directory listing.
+  The Outline shows a `Modified` column when the table is wide enough, and
+  the inspector, Item details panel and accessibility descriptions show the
+  modified date for the selected item. `last-scan.bin` version 2 stores the
+  timestamps; older saved scans still load and report "not recorded" until
+  the next manual scan.
+- The start page now mentions the optional `bloodroot-index.exe` extension
+  and points to the README section that explains whether and how it works.
+
+### Changed
+
+- README and `extensions/index/README.md` now state plainly how the Index
+  extension works, what requires elevation, and that the GUI does not read
+  the `.bri` index yet.
+
+
 ## 0.3.0 - 2026-12-24
 
 ### Added
