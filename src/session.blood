@@ -238,11 +238,11 @@ pub fn Session.splice(mut s: Session, move read: FoldersRead, volumes: Option<St
 }
 
 pub fn Session.receive(mut s: Session, w: Worker, move result: Update, now: u64)
-    needs { Platform, DialogServices } {
+    needs { Platform, DialogServices, std.sys.Env } {
     match move result {
         .Watching(active) => {
             s.out_of_date = !active
-            w.submit(s.generation, .Scan(s.root.clone()))
+            w.submit(s.generation, .Scan { path: s.root.clone(), save_dir: state_dir() ?? "" })
         }
         .Events { folders, lost } => {
             if lost { s.out_of_date = true }

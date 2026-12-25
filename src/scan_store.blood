@@ -23,22 +23,42 @@ priv fn put_text(mut out: std.bytes.Bytes, s: str) {
 }
 
 pub fn save_scan(s: Session) needs { Platform, std.sys.Env } {
-    if s.scanning || s.tree.nodes.is_empty() || s.tree.root_path.is_empty() { return }
-    let dir = state_dir() ?? return
-    std.sys.Fs.make_dir_all(dir) ?? return
-    let out = std.bytes.Bytes.new()
+    if s.scanning { return }
+    let never = std.sync.Atomic.new(false)
+    let _ = save_scan_tree(s.root, s.resolved_root, s.elapsed, s.tree, never)
+}
+
+/// Serializes and atomically stores a finished tree. Runs on the scanner
+/// worker so the window stays responsive; checks cancellation between chunks
+/// so closing during a large save does not wait for the whole file.
+pub fn save_scan_tree(root: str, resolved_root: str, elapsed: u64, tree: Tree, cancelled: std.sync.Atomic<bool>) -> bool needs { Platform, std.sys.Env } {
+    if tree.nodes.is_empty() || tree.root_path.is_empty() { return false }
+    let dir = state_dir() ?? return false
+    save_scan_tree_in(dir, root, resolved_root, elapsed, tree, cancelled)
+}
+
+/// Same as save_scan_tree with the state directory resolved by the caller,
+/// so the scanner worker does not need the non-shareable environment service.
+pub fn save_scan_tree_in(dir: str, root: str, resolved_root: str, elapsed: u64, tree: Tree, cancelled: std.sync.Atomic<bool>) -> bool needs { Platform } {
+    if tree.nodes.is_empty() || tree.root_path.is_empty() { return false }
+    std.sys.Fs.make_dir_all(dir) ?? return false
+    let count = tree.nodes.len()
+    let reserve = count.saturating_mul(40u64).saturating_add(1024u64)
+    let out = std.bytes.Bytes.with_capacity(reserve)
     out.push_u32_le(SCAN_MAGIC)
     out.push_u32_le(SCAN_VERSION)
-    put_text(mut out, s.root)
-    put_text(mut out, s.resolved_root)
-    put_text(mut out, s.tree.root_path)
+    put_text(mut out, root)
+    put_text(mut out, resolved_root)
+    put_text(mut out, tree.root_path)
     out.push_u64_le(now_ms())
-    out.push_u64_le(s.elapsed)
-    out.push_u64_le(s.tree.errors)
-    out.push_u64_le(s.tree.cloud_only)
-    let nodes = s.tree.nodes
-    out.push_u64_le(nodes.len())
-    for n in nodes {
+    out.push_u64_le(elapsed)
+    out.push_u64_le(tree.errors)
+    out.push_u64_le(tree.cloud_only)
+    let nodes = tree.nodes
+    out.push_u64_le(count)
+    for i in 0..count {
+        if i & 4095u64 == 0u64 && cancelled.load(.Relaxed) { return false }
+        let n = nodes[i]
         put_text(mut out, n.name)
         out.push_byte(match n.kind { .Dir => 0u8, .File => 1u8, .Other => 2u8 })
         out.push_u64_le(n.parent ?? std.u64.MAX)
@@ -48,14 +68,16 @@ pub fn save_scan(s: Session) needs { Platform, std.sys.Env } {
         out.push_u32_le(n.children.len().to_u32())
         for c in n.children { out.push_u64_le(c) }
     }
-    let bad = s.tree.unreadable
+    let bad = tree.unreadable
     out.push_u32_le(bad.len().to_u32())
     for u in bad {
         put_text(mut out, u.path)
         out.push_byte(if u.whole { 1u8 } else { 0u8 })
         out.push_u64_le(u.errors)
     }
-    std.sys.Fs.write_atomic(join_rel(dir, SCAN_FILE), out.view_of()) catch { std.sys.IoError { .. } => return }
+    if cancelled.load(.Relaxed) { return false }
+    std.sys.Fs.write_atomic(join_rel(dir, SCAN_FILE), out.view_of()) catch { std.sys.IoError { .. } => return false }
+    true
 }
 
 @derive(Copy)

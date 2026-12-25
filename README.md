@@ -8,6 +8,10 @@ Bloodroot is a native Windows disk-space explorer written in [Blood](https://git
 
 Bloodroot reads file metadata while scanning. Nothing is deleted automatically: select what you want, review the estimate, and use the Recycle Bin confirmation.
 
+## Install
+
+Download `Bloodroot-Setup-<version>.exe` from the GitHub Releases page and run it. The installer is built with Inno Setup 6.7.3, installs per user under `%LOCALAPPDATA%\Programs\Bloodroot`, adds Start Menu shortcuts (optional desktop shortcut), registers an uninstaller in Windows Settings/Apps, and can launch Bloodroot when finished. The raw `bloodroot.exe` stays attached to the release for portable use; both contain the app and the index service in one file.
+
 ## Simple overview
 
 **NATIVE NO-BLOAT UI. Small. Only needed when someone asks for it.**
@@ -25,6 +29,7 @@ That prints the folder total and its largest items, largest first. Open the nati
 - **Native Windows interface.** Built with Blood's `ui` package (DirectComposition/D3D12), with Orbit, Split and Outline layouts, sunburst/icicle/treemap projections, sidebar navigation, search and scan details.
 - **Blood visual language.** A near-black dark theme with crimson accents and monospace typography is the default; a warm paper light theme stays one click away in the toolbar. Surfaces, tinted badges, underline tabs and red ink markers follow Blood's site and `ui.kit` design language.
 - **Live recursive scan.** Open a folder from the command line, choose **Open folder…**, or start from your home folder. The map fills in as the worker scans. Hard-linked files share one copy of their bytes and are counted once by file id. The same listing speeds up cleanup estimates.
+- **Background scanning.** Switching to Index search, Home, All disks or another location keeps the running scan alive; a requested location is queued until the current scan finishes, and the top bar shows a live `Scanning NN%` shortcut back to the progress view. Only **Cancel** stops a scan. Closing the window cancels the scan, background estimates and pending index reads immediately.
 - **Modification dates.** Files and folders carry their last-write time from the same directory listing. The Outline shows a `Modified` column when the table is wide enough, and the inspector and Item details panel show `Modified …` for the selected item. Older saved scans without timestamps show "not recorded" until the next manual scan.
 - **Saved scans.** A finished scan is saved to `%LOCALAPPDATA%\Bloodroot\last-scan.bin` and restored when the app reopens, so launching Bloodroot shows the last result immediately. A fresh walk of the disk only starts when you ask for one: **Scan**, **Rescan** (Ctrl+R), **Open folder** or a `PATH` argument on the command line.
 - **Orbit breakdown.** The Orbit view pairs the sunburst with a right-hand breakdown column that names every slice of the current folder with its colour, size and share. Branches rotate through a 12-ink palette and each child derives its ink from its parent and sibling slot, so large folders such as `Users` break into distinct hues instead of one flat colour; the Outline rows and inspector preview use the same inks.
@@ -34,6 +39,7 @@ That prints the folder total and its largest items, largest first. Open the nati
 - **Read-only Git worktree review.** Inspect linked worktrees without fetching, pushing or deleting anything. Local Git checks run with hooks, fsmonitor and optional locks disabled, ignore user and system Git config, and read attributes from the empty tree so a repository's `.gitattributes` filters cannot run. Run Git checks only on repositories you trust. `--online` optionally asks GitHub for branch and pull-request state through an authenticated `gh`.
 - **Local CLI and JSON.** `scan`, `findings`, `worktrees` and `search` work without opening a window.
 - **Bloodroot Index (built into the same executable).** `bloodroot.exe index ...` provides the index CLI, the background service and the Index search workspace, so there is only one executable to download or build. The service keeps an in-memory index per local drive over an owner-only local pipe and refreshes MFT-built indexes from the USN journal. The **Index search** workspace in Bloodroot (sidebar or Ctrl+Shift+F) searches every indexed drive live without spawning a process per query, with drive status, Rebuild, Reveal and Copy actions. The service can be installed as an elevated logon task with `bloodroot index service install`; manual starts auto-elevate for MFT builds or fall back to directory-walk snapshots. Queries support operators, globs, bounded regex, size/path/ext/type/drive filters and bounded content search. The index sources live in `src/index_*.blood` and its native helpers in `native/` next to the app scanner.
+- **Lightweight service and clear findings.** The background service memory-maps saved `.bri` files on demand instead of loading parsed indexes into its heap, and runs builds/USN updates as short-lived child processes. Grouped findings in the window show their largest five locations with sizes and the combined remainder, and each location row can be opened directly.
 
 ## Requirements
 
@@ -54,6 +60,7 @@ blood lint src
 blood test
 blood build bloodroot.main -o dist/bloodroot.exe
 python scripts/postbuild.py dist/bloodroot.exe
+.\scripts\build-installer.ps1                       # uses Inno Setup 6 (ISCC.exe)
 .\dist\bloodroot.exe "$env:USERPROFILE"
 ```
 
@@ -61,7 +68,7 @@ python scripts/postbuild.py dist/bloodroot.exe
 
 If Visual Studio is not already initialized in your shell, call its `VsDevCmd.bat -arch=x64` before running Blood. The CI workflow shows the complete environment setup.
 
-GitHub Actions builds and publishes the single executable: the **Build and release** workflow runs on pull requests and pushes, uploads the raw, unzipped `dist/bloodroot.exe` (`bloodroot-windows-x64`) artifact, and, when the version in `package.blood` changes on `main`, creates the matching `v<version>` tag and a GitHub Release with `bloodroot.exe` attached directly for download (no ZIP archive). CodeQL analysis and Dependabot version updates run alongside it.
+GitHub Actions builds and publishes the single executable plus installer: the **Build and release** workflow verifies and installs Inno Setup 6.7.3, builds `dist/bloodroot.exe` and `dist/Bloodroot-Setup-<version>.exe`, uploads both as unarchived artifacts (`bloodroot-windows-x64`, `bloodroot-setup-windows-x64`), and, when the version in `package.blood` changes on `main`, creates the matching `v<version>` tag and a GitHub Release with the raw `bloodroot.exe` and the Setup executable attached directly for download. CodeQL analysis and Dependabot version updates run alongside it.
 
 ## Command line
 
@@ -140,6 +147,7 @@ All index sources live in the main project (namespace `bloodroot_index` under `s
 
 - Windows sizes are **logical file sizes**, not NTFS cluster allocation or deduplicated clone accounting. Deletion estimates count the files under the selected paths and are approximate.
 - The Bloodroot Index MFT/USN path needs NTFS and an elevated process; non-NTFS volumes or unelevated runs use `--walk` (directory lister snapshots). The installed logon task runs elevated; starting `serve` by hand unelevated skips pending drives until Rebuild unless `--all` was passed explicitly. Index entries carry names, size, type and parent references; modification dates are not part of the index yet, so date filters are not offered. Regex and glob matching fold ASCII case; non-ASCII bytes match literally.
+- The index service memory-maps saved indexes on demand and stays light even for multi-million-entry drives. The window's interactive Explore tree still scales with the number of scanned entries (each name, size and child list is kept in memory for instant charts); closing or cancelling never waits for estimates or saves to finish.
 - Background file-watch events do not currently rewrite the live tree on Windows; use **Rescan** or restart to pick up external changes.
 - Administrator helper, Full Disk Access prompts and APFS snapshot controls are macOS-only features and are disabled in the Windows build.
 - The Leech animated 3D layered path cutaway and its age/category range filter panel are not merged yet.

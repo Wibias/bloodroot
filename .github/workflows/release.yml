@@ -36,6 +36,15 @@ jobs:
       - name: Build bloodroot.exe
         shell: pwsh
         run: |
+          $url = 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup-6.7.3.exe'
+          $setupExe = Join-Path $env:RUNNER_TEMP 'innosetup-6.7.3.exe'
+          Invoke-WebRequest -Uri $url -OutFile $setupExe
+          $setupHash = (Get-FileHash $setupExe -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($setupHash -ne '9c73c3bae7ed48d44112a0f48e66742c00090bdb5bef71d9d3c056c66e97b732') { throw "Inno Setup checksum mismatch: $setupHash" }
+          $innoDir = Join-Path $env:RUNNER_TEMP 'InnoSetup'
+          Start-Process -FilePath $setupExe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-',"/DIR=$innoDir" -Wait
+          $env:ISCC = Join-Path $innoDir 'ISCC.exe'
+          if (-not (Test-Path -LiteralPath $env:ISCC)) { throw 'ISCC.exe missing after Inno Setup install' }
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           if (-not $vs) { throw 'Visual Studio C++ Build Tools not found' }
@@ -54,11 +63,19 @@ jobs:
           python scripts/postbuild.py dist/bloodroot.exe
           & .\dist\bloodroot.exe --version
           & .\dist\bloodroot.exe index --help | Select-Object -First 1
+          & .\scripts\build-installer.ps1 -Iscc $env:ISCC
       - name: Upload bloodroot.exe
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bloodroot-windows-x64
           path: dist/bloodroot.exe
+          archive: false
+          if-no-files-found: error
+      - name: Upload Bloodroot Setup
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bloodroot-setup-windows-x64
+          path: dist/Bloodroot-Setup-*.exe
           archive: false
           if-no-files-found: error
       - name: Tag and publish release
@@ -77,5 +94,7 @@ jobs:
             Write-Host "Release $tag already exists."
             exit 0
           }
-          gh release create $tag dist/bloodroot.exe --target $env:GITHUB_SHA --title "Bloodroot $tag" --generate-notes
+          $setup = (Get-ChildItem -Path dist -Filter 'Bloodroot-Setup-*.exe' | Select-Object -First 1).FullName
+          if (-not $setup) { throw 'Bloodroot Setup executable missing from dist' }
+          gh release create $tag dist/bloodroot.exe $setup --target $env:GITHUB_SHA --title "Bloodroot $tag" --generate-notes
 

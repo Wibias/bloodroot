@@ -107,3 +107,108 @@ pub fn search_indexes(indexes: Vec<NtfsIndex>, input: str, limit: u64) -> Result
     }
     .Ok(search_finish(move current, want))
 }
+
+priv fn mapped_entry(bytes: [u8], entries_off: u64, ix: u64) -> u64 { entries_off + ix * 36u64 }
+
+priv fn mapped_find(bytes: [u8], entries_off: u64, count: u64, record: u64) -> Option<u64> {
+    let lo: u64 = 0u64
+    let hi: u64 = count
+    while lo < hi {
+        let mid = (lo + hi) / 2u64
+        let rec = std.bytes.load_u64_le(bytes, mapped_entry(bytes, entries_off, mid)) & INDEX_RECORD_MASK
+        if rec == record { return .Some(mid) }
+        if rec < record { lo = mid + 1u64 } else { hi = mid }
+    }
+    .None
+}
+
+priv fn mapped_name(bytes: [u8], entries_off: u64, names_off: u64, ix: u64) -> str {
+    let q = mapped_entry(bytes, entries_off, ix)
+    let name_off = std.bytes.load_u32_le(bytes, q + 28u64).to_u64()
+    let name_len = std.bytes.load_u16_le(bytes, q + 32u64).to_u64()
+    std.text.from_utf8_lossy(bytes[names_off + name_off..names_off + name_off + name_len])
+}
+
+priv fn mapped_path(bytes: [u8], entries_off: u64, count: u64, names_off: u64, root: str, ix: u64) -> str {
+    let parts: Vec<str> = []
+    let at = ix
+    let guard: u64 = 0u64
+    loop {
+        if guard >= 256u64 { break }
+        let q = mapped_entry(bytes, entries_off, at)
+        let rec = std.bytes.load_u64_le(bytes, q) & INDEX_RECORD_MASK
+        if rec == INDEX_ROOT_RECORD { break }
+        parts.push(mapped_name(bytes, entries_off, names_off, at))
+        guard += 1u64
+        let parent_rec = std.bytes.load_u64_le(bytes, q + 8u64) & INDEX_RECORD_MASK
+        if parent_rec == INDEX_ROOT_RECORD || parent_rec == rec { break }
+        let .Some(parent) = mapped_find(bytes, entries_off, count, parent_rec) else { break }
+        if parent == at { break }
+        at = parent
+    }
+    let out = if root.ends_with("/") { root.clone() } else { "${root}/" }
+    let i = parts.len()
+    while i > 0u64 {
+        i -= 1u64
+        out.push(parts[i])
+        if i > 0u64 { out.push("/") }
+    }
+    out
+}
+
+priv fn record_mapped_hit(mut acc: SearchAcc, bytes: [u8], entries_off: u64, count: u64, names_off: u64, root: str, ix: u64, size: u64, is_dir: bool) {
+    if acc.hits.len() >= acc.max_collect { acc.limited = true; return }
+    acc.hits.push(SearchHit { path: mapped_path(bytes, entries_off, count, names_off, root, ix), size, is_dir, drive: root.clone() })
+}
+
+/// Searches a memory-mapped saved index directly from its bytes, avoiding a
+/// multi-hundred-megabyte heap copy in the background service.
+pub fn search_mapped(bytes: [u8], root: str, q: Query, move acc: SearchAcc) -> SearchAcc needs { std.sys.Fs } {
+    if acc.limited || bytes.len < 85u64 { return acc }
+    if std.bytes.load_u32_le(bytes, 0u64) != 0x58495242u32 || std.bytes.load_u32_le(bytes, 4u64) != 2u32 { return acc }
+    let root_len = std.bytes.load_u32_le(bytes, 8u64).to_u64()
+    if root_len == 0u64 || root_len > 4096u64 || 12u64 + root_len + 73u64 > bytes.len { return acc }
+    let at = 12u64 + root_len
+    let count = std.bytes.load_u64_le(bytes, at + 57u64)
+    let names_len = std.bytes.load_u64_le(bytes, at + 65u64)
+    if count > 100_000_000u64 || names_len > 4_000_000_000u64 { return acc }
+    let entries_off = at + 73u64
+    let entries_bytes = count.checked_mul(36u64) ?? return acc
+    let names_off = entries_off + entries_bytes
+    if names_off > bytes.len || names_off + names_len > bytes.len { return acc }
+    let need_path = q.uses_path()
+    let need_content = q.uses_content()
+    let empty_vec: Vec<u8> = []
+    let empty: [u8] = empty_vec.view_of()
+    for i in 0..count {
+        if acc.limited { break }
+        let p = mapped_entry(bytes, entries_off, i)
+        let file_ref = std.bytes.load_u64_le(bytes, p)
+        if (file_ref & INDEX_RECORD_MASK) == INDEX_ROOT_RECORD { continue }
+        let is_dir = bytes[p + 34u64] == 1u8
+        let size = std.bytes.load_u64_le(bytes, p + 16u64)
+        let name = mapped_name(bytes, entries_off, names_off, i)
+        let path = if need_path { mapped_path(bytes, entries_off, count, names_off, root, i) } else { "" }
+        let meta = SearchMeta { name, path: path.clone(), size, is_dir, drive: root.clone() }
+        if need_content {
+            if !q.may_match(meta) { continue }
+            if !is_dir && acc.content_bytes >= SEARCH_CONTENT_TOTAL_CAP {
+                acc.limited = true
+                break
+            }
+            let bytes_content = if is_dir { Vec.new() } else {
+                let read_path = if path.is_empty() { mapped_path(bytes, entries_off, count, names_off, root, i) } else { path.clone() }
+                read_content_prefix(read_path, std.num.min(SEARCH_CONTENT_FILE_CAP, size))
+            }
+            if !is_dir {
+                acc.content_files += 1u64
+                acc.content_bytes += bytes_content.len()
+            }
+            let content: [u8] = bytes_content.view_of()
+            if q.matches(meta, content, true) { record_mapped_hit(mut acc, bytes, entries_off, count, names_off, root, i, size, is_dir) }
+        } else {
+            if q.matches(meta, empty, false) { record_mapped_hit(mut acc, bytes, entries_off, count, names_off, root, i, size, is_dir) }
+        }
+    }
+    acc
+}

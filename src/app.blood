@@ -17,7 +17,8 @@ pub enum UiMsg {
     Toggle(u64), Sort(Sort), Move(Direction),
     Review(u64, Option<Safety>, Option<u64>), Filter(Option<Safety>), CollectorScroll(f32),
     Query(str), Choose(u64), SearchStep(bool), Shortcut(u64)
-    , IndexQuery(str), IndexReveal(u64), IndexCopy(u64), IndexStart, IndexRebuild
+    , IndexQuery(str), IndexReveal(u64), IndexCopy(u64), IndexStart, IndexRebuild,
+    CancelScan, ScanView, Visit(u64)
 }
 
 @derive(Copy, Eq)
@@ -65,6 +66,7 @@ pub struct Bloodroot {
     width: f32 = 1240.0
     height: f32 = 800.0
     messages: Vec<UiMsg> = []
+    pending_scan: Option<str> = .None
     index_query: str = ""
     index_hits: Vec<IndexHit> = []
     index_drives: Vec<IndexDrive> = []
@@ -100,6 +102,7 @@ pub fn Bloodroot.reset_hover(mut a: Bloodroot) {
 
 pub fn Bloodroot.begin(mut a: Bloodroot, path: str) needs { Platform, WinDiskSys } {
     if a.session.trashing || a.session.deleting_snapshots { return }
+    a.pending_scan = .None
     a.reset_hover()
     a.scroll = 0.0
     a.nav.reset()
@@ -118,6 +121,24 @@ pub fn Bloodroot.begin(mut a: Bloodroot, path: str) needs { Platform, WinDiskSys
         a.session.start(path)
         if a.session.root.is_empty() && a.disks.is_empty() { a.disks = volumes() }
     }
+}
+
+pub fn Bloodroot.show_scan_view(mut a: Bloodroot) {
+    a.reset_hover()
+    a.nav.panel = .Closed
+    a.nav.page = .Explore
+}
+
+pub fn Bloodroot.request_scan(mut a: Bloodroot, path: str) needs { Platform, WinDiskSys } {
+    if a.session.scanning {
+        if !path.is_empty() && path != a.session.root {
+            a.pending_scan = .Some(path.clone())
+            a.session.notice = "Scanning in progress. The new folder opens when this scan finishes."
+        }
+        a.show_scan_view()
+        return
+    }
+    a.go_to_path(path)
 }
 
 pub fn Bloodroot.up(a: Bloodroot) -> Option<u64> {
@@ -239,7 +260,17 @@ pub fn Bloodroot.tick(mut a: Bloodroot, worker: Worker, client: IndexClient, sh:
     if a.session.poll(worker) { changed = true }
     // Persist a finished scan once so the next launch shows it without
     // walking the disk again. Only an explicit Rescan or Scan starts over.
-    if scanning && !a.session.scanning && a.results() { save_scan(a.session) }
+    if scanning && !a.session.scanning {
+        let pending = a.pending_scan.clone()
+        if pending is .Some(next) {
+            a.pending_scan = .None
+            a.begin(next)
+            changed = true
+        } else if a.results() && a.nav.page != .Explore {
+            a.session.notice = "Scan finished. Open Explore to inspect the result."
+            changed = true
+        }
+    }
     if a.launch_timing is .Some(start) && !a.session.tree.nodes.is_empty() {
         std.sys.Stdio.eprintln("timing: first live chart ${a.now.saturating_sub(start)} ms after launch")
         a.launch_timing = .None

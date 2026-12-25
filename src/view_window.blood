@@ -99,6 +99,7 @@ priv fn Bloodroot.keys(a: Bloodroot, mut v: ui.View<UiMsg>) {
     v.key(.Char('/'), ui.Mods {}, .Panel(.Search))
     if a.nav.page == .Index {
         if a.results() { v.key(.Escape, ui.Mods {}, .Page(.Explore)) }
+        else if a.session.scanning { v.key(.Escape, ui.Mods {}, .ScanView) }
         return
     }
     v.key(.Up, cmd, .Up)
@@ -230,6 +231,11 @@ priv fn Bloodroot.top_bar(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32) {
             icon_button(mut v, "rescan", w - 126.0, y, "arrow.clockwise", .Rescan, p, p.base, p.second, .Rescan)
             icon_button(mut v, "search", w - 90.0, y, "magnifyingglass", .Panel(.Search), p, p.base, p.second, .Search)
         } else {
+            if a.session.scanning && a.nav.page != .Explore {
+                let pct = (a.session.fraction * 100.0).round().to_u64()
+                let label = if pct > 0u64 { "Scanning ${pct}%  →" } else { "Scanning…  →" }
+                button(mut v, "scan-now", w - 286.0, y, 180.0, 32.0, label, .ScanView, p, p.base)
+            }
             icon_button(mut v, "open", w - 90.0, y, "folder.badge.plus", .Open, p, p.base, p.second, .Picker)
         }
         icon_button(mut v, "theme", w - 54.0, y, if a.nav.dark { "sun.max" } else { "moon" }, .Theme, p, p.base, p.second, .Theme)
