@@ -33,7 +33,7 @@ That prints the folder total and its largest items, largest first. Open the nati
 - **Collector and Recycle Bin.** Stage paths in the Collector and move the selection to the Windows Recycle Bin after confirmation. Restoring a mistaken item stays a Windows Recycle Bin operation. Linked worktree folders and their `.git` pointer stay review-only, while rebuildable artifacts inside a worktree (such as `node_modules` or a Rust `target` folder) can be collected like any other finding.
 - **Read-only Git worktree review.** Inspect linked worktrees without fetching, pushing or deleting anything. Local Git checks run with hooks, fsmonitor and optional locks disabled, ignore user and system Git config, and read attributes from the empty tree so a repository's `.gitattributes` filters cannot run. Run Git checks only on repositories you trust. `--online` optionally asks GitHub for branch and pull-request state through an authenticated `gh`.
 - **Local CLI and JSON.** `scan`, `findings`, `worktrees` and `search` work without opening a window.
-- **Bloodroot Index (optional extension).** `bloodroot-index.exe` serves an in-memory index per local drive over an owner-only local pipe and keeps MFT-built indexes fresh from the USN journal. The **Index search** workspace in Bloodroot (sidebar or Ctrl+Shift+F) searches every indexed drive live without spawning a process per query, with drive status, Rebuild, Reveal and Copy actions. The service can be installed as an elevated logon task with `service install`; manual starts auto-elevate for MFT builds or fall back to directory-walk snapshots. Queries support operators, globs, bounded regex, size/path/ext/type/drive filters and bounded content search. The extension remains its own Blood project in `extensions/index` (own `package.blood`, `src/`, `native/` and tests).
+- **Bloodroot Index (built into the same executable).** `bloodroot.exe index ...` provides the index CLI, the background service and the Index search workspace, so there is only one executable to download or build. The service keeps an in-memory index per local drive over an owner-only local pipe and refreshes MFT-built indexes from the USN journal. The **Index search** workspace in Bloodroot (sidebar or Ctrl+Shift+F) searches every indexed drive live without spawning a process per query, with drive status, Rebuild, Reveal and Copy actions. The service can be installed as an elevated logon task with `bloodroot index service install`; manual starts auto-elevate for MFT builds or fall back to directory-walk snapshots. Queries support operators, globs, bounded regex, size/path/ext/type/drive filters and bounded content search. The index sources live in `src/index_*.blood` and its native helpers in `native/` next to the app scanner.
 
 ## Requirements
 
@@ -54,10 +54,6 @@ blood lint src
 blood test
 blood build bloodroot.main -o dist/bloodroot.exe
 python scripts/postbuild.py dist/bloodroot.exe
-Push-Location extensions/index
-blood test
-blood build bloodroot_index.main -o ..\..\dist\bloodroot-index.exe
-Pop-Location
 .\dist\bloodroot.exe "$env:USERPROFILE"
 ```
 
@@ -65,7 +61,7 @@ Pop-Location
 
 If Visual Studio is not already initialized in your shell, call its `VsDevCmd.bat -arch=x64` before running Blood. The CI workflow shows the complete environment setup.
 
-GitHub Actions builds and publishes the executable: the **Build and release** workflow runs on pull requests and pushes, uploads the raw, unzipped `dist/bloodroot.exe` (`bloodroot-windows-x64`) and `dist/bloodroot-index.exe` (`bloodroot-index-windows-x64`) artifacts, and, when the version in `package.blood` changes on `main`, creates the matching `v<version>` tag and a GitHub Release with both executables attached directly for download (no ZIP archive). CodeQL analysis and Dependabot version updates run alongside it.
+GitHub Actions builds and publishes the single executable: the **Build and release** workflow runs on pull requests and pushes, uploads the raw, unzipped `dist/bloodroot.exe` (`bloodroot-windows-x64`) artifact, and, when the version in `package.blood` changes on `main`, creates the matching `v<version>` tag and a GitHub Release with `bloodroot.exe` attached directly for download (no ZIP archive). CodeQL analysis and Dependabot version updates run alongside it.
 
 ## Command line
 
@@ -75,11 +71,11 @@ bloodroot PATH                open the app and scan PATH
 bloodroot scan PATH [--json] [--depth N] [--top N]
 bloodroot findings [PATH] [--json]
 bloodroot worktrees [PATH] [--json] [--online]
-bloodroot-index build [DRIVE] [--walk] [--all] [--no-elevate]
-bloodroot-index search [DRIVE] QUERY [--limit N] [--dirs|--files] [--json] [--service]
-bloodroot-index serve [--all] [--interval MS]
-bloodroot-index status
-bloodroot-index service install|uninstall|start|stop|status
+bloodroot index build [DRIVE] [--walk] [--all] [--no-elevate]
+bloodroot index search [DRIVE] QUERY [--limit N] [--dirs|--files] [--json] [--service]
+bloodroot index serve [--all] [--interval MS]
+bloodroot index status
+bloodroot index service install|uninstall|start|stop|status
 ```
 
 Examples:
@@ -88,6 +84,7 @@ Examples:
 .\dist\bloodroot.exe scan "$env:USERPROFILE\Downloads" --json
 .\dist\bloodroot.exe findings "$env:USERPROFILE\code" --json
 .\dist\bloodroot.exe worktrees "$env:USERPROFILE\code" --online --json
+.\dist\bloodroot.exe index search "ext:rs size:>1mb" --service --json
 ```
 
 `scan` reports folder totals using logical file sizes on Windows. `findings` lists known cleanup opportunities and estimates what deleting the paths would free. `worktrees` reports each linked worktree's branch, local state, cached remote state, optional GitHub PR state and a conservative keep/review verdict.
@@ -96,26 +93,26 @@ Bloodroot is a GUI-subsystem executable so the window opens without a console. I
 
 JSON documents use `schema_version: 1` and `bloodroot_version`. The `worktrees` action is `worktree_list`; its commands only list worktrees and its `frees_bytes` is always null.
 
-## Bloodroot Index extension
+## Bloodroot Index (built into bloodroot.exe)
 
-`bloodroot-index.exe` is an optional console extension plus background service that gives Bloodroot Everything-style instant file search without walking every folder:
+`bloodroot.exe index` is the built-in index CLI, background service and window search backend that gives Bloodroot Everything-style instant file search without walking every folder. The legacy top-level spellings (`bloodroot build`, `bloodroot search`, `bloodroot serve`, ...) keep working; `bloodroot index ...` is the documented form:
 
 ```powershell
 # one-time autostart setup (UAC prompt; runs elevated at logon)
-.\dist\bloodroot-index.exe service install
+.\dist\bloodroot.exe index service install
 # or run the service by hand (UAC prompt for MFT; walk fallback if cancelled)
-.\dist\bloodroot-index.exe serve --all
+.\dist\bloodroot.exe index serve --all
 # build one drive explicitly (read-only MFT, fastest)
-.\dist\bloodroot-index.exe build C:
+.\dist\bloodroot.exe index build C:
 # without elevation: snapshot from the directory lister (slower)
-.\dist\bloodroot-index.exe build C: --walk
-.\dist\bloodroot-index.exe search report --limit 20
-.\dist\bloodroot-index.exe search "ext:rs size:>1mb content:todo" --service
-.\dist\bloodroot-index.exe update C:
-.\dist\bloodroot-index.exe watch C: --interval 2000
-.\dist\bloodroot-index.exe info
-.\dist\bloodroot-index.exe verify C:
-.\dist\bloodroot-index.exe status
+.\dist\bloodroot.exe index build C: --walk
+.\dist\bloodroot.exe index search report --limit 20
+.\dist\bloodroot.exe index search "ext:rs size:>1mb content:todo" --service
+.\dist\bloodroot.exe index update C:
+.\dist\bloodroot.exe index watch C: --interval 2000
+.\dist\bloodroot.exe index info
+.\dist\bloodroot.exe index verify C:
+.\dist\bloodroot.exe index status
 ```
 
 ### Does it work, and how?
@@ -127,17 +124,17 @@ JSON documents use `schema_version: 1` and `bloodroot_version`. The `worktrees` 
 - **Does it work?** Yes. `--walk` needs no special rights and works on any drive; the MFT/USN path needs NTFS and elevation. `build`, `update` and `watch` request UAC elevation when needed; cancelling the prompt or choosing a non-NTFS drive falls back to a directory-walk snapshot for `build` and reports a clear hint for `update`/`watch`. `serve` uses MFT + USN updates when elevated and walk snapshots otherwise. An installed logon task starts `serve` elevated without a per-logon prompt.
 - **MFT vs walk.** An MFT-built index records the USN journal position and is updated incrementally every interval (loaded by `serve` at startup). A walk index is a snapshot: it answers search/status/verify but cannot be USN-updated; rebuild it with **Rebuild index** in the window, `build C: --walk`/`build --all`, or restart `serve` with an explicit drive/`--all`.
 - **How do I check it?** `verify C:` compares top-level folder totals with a real directory scan and prints `MISMATCH`/`MISSING` (exit code 1). `info` shows counts, source, journal tracking and stored path; `status` shows the running service, elevation and per-drive state.
-- **Where are the details?** [extensions/index/README.md](extensions/index/README.md) lists source files, storage, commands and safety checks.
+- **Where are the details?** The index sources live in `src/index_*.blood` with native helpers in `native/` next to the app scanner.
 
-The extension lives in its own project folder, `extensions/index`, with its own `package.blood`, `src/`, `native/` and tests; run `blood check`, `blood lint`, `blood test` and `blood build bloodroot_index.main` from that folder. It depends only on std and can be built, tested and released on its own.
+All index sources live in the main project (namespace `bloodroot_index` under `src/index_*.blood`); the app and the service are compiled into the one `bloodroot.exe` with `blood build bloodroot.main`. The service is re-launched from the same executable with `bloodroot.exe index serve` (hidden and unelevated when the window starts it).
 
 - **Read-only by construction.** The volume is opened with `GENERIC_READ` only; nothing is written to the disk. The index lives in `%LOCALAPPDATA%\Bloodroot\index\<drive>.bri` and is written atomically.
 - **Bounded parsing.** Every NTFS record, attribute, data run and USN entry is length-checked before it is read; malformed data fails the call and the directory lister remains the fallback.
 - **Updates and heartbeat.** `update` and the service read the USN journal from the stored position and refresh changed records from the MFT; a stale journal or a transient read error triggers an automatic MFT rebuild instead of stopping, and the name arena is compacted after updates. `watch` repeats that on an interval; only access-denied or walk-built indexes stop it.
 - **Hard links are recorded by name.** Every non-DOS `$FILE_NAME` of a record is indexed: the primary name counts its bytes once (files, folders, bytes stats) and extra names stay searchable link entries carrying the real size, so any hard-link path finds the file without double-counting space.
-- **Verification.** `bloodroot-index verify C:` compares the index totals of every top-level folder with a real directory scan and reports any file-count or byte mismatch or missing path.
+- **Verification.** `bloodroot index verify C:` compares the index totals of every top-level folder with a real directory scan and reports any file-count or byte mismatch or missing path.
 - **Index layout.** Entries are sorted by MFT record number, names live in a UTF-8 arena, and path resolution follows parent references with a 256-step cycle guard. A walk-built index reports its source as "directory walk (fallback)" and cannot be USN-updated.
-- **Tests.** `extensions/index/src/tests.blood` covers the MFT record parser on synthetic records (name, parent, size, kind, hard-link names, garbage), directory-walk indexing, the update merge (rename, delete, hard links), name compaction and top-level totals. `query_tests.blood` covers the full query language and `service_tests.blood` covers filters, content reading, regex, size/path/type/negation, multi-drive merging and drive detection; the service file also tests JSON request handling. The app keeps its own scanner and bulk-listing tests in `src/windows_tests.blood`.
+- **Tests.** `src/index_tests.blood` covers the MFT record parser on synthetic records (name, parent, size, kind, hard-link names, garbage), directory-walk indexing, the update merge (rename, delete, hard links), name compaction and top-level totals. `src/index_query_tests.blood` covers the full query language and `src/index_service_tests.blood` covers filters, content reading, regex, size/path/type/negation, multi-drive merging and drive detection; the service file also tests JSON request handling. The app keeps its own scanner and bulk-listing tests in `src/windows_tests.blood`. All 55 tests run with one `blood test`.
 
 ## Windows details and current limits
 

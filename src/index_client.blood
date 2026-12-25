@@ -1,17 +1,8 @@
 namespace bloodroot
 
-// Persistent local client for bloodroot-index.exe serve. Queries travel over
+// Persistent local client for the built-in index service. Queries travel over
 // an owner-only named pipe; the service process is started once on demand,
 // never once per search.
-
-pub shareable extern service WinIpcSys {
-    fn connect(name: [u16]) -> i64 = "bloodroot_ipc_connect";
-    fn send(handle: i64, data: [u8]) -> i64 = "bloodroot_ipc_send";
-    fn recv(handle: i64, mut out: [u8]) -> i64 = "bloodroot_ipc_recv";
-    fn close(handle: i64) -> i32 = "bloodroot_ipc_close";
-    fn spawn_hidden(exe: [u16], params: [u16]) -> i32 = "bloodroot_ipc_spawn_hidden";
-    fn exe_path(mut out: [u8]) -> i32 = "bloodroot_ipc_exe_path";
-}
 
 priv const INDEX_PIPE_NAME: str = "BloodrootIndex.v1"
 priv const INDEX_REQUEST_CAP: u64 = 16_384u64
@@ -91,26 +82,26 @@ pub fn IndexClient.release(move c: IndexClient) {
     std.sync.Channel.release(move c.updates)
 }
 
-priv fn index_connect() -> i64 needs { WinIpcSys } {
+priv fn index_connect() -> i64 needs { bloodroot_index.WinIpcSys } {
     let wide = std.utf16.utf8_to_utf16(INDEX_PIPE_NAME)
     let units: [u16] = wide.view_of()
-    WinIpcSys.connect(units)
+    bloodroot_index.WinIpcSys.connect(units)
 }
 
-priv fn index_send_line(handle: i64, line: str) -> bool needs { WinIpcSys } {
+priv fn index_send_line(handle: i64, line: str) -> bool needs { bloodroot_index.WinIpcSys } {
     let text = "${line}\n"
     let bytes: [u8] = text
-    WinIpcSys.send(handle, bytes) == text.len().to_i64()
+    bloodroot_index.WinIpcSys.send(handle, bytes) == text.len().to_i64()
 }
 
-priv fn index_recv_line(handle: i64) -> Option<str> needs { WinIpcSys } {
+priv fn index_recv_line(handle: i64) -> Option<str> needs { bloodroot_index.WinIpcSys } {
     let out: Vec<u8> = Vec.with_capacity(65_536u64)
     let scratch: Vec<u8> = Vec.filled(8192u64, 0u8)
     loop {
         let want = std.num.min(8192u64, INDEX_RESPONSE_CAP + 1u64 - out.len())
         if want == 0u64 { return .None }
         let dst: [u8] = scratch.slice_mut(0u64, want)
-        let n = WinIpcSys.recv(handle, mut dst)
+        let n = bloodroot_index.WinIpcSys.recv(handle, mut dst)
         if n <= 0i64 { return .None }
         let count = n.to_u64()
         out.push_bytes(dst[0..count])
@@ -123,27 +114,25 @@ priv fn index_recv_line(handle: i64) -> Option<str> needs { WinIpcSys } {
     }
 }
 
-priv fn service_exe() -> str needs { WinIpcSys } {
+priv fn service_exe() -> str needs { bloodroot_index.WinIpcSys } {
     let out: Vec<u8> = Vec.filled(4096u64, 0u8)
     let dst: [u8] = out.slice_mut(0u64, 4096u64)
-    let n = WinIpcSys.exe_path(mut dst)
+    let n = bloodroot_index.WinIpcSys.exe_path(mut dst)
     if n <= 0 || n.to_u64() > 4096u64 { return "" }
-    let here = normalize_path(std.text.from_utf8_lossy(dst[0..n.to_u64()]))
-    let dir = std.path.parent(here) ?? return ""
-    join_rel(dir, "bloodroot-index.exe")
+    normalize_path(std.text.from_utf8_lossy(dst[0..n.to_u64()]))
 }
 
-priv fn connect_for_request(auto_start: bool) -> i64 needs { WinIpcSys, std.sys.Clock, std.sys.Fs } {
+priv fn connect_for_request(auto_start: bool) -> i64 needs { bloodroot_index.WinIpcSys, std.sys.Clock, std.sys.Fs } {
     let first = index_connect()
     if first > 0i64 { return first }
     if !auto_start { return -1i64 }
     let exe = service_exe()
     if exe.is_empty() || !(std.sys.Fs.exists(exe) ?? false) { return -1i64 }
     let wide_exe = std.utf16.utf8_to_utf16(exe)
-    let wide_params = std.utf16.utf8_to_utf16("serve --no-elevate --interval 2000")
+    let wide_params = std.utf16.utf8_to_utf16("index serve --no-elevate --quiet --interval 2000")
     let exe_units: [u16] = wide_exe.view_of()
     let param_units: [u16] = wide_params.view_of()
-    let _ = WinIpcSys.spawn_hidden(exe_units, param_units)
+    let _ = bloodroot_index.WinIpcSys.spawn_hidden(exe_units, param_units)
     for _ in 0..24u64 {
         std.sys.Clock.sleep(std.time.millis(125))
         let h = index_connect()
@@ -152,22 +141,22 @@ priv fn connect_for_request(auto_start: bool) -> i64 needs { WinIpcSys, std.sys.
     -1i64
 }
 
-priv fn exchange(cmd: str, query: str, limit: u64, drive: str, auto_start: bool) -> Result<IndexResponse, str> needs { WinIpcSys, std.sys.Clock, std.sys.Fs } {
+priv fn exchange(cmd: str, query: str, limit: u64, drive: str, auto_start: bool) -> Result<IndexResponse, str> needs { bloodroot_index.WinIpcSys, std.sys.Clock, std.sys.Fs } {
     let h = connect_for_request(auto_start)
     if h <= 0i64 {
-        return .Err(if auto_start { "Index service is not available. Build bloodroot-index.exe next to bloodroot.exe." } else { "Index service is not running." })
+        return .Err(if auto_start { "The index service could not be started. Run bloodroot index serve in a terminal to check." } else { "Index service is not running." })
     }
     let req = std.json.encode(IndexRequest { cmd: cmd.clone(), query: query.clone(), limit, drive: drive.clone() })
     let sent = index_send_line(h, req)
     let line: Option<str> = if sent { index_recv_line(h) } else { .None }
-    let _ = WinIpcSys.close(h)
+    let _ = bloodroot_index.WinIpcSys.close(h)
     let .Some(text) = line else { return .Err("The index service closed the connection without a reply.") }
     let response = std.json.decode<IndexResponse>(text) catch { std.json.Bad { .. } => return .Err("The index service sent an invalid reply.") }
     if !response.ok { return .Err(response.error.clone()) }
     .Ok(move response)
 }
 
-priv fn process_index_job(job: IndexJob) -> Option<IndexUpdate> needs { WinIpcSys, std.sys.Clock, std.sys.Fs } {
+priv fn process_index_job(job: IndexJob) -> Option<IndexUpdate> needs { bloodroot_index.WinIpcSys, std.sys.Clock, std.sys.Fs } {
     match job {
         .Query { gen, query, limit, auto_start } => {
             match exchange("search", query, limit, "", auto_start) {
@@ -190,7 +179,7 @@ priv fn process_index_job(job: IndexJob) -> Option<IndexUpdate> needs { WinIpcSy
     }
 }
 
-pub fn run_index_client(c: IndexClient) needs { WinIpcSys, std.sys.Clock, std.sys.Fs } {
+pub fn run_index_client(c: IndexClient) needs { bloodroot_index.WinIpcSys, std.sys.Clock, std.sys.Fs } {
     loop {
         let job = c.jobs.recv() ?? break
         let update = process_index_job(job)

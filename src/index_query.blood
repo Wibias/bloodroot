@@ -1,6 +1,6 @@
 namespace bloodroot_index
 
-// Query language for bloodroot-index: parses field filters, globs, and a small
+// Query language for bloodroot index: parses field filters, globs, and a small
 // bounded regex engine into a compact tree evaluated with three-valued logic.
 // Content leaves are Unknown while content is unavailable so metadata-only
 // prefiltering (may_match) never drops a possible content match.

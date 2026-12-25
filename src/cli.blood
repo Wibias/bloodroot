@@ -12,6 +12,8 @@ Usage:
   bloodroot scan PATH [--json] [--depth N] [--top N]
   bloodroot findings [PATH] [--json]
   bloodroot worktrees [PATH] [--json] [--online]
+  bloodroot index <command> ... instant index search, background service and autostart
+                             (see: bloodroot index --help)
 
   scan        how much space PATH and the folders in it take
   findings    well-known space hogs under PATH (default: your home folder), whether

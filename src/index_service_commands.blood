@@ -20,18 +20,18 @@ priv fn run_schtasks(args: Vec<str>) -> (bool, str) needs { std.sys.Process } {
 pub fn cmd_status(_o: IndexArgs) -> u8 needs { std.sys.Stdio, WinIpcSys } {
     let h = ipc_connect()
     if h <= 0i64 {
-        std.sys.Stdio.eprintln("bloodroot-index: service is not running")
+        std.sys.Stdio.eprintln("bloodroot index: service is not running")
         return 1u8
     }
     let sent = ipc_send_line(h, request_json("status", "", 0u64, ""))
     let line: Option<str> = if sent { ipc_recv_line(h, IPC_MAX_RESPONSE) } else { .None }
     let _ = WinIpcSys.close(h)
     let .Some(text) = line else {
-        std.sys.Stdio.eprintln("bloodroot-index: service sent no reply")
+        std.sys.Stdio.eprintln("bloodroot index: service sent no reply")
         return 1u8
     }
     let resp = std.json.decode<ServiceResponse>(text) catch { std.json.Bad { .. } => {
-        std.sys.Stdio.eprintln("bloodroot-index: invalid service reply")
+        std.sys.Stdio.eprintln("bloodroot index: invalid service reply")
         return 1u8
     } }
     let out = "service: ${resp.service}   elevated: ${if resp.elevated { "yes" } else { "no" }}\n"
@@ -47,22 +47,22 @@ pub fn cmd_status(_o: IndexArgs) -> u8 needs { std.sys.Stdio, WinIpcSys } {
 pub fn cmd_service_search(o: IndexArgs) -> u8 needs { std.sys.Stdio, WinIpcSys } {
     let h = ipc_connect()
     if h <= 0i64 {
-        std.sys.Stdio.eprintln("bloodroot-index: service is not running")
+        std.sys.Stdio.eprintln("bloodroot index: service is not running")
         return 1u8
     }
     let sent = ipc_send_line(h, request_json("search", o.query, o.limit, ""))
     let line: Option<str> = if sent { ipc_recv_line(h, IPC_MAX_RESPONSE) } else { .None }
     let _ = WinIpcSys.close(h)
     let .Some(text) = line else {
-        std.sys.Stdio.eprintln("bloodroot-index: service sent no reply")
+        std.sys.Stdio.eprintln("bloodroot index: service sent no reply")
         return 1u8
     }
     let resp = std.json.decode<ServiceResponse>(text) catch { std.json.Bad { .. } => {
-        std.sys.Stdio.eprintln("bloodroot-index: invalid service reply")
+        std.sys.Stdio.eprintln("bloodroot index: invalid service reply")
         return 1u8
     } }
     if !resp.ok {
-        std.sys.Stdio.eprintln("bloodroot-index: ${resp.error}")
+        std.sys.Stdio.eprintln("bloodroot index: ${resp.error}")
         return 2u8
     }
     let out = ""
@@ -113,39 +113,39 @@ pub fn cmd_service(o: IndexArgs) -> u8 needs { std.sys.Stdio, std.sys.Process, s
         return cmd_status(o)
     }
     if action != "install" && action != "uninstall" && action != "start" && action != "stop" {
-        std.sys.Stdio.eprintln("bloodroot-index: service needs install, uninstall, start, stop or status")
+        std.sys.Stdio.eprintln("bloodroot index: service needs install, uninstall, start, stop or status")
         return 2u8
     }
     if (action == "install" || action == "uninstall") && !o.elevated_child && !ipc_is_elevated() {
         let exe = current_exe()
         if exe.is_empty() {
-            std.sys.Stdio.eprintln("bloodroot-index: couldn't resolve this executable's path")
+            std.sys.Stdio.eprintln("bloodroot index: couldn't resolve this executable's path")
             return 1u8
         }
-        let rc = ipc_runas(exe, "service ${action} --elevated")
+        let rc = ipc_runas(exe, "index service ${action} --elevated")
         if rc == 0 {
             let _ = std.sys.Stdio.write_out_or_broken_pipe("autostart task: ${action} completed\n") ?? false
             return 0u8
         }
         if rc == -1223 {
-            std.sys.Stdio.eprintln("bloodroot-index: elevation was cancelled; the logon task was not changed")
+            std.sys.Stdio.eprintln("bloodroot index: elevation was cancelled; the logon task was not changed")
         } else {
-            std.sys.Stdio.eprintln("bloodroot-index: elevated task setup failed (${rc})")
+            std.sys.Stdio.eprintln("bloodroot index: elevated task setup failed (${rc})")
         }
         return 1u8
     }
     if action == "install" {
         let exe = current_exe().replace("/", "\\")
-        let command = "\"${exe}\" serve --all --interval 2000"
+        let command = "\"${exe}\" index serve --all --interval 2000 --quiet"
         let (ok, msg) = run_schtasks(["Create", "/F", "/TN", SERVICE_TASK, "/SC", "ONLOGON", "/RL", "HIGHEST", "/TR", command])
         if !ok {
-            std.sys.Stdio.eprintln("bloodroot-index: couldn't create the logon task: ${msg}")
+            std.sys.Stdio.eprintln("bloodroot index: couldn't create the logon task: ${msg}")
             return 1u8
         }
         stop_pipe_service()
         let (started, smsg) = run_schtasks(["Run", "/TN", SERVICE_TASK])
         let out = if started { "installed: BloodrootIndex runs at logon with highest privileges and was started now\n" }
-            else { "installed: BloodrootIndex runs at logon with highest privileges (start it with: bloodroot-index service start)\n" }
+            else { "installed: BloodrootIndex runs at logon with highest privileges (start it with: bloodroot index service start)\n" }
         let _ = smsg
         let _ = std.sys.Stdio.write_out_or_broken_pipe(out) ?? false
         return 0u8
@@ -154,7 +154,7 @@ pub fn cmd_service(o: IndexArgs) -> u8 needs { std.sys.Stdio, std.sys.Process, s
         let _ = run_schtasks(["End", "/TN", SERVICE_TASK])
         let (ok, msg) = run_schtasks(["Delete", "/F", "/TN", SERVICE_TASK])
         if !ok {
-            std.sys.Stdio.eprintln("bloodroot-index: couldn't remove the logon task: ${msg}")
+            std.sys.Stdio.eprintln("bloodroot index: couldn't remove the logon task: ${msg}")
             return 1u8
         }
         let _ = std.sys.Stdio.write_out_or_broken_pipe("uninstalled: BloodrootIndex autostart removed\n") ?? false
@@ -172,7 +172,7 @@ pub fn cmd_service(o: IndexArgs) -> u8 needs { std.sys.Stdio, std.sys.Process, s
                 let _ = std.sys.Stdio.write_out_or_broken_pipe("stopped: index service asked to shut down\n") ?? false
                 return 0u8
             }
-            std.sys.Stdio.eprintln("bloodroot-index: couldn't stop the service: ${msg}")
+            std.sys.Stdio.eprintln("bloodroot index: couldn't stop the service: ${msg}")
             return 1u8
         }
         let _ = std.sys.Stdio.write_out_or_broken_pipe("stopped: BloodrootIndex task ended\n") ?? false
@@ -186,9 +186,9 @@ pub fn cmd_service(o: IndexArgs) -> u8 needs { std.sys.Stdio, std.sys.Process, s
         return 0u8
     }
     if !o.elevated_child && !ipc_is_elevated() {
-        let rc = ipc_runas(current_exe(), "service start --elevated")
+        let rc = ipc_runas(current_exe(), "index service start --elevated")
         if rc == 0 { return 0u8 }
     }
-    std.sys.Stdio.eprintln("bloodroot-index: couldn't start the service (${msg}); install it first with: bloodroot-index service install")
+    std.sys.Stdio.eprintln("bloodroot index: couldn't start the service (${msg}); install it first with: bloodroot index service install")
     1u8
 }
