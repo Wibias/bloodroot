@@ -171,17 +171,32 @@ priv fn bytes_contains_folded(hay: [u8], needle: str) -> bool {
     if needle.len() == 0u64 { return true }
     if needle.len() > hay.len { return false }
     let limit = hay.len - needle.len()
+    let n = needle.len()
+    let first = fold_byte(needle.byte(0u64))
+    let last = fold_byte(needle.byte(n - 1u64))
     let i: u64 = 0u64
     while i <= limit {
-        let j: u64 = 0u64
-        while j < needle.len() {
+        if fold_byte(hay[i]) != first { i += 1u64; continue }
+        if n == 1u64 { return true }
+        if fold_byte(hay[i + n - 1u64]) != last { i += 1u64; continue }
+        let j: u64 = 1u64
+        let end = n - 1u64
+        while j < end {
             if fold_byte(hay[i + j]) != fold_byte(needle.byte(j)) { break }
             j += 1u64
         }
-        if j == needle.len() { return true }
+        if j >= end { return true }
         i += 1u64
     }
     false
+}
+
+priv fn bytes_eq_folded(hay: [u8], needle: str) -> bool {
+    if hay.len != needle.len() { return false }
+    for i in 0..hay.len {
+        if fold_byte(hay[i]) != fold_byte(needle.byte(i)) { return false }
+    }
+    true
 }
 
 // Anchored whole-value glob: * any run, ? one byte, backslash escapes next.
@@ -1498,5 +1513,93 @@ pub fn Query.may_match(q: Query, m: SearchMeta) -> bool {
 
 pub fn Query.matches(q: Query, m: SearchMeta, content: [u8], has_content: bool) -> bool {
     eval_node(q, q.root, m, content, has_content) == TV_TRUE
+}
+
+// Fast metadata-only path for the memory-mapped service: checks plain name,
+// extension, type, drive and size filters directly against mmap bytes without
+// allocating a string for every indexed entry.
+priv fn query_meta_fast_node(q: Query, ix: u64) -> bool {
+    if ix >= q.nodes.len() { return false }
+    let n = q.nodes[ix]
+    if n.kind == QN_LEAF {
+        let leaf = q.leaves[n.leaf]
+        if leaf.field == QF_PATH || leaf.field == QF_CONTENT { return false }
+        if leaf.field == QF_NAME || leaf.field == QF_EXT { return leaf.mode == QM_PLAIN }
+        return leaf.field == QF_TYPE || leaf.field == QF_DRIVE || leaf.field == QF_SIZE
+    }
+    if n.kind == QN_NOT { return query_meta_fast_node(q, n.left) }
+    if n.kind == QN_AND || n.kind == QN_OR {
+        return query_meta_fast_node(q, n.left) && query_meta_fast_node(q, n.right)
+    }
+    false
+}
+
+pub fn Query.meta_fast(q: Query) -> bool {
+    if q.has_content || q.has_path { return false }
+    for text in q.texts {
+        for i in 0..text.len() {
+            if text.byte(i) >= 128u8 { return false }
+        }
+    }
+    query_meta_fast_node(q, q.root)
+}
+
+priv fn eval_meta_leaf(q: Query, leaf: QLeaf, name: [u8], is_dir: bool, size: u64, drive: [u8]) -> u8 {
+    if leaf.field == QF_NAME {
+        if bytes_contains_folded(name, q.texts[leaf.text]) { return TV_TRUE }
+        return TV_FALSE
+    }
+    if leaf.field == QF_EXT {
+        if is_dir || name.len == 0u64 { return TV_FALSE }
+        let i = name.len
+        let found = false
+        let start: u64 = 0u64
+        while i > 0u64 {
+            i -= 1u64
+            if name[i] == '.' {
+                if i + 1u64 >= name.len { return TV_FALSE }
+                start = i + 1u64
+                found = true
+                break
+            }
+        }
+        if found && bytes_eq_folded(name[start..name.len], q.texts[leaf.text]) { return TV_TRUE }
+        return TV_FALSE
+    }
+    if leaf.field == QF_TYPE {
+        if is_dir == leaf.type_dir { return TV_TRUE }
+        return TV_FALSE
+    }
+    if leaf.field == QF_DRIVE {
+        if bytes_eq_folded(drive, q.texts[leaf.text]) { return TV_TRUE }
+        return TV_FALSE
+    }
+    if leaf.field == QF_SIZE {
+        if size_matches(leaf.op, size, leaf.size) { return TV_TRUE }
+        return TV_FALSE
+    }
+    TV_FALSE
+}
+
+priv fn eval_meta_node(q: Query, ix: u64, name: [u8], is_dir: bool, size: u64, drive: [u8]) -> u8 {
+    if ix >= q.nodes.len() { return TV_FALSE }
+    let n = q.nodes[ix]
+    if n.kind == QN_LEAF { return eval_meta_leaf(q, q.leaves[n.leaf], name, is_dir, size, drive) }
+    if n.kind == QN_NOT { return tv_not(eval_meta_node(q, n.left, name, is_dir, size, drive)) }
+    if n.kind == QN_AND {
+        let l = eval_meta_node(q, n.left, name, is_dir, size, drive)
+        if l == TV_FALSE { return TV_FALSE }
+        return tv_and(l, eval_meta_node(q, n.right, name, is_dir, size, drive))
+    }
+    if n.kind == QN_OR {
+        let l = eval_meta_node(q, n.left, name, is_dir, size, drive)
+        if l == TV_TRUE { return TV_TRUE }
+        return tv_or(l, eval_meta_node(q, n.right, name, is_dir, size, drive))
+    }
+    TV_FALSE
+}
+
+pub fn Query.matches_meta_mapped(q: Query, name: [u8], is_dir: bool, size: u64, drive: [u8]) -> bool {
+    eval_meta_node(q, q.root, name, is_dir, size, drive) == TV_TRUE
 }
 

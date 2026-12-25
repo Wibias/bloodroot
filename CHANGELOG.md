@@ -1,5 +1,53 @@
 # Changelog
 
+## 0.7.2 - 2026-12-26
+
+### Changed
+
+- **One Orbit layout with the folder tree.** The separate old Orbit breakdown and
+  Split layouts are unified into one Orbit view: the storage map sits beside the
+  expandable folder tree, with the header offering just Orbit and Outline.
+  Existing `split`/`orbit` preferences migrate to the unified Orbit selection.
+- **Blocks 3D replaces Icicle.** Icicle's row bands were replaced by an extruded
+  block view sized by folder share, with shaded top/front/side faces and labels.
+- **Hierarchical Treemap.** Treemap now nests individual folders inside their
+  parent colour, reserves header strips for folder names and sizes, keeps small
+  folders visible inside larger colours, and folds only the tiny file tail into
+  an aggregated remainder block.
+- **Explorer context-menu opt-in.** Settings (gear in the top bar) can add or
+  remove a per-user **Open in Bloodroot** entry for folders, drives and folder
+  backgrounds. It writes only HKCU class entries and needs no administrator
+  rights.
+- **Faster Index metadata queries.** Plain name/extension filtering over the
+  memory-mapped index avoids allocating a string per entry; extension filters
+  use a tighter case-folded byte comparison.
+
+### Fixed
+
+- **Hover and idle CPU use.** Pointer tooltip messages no longer trigger a full
+  window redraw on every mouse move, duplicate same-position move events are
+  coalesced, unchanged Index status replies do not invalidate the window, and
+  the UI loop is paced to avoid host-tick redraw storms.
+- **Sunburst rendering cost.** Arc strokes that made the WARP renderer shade
+  huge quadrant bounds were replaced with tightly bounded filled wedges using
+  shared-edge coverage; mode switches now draw the final chart without the slow
+  reveal sweep.
+- **Saved scan startup.** The saved snapshot and findings are loaded in a
+  background task while the window shows a responsive restore page instead of
+  blocking the UI thread for roughly 0.5–1 s after the first frame.
+- **Recycle Bin verification.** Every moved item is re-checked on disk after
+  the shell helper reports success. Items still present stay in the tree,
+  Findings and Collector instead of disappearing silently.
+- **Index status consistency.** Stale “Index service is not running” errors are
+  cleared once a status reply succeeds, so the top and bottom status text agree.
+
+### Verified
+
+- `blood check src`, `blood lint src`, `blood test` (58/58), the Windows build
+  and postbuild icon step pass. Live checks covered the unified Orbit/Outline
+  switch, Blocks 3D, hierarchical Treemap, the restore flow, the Settings panel
+  and enabling/removing the HKCU Explorer context-menu entries.
+
 ## 0.7.1 - 2026-12-25
 
 ### Changed

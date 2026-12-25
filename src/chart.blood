@@ -16,6 +16,8 @@ priv struct ChartMark {
     at: Frame
     tint: Tint
     category: Option<FileKind>
+    lift: f32 = 0.0
+    label_h: f32 = 0.0
 }
 
 @derive(Copy, Eq)
@@ -55,7 +57,7 @@ pub fn Chart.has_kind(c: Chart, kind: FileKind) -> bool { c.visible.contains(kin
 pub fn Chart.center_radius(c: Chart) -> f32 { if c.edges.is_empty() { 0.0 } else { c.edges[0] } }
 
 pub fn Chart.focus_bar(c: Chart) -> Frame {
-    Frame { x0: 16.0, x1: c.w - 16.0, y0: 52.0, y1: if c.mode == .Treemap { 74.0 } else { c.center_radius() } }
+    Frame { x0: 16.0, x1: c.w - 16.0, y0: 52.0, y1: if is_tiled(c.mode) { 74.0 } else { c.center_radius() } }
 }
 
 pub fn Chart.hit(c: Chart, x: f32, y: f32) -> Option<ChartHit> {
@@ -73,6 +75,24 @@ pub fn Chart.hit(c: Chart, x: f32, y: f32) -> Option<ChartHit> {
     } else if c.focus_bar().contains(x, y) { return .Some(.Center) }
     // Reverse paint order also covers a click while zooming. Departing
     // pieces have no target, as their IDs may belong to the previous tree.
+    if c.mode == .Blocks3d {
+        let j = c.marks.len()
+        while j > 0u64 {
+            j -= 1u64
+            let mark = c.marks[j]
+            if mark.hit.is_some() && mark.at.contains(x, y) { return mark.hit }
+        }
+        j = c.marks.len()
+        while j > 0u64 {
+            j -= 1u64
+            let mark = c.marks[j]
+            let f = mark.at
+            let skew = mark.lift * 0.22
+            if y >= f.y1 && y <= f.y1 + mark.lift && x >= f.x0 && x <= f.x1 + skew { return mark.hit }
+            if x >= f.x1 && x <= f.x1 + skew && y >= f.y0 && y <= f.y1 + mark.lift { return mark.hit }
+        }
+        return .None
+    }
     let i = c.marks.len()
     while i > 0 {
         i -= 1
@@ -85,8 +105,7 @@ pub fn Chart.hit(c: Chart, x: f32, y: f32) -> Option<ChartHit> {
 // The inspector has room for fewer rings than a full window. Repartition
 // only when crossing a density threshold, not for every point of a resize.
 priv fn chart_levels(mode: ChartType, w: f32, h: f32) -> u64 {
-    if mode == .Treemap { return 1 }
-    if mode == .Icicle { return RING_COUNT }
+    if is_tiled(mode) { return 1 }
     let d = std.num.min(w, h)
     if d < 260.0 { 3 } else if d < 600.0 { 4 } else { RING_COUNT }
 }
@@ -123,12 +142,36 @@ priv fn Chart.layout(mut c: Chart, s: Session) -> Vec<Piece> needs { WinListSys 
     c.swatches.clear()
     let category_parts: Map<u64, u64> = Map.new()
     c.visible.clear()
-    let tiled = c.mode == .Treemap
+    let tiled = is_tiled(c.mode)
     let share = scanned_share(s)
-    let sectors = partition(s.tree, c.focus, c.levels)
-    let area = tile_area(c.w, c.h)
+    let area = if c.mode == .Blocks3d { blocks_area(c.w, c.h) } else { tile_area(c.w, c.h) }
     area.x1 = area.x0 + (area.x1 - area.x0) * share
-    let tiles = if tiled { squarify(sectors, area) } else { [] }
+    let map: Vec<MapTile> = if c.mode == .Treemap { layout_treemap(s.tree, c.focus, area) } else { [] }
+    let sectors: Vec<Sector> = if c.mode == .Treemap { map.map { t => t.sector } } else { partition(s.tree, c.focus, c.levels) }
+    if c.mode == .Blocks3d && !sectors.is_empty() {
+        let covered: u64 = 0u64
+        let covered_count: u64 = 0u64
+        for seg in sectors {
+            match seg.hit {
+                .Node(ix) => { covered += s.tree.size(ix); covered_count += 1u64 }
+                .Small { count, size, .. } => { covered += size; covered_count += count }
+                .Center => {}
+            }
+        }
+        let total_children = s.tree.children(c.focus).len()
+        let focus_size = s.tree.size(c.focus)
+        let last_end = sectors[sectors.len() - 1u64].end
+        let rest_size = focus_size.saturating_sub(covered)
+        let rest_count = total_children.saturating_sub(covered_count)
+        if rest_size > 0u64 && last_end < 0.99999 {
+            sectors.push(Sector {
+                hit: .Small { parent: c.focus, count: rest_count, size: rest_size },
+                kind: .File, first: 0u64, depth: 0u64, start: last_end, end: 1.0, tone: 11u8, label_h: 0.0,
+            })
+        }
+    }
+    let tiles: Vec<Frame> = if c.mode == .Treemap { map.map { t => t.frame } }
+        else if c.mode == .Blocks3d { layout_blocks3d(sectors, area) } else { [] }
     let parts: Vec<Piece> = Vec.with_capacity(sectors.len())
     let group: u64 = 0
     for i in 0..sectors.len() {
@@ -143,8 +186,8 @@ priv fn Chart.layout(mut c: Chart, s: Session) -> Vec<Piece> needs { WinListSys 
             category = .Some(kind)
         }
         let tint = color_for(s, seg, c.by, category)
-        if seg.depth == 0 && seg.hit is .Node(ix) { c.swatches.insert(ix, tint.rgb()) }
-        let target = if tiled { tiles[i] } else {
+        if seg.hit is .Node(ix) { c.swatches.insert(ix, tint.rgb()) }
+        let target = if tiled && i < tiles.len() { tiles[i] } else {
             Frame { x0: seg.start * share, x1: seg.end * share, y0: seg.depth.to_f32(), y1: seg.depth.to_f32() + 1.0 }
         }
         let pending = s.scanning && seg.kind == .Other && s.tree.name(seg.first) == NOT_SCANNED
@@ -175,7 +218,7 @@ priv fn Chart.retarget(mut c: Chart, s: Session, focus: u64, mode: ChartType, by
     if reset || (c.parts.is_empty() && !next.is_empty()) {
         c.retiring.clear()
         c.folding.clear()
-        c.phase = if next.is_empty() { .Still } else { .Reveal }
+        c.phase = .Still
         c.since = now
     } else if finish {
         c.retiring = std.mem.take(mut c.parts)
@@ -191,11 +234,12 @@ priv fn Chart.retarget(mut c: Chart, s: Session, focus: u64, mode: ChartType, by
         c.since = now
     } else if zoom {
         c.retiring = std.mem.take(mut c.parts)
-        zoom_between(s.tree, from, focus, mode, tile_area(w, h), mut c.retiring, mut next)
+        let zoom_area = if mode == .Blocks3d { blocks_area(w, h) } else { tile_area(w, h) }
+        zoom_between(s.tree, from, focus, mode, zoom_area, mut c.retiring, mut next)
         c.phase = .Zoom
         c.since = now
     } else if resized || c.phase == .Fold {
-        if resized && mode == .Treemap { c.retiring.clear() }
+        if resized && is_tiled(mode) { c.retiring.clear() }
     } else {
         let leaving = reflow(c.parts, mut next, mode)
         if c.phase != .Reveal && (!leaving.is_empty() || c.phase == .Still) {
@@ -209,19 +253,13 @@ priv fn Chart.retarget(mut c: Chart, s: Session, focus: u64, mode: ChartType, by
 }
 
 // Result sectors are independent of window size. Reproject their normalized
-// bounds, recomputing pixel tiles only for a treemap. As in a full retarget,
-// reset the springs while preserving the current reveal, fold or zoom phase.
+// bounds while preserving the current reveal, fold or zoom phase. Tiled
+// projections rebuild from the tree so nested rectangles stay in sync.
 priv fn Chart.resize(mut c: Chart, w: f32, h: f32, now: u64) {
     c.edges = projection_edges(c.mode, w, h, c.parts)
     c.w = w
     c.h = h
     c.tick = now
-    if c.mode == .Treemap {
-        c.retiring.clear()
-        let sectors = c.parts.map { p => p.sector }
-        let tiles = squarify(sectors, tile_area(w, h))
-        for i in 0..tiles.len() { c.parts[i].target = tiles[i] }
-    }
     for p in mut c.parts { p.pose = stationary(p.target) }
 }
 
@@ -233,7 +271,7 @@ pub fn Chart.update_focus(mut c: Chart, s: Session, focus: u64, mode: ChartType,
     let dirty = c.edges.is_empty() || c.generation != s.generation || c.revision != s.revision
         || c.focus != focus || c.mode != mode || c.by != by || c.scanning != s.scanning
     let resized = c.w != w || c.h != h
-    if dirty || (resized && (s.scanning || c.levels != chart_levels(mode, w, h))) { c.retarget(s, focus, mode, by, w, h, now) }
+    if dirty || (resized && (s.scanning || c.levels != chart_levels(mode, w, h) || is_tiled(mode))) { c.retarget(s, focus, mode, by, w, h, now) }
     else if resized { c.resize(w, h, now) }
     else if !c.moving { return false }
     let dt = now.saturating_sub(c.tick).to_f32() / 1000.0

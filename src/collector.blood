@@ -205,7 +205,14 @@ pub fn Session.trash_collector(mut s: Session) needs { Platform, DialogServices,
 priv fn trash_remaining(path: str, finder_error: str) -> str needs { Platform, DialogServices } {
     match still_there(path) {
         .Ok(false) => ""
-        .Ok(true) => if trash_via_manager(path) { "" } else { "Windows couldn’t move $path to the Recycle Bin. $finder_error" }
+        .Ok(true) => {
+            if !trash_via_manager(path) { return "Windows couldn’t move $path to the Recycle Bin. $finder_error" }
+            match still_there(path) {
+                .Ok(false) => ""
+                .Ok(true) => "Windows reported success, but $path is still present."
+                .Err(error) => error.clone()
+            }
+        }
         .Err(error) => error.clone()
     }
 }
@@ -215,14 +222,15 @@ pub fn Session.trash_result(mut s: Session, finder_error: str) needs { Platform,
     let removed: Vec<u64> = []
     let reason = ""
     for ix in s.collector {
-        if !finder_error.is_empty() {
-            let error = if s.trash_path(ix) is .Some(path) { trash_remaining(path, finder_error) }
-                else { "The folder changed. Rescan before trying again." }
-            if !error.is_empty() {
-                failed.push(ix)
-                reason = move error
-                continue
-            }
+        // A zero exit from the shell helper is not proof that the path moved:
+        // verify every item, including successful-looking ones, before hiding
+        // it from the tree, Findings and Collector.
+        let error = if s.trash_path(ix) is .Some(path) { trash_remaining(path, finder_error) }
+            else { "The folder changed. Rescan before trying again." }
+        if !error.is_empty() {
+            failed.push(ix)
+            reason = move error
+            continue
         }
         if s.tree.is_ancestor_or_self(ix, s.focus) { s.focus = s.tree.parent(ix) ?? 0 }
         removed.push(ix)

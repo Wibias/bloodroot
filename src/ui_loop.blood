@@ -1,10 +1,37 @@
 namespace bloodroot
 
-priv fn interactive(mut a: Bloodroot, worker: Worker, client: IndexClient, mut sh: ui.Window, mut scene: ui.Scene<UiMsg>) needs { UiServices, WinDiskSys, WinListSys } {
+priv fn interactive(mut a: Bloodroot, worker: Worker, client: IndexClient, mut sh: ui.Window, mut scene: ui.Scene<UiMsg>,
+    mut restore: RestoreChannel, mut restoring: bool) needs { UiServices, WinDiskSys, WinListSys } {
     let events = Vec.filled(32, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
     let wait: u64 = 0
+    let was_active = false
+    let last_move: Option<(i32, i32)> = .None
     loop {
-        let alive = sh.poll_inputs(wait, mut events.items.slice_mut(0, 32), mut scene, mut a, ui.OutlineText {})
+        if restoring && restore.take() is .Some(result) {
+            restoring = false
+            a.restoring = false
+            match result {
+                .Some(restored) => {
+                    let RestoredScan { scan, findings } = move restored
+                    a.resume_saved(move scan, move findings, now_ms())
+                }
+                .None => a.begin(""),
+            }
+            scene.invalidate()
+        }
+        let wall_start = std.sys.Clock.now()
+        let n = sh.poll_window(wait, mut events.items.slice_mut(0, 32), mut scene, ui.OutlineText {})
+        let alive = for i in 0..n {
+            let e = events[i]
+            if e.kind == ui.engine.EV_MOVE {
+                let at = (e.a, e.b)
+                if last_move == .Some(at) { continue }
+                last_move = .Some(at)
+            } else if e.kind != ui.engine.EV_TICK && e.kind != ui.engine.EV_MODS && e.kind != ui.engine.EV_KEY_UP {
+                last_move = .None
+            }
+            if !ui.engine.route_event_step(mut sh, e, mut scene, mut a) { break false }
+        } else { true }
         let had_prompt = a.close_prompt
         let close_now = if alive { false } else { a.request_close() }
         if !alive && a.close_prompt && !had_prompt { scene.invalidate() }
@@ -18,7 +45,7 @@ priv fn interactive(mut a: Bloodroot, worker: Worker, client: IndexClient, mut s
         if resized && size.w >= 860.0 && size.h >= 560.0 {
             a.width = size.w
             a.height = size.h
-            if a.nav.layout != .Orbit { a.scroll = std.num.min(a.scroll, a.scroll_max()) }
+            a.scroll = std.num.min(a.scroll, a.scroll_max())
             a.nav.collector_scroll = std.num.min(a.nav.collector_scroll, a.collector_max())
         }
         let changed = a.tick(worker, client, sh)
@@ -34,17 +61,29 @@ priv fn interactive(mut a: Bloodroot, worker: Worker, client: IndexClient, mut s
         if !search_was_open && a.nav.panel == .Search { focus_search(mut a, mut scene) }
         let clickable = if a.pointer.is_none() { !scene.hovered().is_none() }
             else if a.hover is .Some(.Node(ix)) { a.results() && a.session.valid(ix) }
-            else { a.hover.is_some() && (a.hover != .Some(.Center) || a.up().is_some() || (a.nav.layout == .Split && a.mode == .Sunburst)) }
+            else { a.hover.is_some() && (a.hover != .Some(.Center) || a.up().is_some() || (a.nav.layout == .Orbit && a.mode == .Sunburst)) }
         let _ = sh.set_cursor(if clickable { .Pointer } else { .Default })
         let active = scene.wants_frame()
-        if !(frame is .Idle) || sh.has_pending_submit() || sh.needs_active_disarm(active) {
+        let disarm = was_active && !active
+        if active { was_active = true } else if disarm { was_active = false }
+        let pending = sh.has_pending_submit()
+        let needs_disarm = disarm || sh.needs_active_disarm(active)
+        if !(frame is .Idle) || pending || needs_disarm {
             let _ = sh.present(mut scene, frame, active)
         }
-        wait = if changed || active { 12 } else if a.session.scanning { 30 } else { 120 }
+        // The host can wake poll_window continuously while a frame is due.
+        // Pace our own loop to one frame per 16 ms so a fast WARP submit cannot
+        // turn into hundreds of idle iterations or redraws per second.
+        let elapsed_ns = std.sys.Clock.now().saturating_sub(wall_start)
+        let budget_ns: u64 = 16_000_000u64
+        if elapsed_ns > 0u64 && elapsed_ns < budget_ns {
+            std.sys.Clock.sleep(std.time.nanos(budget_ns - elapsed_ns))
+        }
+        wait = if restoring { 30 } else if changed || active { 0 } else if a.session.scanning { 30 } else { 120 }
     }
 }
 
-pub fn run_app_loop(initial: Option<str>, worker: Worker, client: IndexClient) -> u8 needs { UiServices, WinIconSys, WinDiskSys, WinListSys } {
+pub fn run_app_loop(initial: Option<str>, worker: Worker, client: IndexClient) -> u8 needs { UiServices, std.tasks.Tasks, WinIconSys, WinDiskSys, WinListSys } {
     let launched = now_ms()
     let a = Bloodroot { home: home_path(), capture: false, checked_at: launched }
     a.load_preferences()
@@ -64,12 +103,23 @@ pub fn run_app_loop(initial: Option<str>, worker: Worker, client: IndexClient) -
     let _ = apply_window_icon()
     a.access = .Granted
     a.launch_timing = if std.sys.Env.var("BLOODROOT_TIMING").is_some() { .Some(launched) } else { .None }
-    let saved: Option<SavedScan> = if initial.is_none() && !a.capture { load_scan() } else { .None }
-    match saved {
-        .Some(scan) => a.resume_saved(move scan, now_ms()),
-        .None => a.begin(initial ?? ""),
-    }
+    let restore_saved = initial.is_none() && !a.capture
+    let restore_dir = if restore_saved { state_dir() ?? "" } else { "" }
     let scene = ui.Scene.open<UiMsg>(2048, a.width, a.height)
-    interactive(mut a, worker, client, mut sh, mut scene)
+    // Put the window on screen before starting a scan or restoring a
+    // multi-million-node snapshot. Both can take seconds on a cold disk.
+    a.restoring = restore_saved
+    let first = scene.step_host(a, mut sh)
+    let _ = sh.present(mut scene, first, false)
+    scope {
+        let restore = RestoreChannel.new()
+        let loader = fork { restore_in_background(restore, restore_saved, restore_dir) }
+        if !restore_saved { a.begin(initial ?? "") }
+        scene.invalidate()
+        let restoring = restore_saved
+        interactive(mut a, worker, client, mut sh, mut scene, mut restore, mut restoring)
+        std.tasks.Task.join_ok(move loader)
+        RestoreChannel.release(move restore)
+    }
     0
 }

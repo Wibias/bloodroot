@@ -11,7 +11,7 @@ priv fn tile_toward(t: Tree, parts: Vec<Piece>, focus: u64) -> Option<Frame> nee
 
 priv fn zoom_between(t: Tree, from: u64, to: u64, mode: ChartType, area: Frame,
                      mut previous: Vec<Piece>, mut next: Vec<Piece>) needs { WinListSys } {
-    if mode == .Treemap {
+    if is_tiled(mode) {
         let inner = tile_toward(t, previous, to)
         let outer = tile_toward(t, next, from)
         if inner.is_none() && outer.is_none() { return }
@@ -62,10 +62,10 @@ priv fn reflow(old: Vec<Piece>, mut next: Vec<Piece>, mode: ChartType) -> Vec<Pi
         let p = next[i]
         let depth = p.sector.depth
         let start = stationary(p.target)
-        if ids[i] is .Some(j) && (stable[i] || mode == .Treemap) {
+        if ids[i] is .Some(j) && (stable[i] || is_tiled(mode)) {
             start = old[j].pose
             paired[j] = .Some(i)
-        } else if mode == .Treemap {
+        } else if is_tiled(mode) {
             start = stationary(p.target.scale(0.0))
         } else {
             start.left = seams[depth]
@@ -86,7 +86,7 @@ priv fn reflow(old: Vec<Piece>, mut next: Vec<Piece>, mode: ChartType) -> Vec<Pi
         } else {
             let p = old[i].clone()
             let at = p.pose.position()
-            if mode == .Treemap {
+            if is_tiled(mode) {
                 p.pose.aim(at.scale(0.0))
             } else {
                 at.x0 = borders[depth]
@@ -112,12 +112,9 @@ priv fn project_frame(f: Frame, mode: ChartType, w: f32, h: f32, edges: Vec<f32>
         return Frame { x0: std.num.max(16.0, f.x0 + 1.0), x1: std.num.min(w - 16.0, f.x1 - 1.0),
             y0: std.num.max(77.0, f.y0 + 1.0), y1: std.num.min(h - 16.0, f.y1 - 1.0) }
     }
+    if mode == .Blocks3d { return f }
     let at = Frame { x0: unit_interval(f.x0), x1: unit_interval(f.x1),
         y0: edge_at(edges, f.y0), y1: edge_at(edges, f.y1) }
-    if mode == .Icicle {
-        at.x0 = 16.0 + (w - 32.0) * at.x0
-        at.x1 = 16.0 + (w - 32.0) * at.x1
-    }
     at
 }
 
@@ -148,7 +145,7 @@ priv fn reveal_tile(mut f: Frame, seconds: f32, start: f32) -> f32 {
 
 pub fn Chart.animate(mut c: Chart, s: Session, seconds: f32, dt: f32) -> bool {
     c.marks.clear()
-    let tiled = c.mode == .Treemap
+    let tiled = is_tiled(c.mode)
     let eps: f32 = if tiled { 0.12 } else { 0.0001 }
     let (closed, reach): (Vec<FoldGroup>, f32) = if c.phase == .Fold && !tiled { fold_positions(c.folding, seconds) } else { ([], 1.0) }
     let moving = false
@@ -171,7 +168,8 @@ pub fn Chart.animate(mut c: Chart, s: Session, seconds: f32, dt: f32) -> bool {
         }
         let at = project_frame(f, c.mode, c.w, c.h, c.edges)
         if at.usable() && shade.alpha > 0.001 {
-            c.marks.push(ChartMark { hit: .None, at, tint: shade, category: .None })
+            let lift = if c.mode == .Blocks3d { block_lift(std.num.clamp(p.sector.end - p.sector.start, 0.0, 1.0)) } else { 0.0 }
+            c.marks.push(ChartMark { hit: .None, at, tint: shade, category: .None, lift, label_h: p.sector.label_h })
         }
     }
     let group = FoldGroup { start: 0.0, width: 0.0 }
@@ -198,7 +196,8 @@ pub fn Chart.animate(mut c: Chart, s: Session, seconds: f32, dt: f32) -> bool {
             tint.alpha *= unit_interval((edge - at.y0) / 28.0)
         }
         if at.usable() && tint.alpha > 0.001 {
-            c.marks.push(ChartMark { hit: .Some(p.sector.hit), at, tint, category: p.category })
+            let lift = if c.mode == .Blocks3d { block_lift(std.num.clamp(p.sector.end - p.sector.start, 0.0, 1.0)) } else { 0.0 }
+            c.marks.push(ChartMark { hit: .Some(p.sector.hit), at, tint, category: p.category, lift, label_h: p.sector.label_h })
         }
     }
     if c.phase == .Zoom && seconds < 0.48 { moving = true }

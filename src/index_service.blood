@@ -321,6 +321,8 @@ test "service request handler answers JSON search and status queries" {
             stop: std.sync.Atomic.new(false),
         }
         let (search_reply, quit) = handle_service_request(request_json("search", "finding", 10u64, ""), shared, false)
+        let (meta_reply, _) = handle_service_request(request_json("search", "ext:txt size:>4 type:file -drive:D", 10u64, ""), shared, false)
+        let (miss_reply, _) = handle_service_request(request_json("search", "ext:md type:file", 10u64, ""), shared, false)
         let (status_reply, _) = handle_service_request(request_json("status", "", 0u64, ""), shared, false)
         let (rebuild_reply, _) = handle_service_request(request_json("rebuild", "", 0u64, ""), shared, false)
         let (bad_reply, _) = handle_service_request("not json", shared, false)
@@ -330,6 +332,10 @@ test "service request handler answers JSON search and status queries" {
         let response = std.json.decode<ServiceResponse>(search_reply)?
         assert response.ok && response.hits.len() == 1u64
         assert response.hits[0].path == "C:/finding.txt" && response.hits[0].drive == "C:"
+        let meta = std.json.decode<ServiceResponse>(meta_reply)?
+        assert meta.ok && meta.hits.len() == 1u64 && meta.hits[0].path == "C:/finding.txt"
+        let miss = std.json.decode<ServiceResponse>(miss_reply)?
+        assert miss.ok && miss.hits.is_empty()
         let status = std.json.decode<ServiceResponse>(status_reply)?
         assert status.ok && status.drives.len() == 1u64 && status.drives[0].state == "ready"
         let rebuilt = std.json.decode<ServiceResponse>(rebuild_reply)?

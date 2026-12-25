@@ -48,13 +48,8 @@ pub fn Bloodroot.preview_diameter(a: Bloodroot) -> f32 {
 
 pub fn Bloodroot.map_width(a: Bloodroot) -> f32 {
     let w = a.content_width()
-    if a.results() && a.nav.layout == .Orbit { return w - a.breakdown_width() }
-    if a.results() && a.nav.layout == .Split { return std.num.min((w * 0.56).round(), w - 306.0) }
+    if a.results() && a.nav.layout == .Orbit { return std.num.min((w * 0.56).round(), w - 306.0) }
     w
-}
-
-pub fn Bloodroot.breakdown_width(a: Bloodroot) -> f32 {
-    std.num.clamp((a.content_width() * 0.30).round(), 252.0, 320.0)
 }
 
 pub fn Bloodroot.chart_width(a: Bloodroot) -> f32 {
@@ -62,7 +57,7 @@ pub fn Bloodroot.chart_width(a: Bloodroot) -> f32 {
 }
 
 pub fn Bloodroot.tree_width(a: Bloodroot) -> f32 {
-    a.content_width() - (if a.nav.layout == .Split { a.map_width() } else { a.inspector_width() })
+    a.content_width() - (if a.nav.layout == .Orbit { a.map_width() } else { a.inspector_width() })
 }
 
 pub fn Bloodroot.row_space(a: Bloodroot) -> f32 { a.explore_height() - TABLE_HEAD - 6.0 }
@@ -171,7 +166,7 @@ priv fn hot_area(mut v: ui.View<UiMsg>, key: str, x: f32, y: f32, w: f32, h: f32
             .Toggle(_) => v.on_input(wheel)
             .Panel(.Details(_)) => tip(mut v, .Details)
             .Chart(mode) => {
-                let hint: Tooltip = match mode { .Sunburst => .Sunburst, .Icicle => .Icicle, .Treemap => .Treemap }
+                let hint: Tooltip = match mode { .Sunburst => .Sunburst, .Blocks3d => .Blocks3d, .Treemap => .Treemap }
                 v.describe(0u8, tip_text(hint))
                 tip(mut v, hint)
             }

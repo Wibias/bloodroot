@@ -45,7 +45,7 @@ pub fn Bloodroot.chart_labels(a: Bloodroot) -> (str, Vec<str>) {
             }
         }
     }
-    if a.mode == .Treemap { return ("", []) }
+    if is_tiled(a.mode) { return ("", []) }
     (cache.name(s.focus), [format_size(cache.size(s.focus))])
 }
 
@@ -159,7 +159,7 @@ priv fn Bloodroot.map_options(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32) {
             v.stack("projection", ui.Box.fixed(216.0, 34.0)) { mut v =>
                 mark(mut v, 0.0, 0.0, 108.0, 34.0, p.control, 10.0)
                 chart_choice(mut v, "rings", .Sunburst, a.mode, 3.0, p)
-                chart_choice(mut v, "icicle", .Icicle, a.mode, 37.0, p)
+                chart_choice(mut v, "blocks", .Blocks3d, a.mode, 37.0, p)
                 chart_choice(mut v, "tiles", .Treemap, a.mode, 71.0, p)
                 hot_area(mut v, "colour", 115.0, 0.0, 101.0, 34.0, p.base, p.hover, .Panel(.Colour))
                 v.stack("spectrum", point_box(123.0, 10.0, 14.0, 14.0)) { mut v =>
@@ -182,14 +182,14 @@ priv fn Bloodroot.hub(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, h: f32) {
     let p = a.ink()
     let s = a.session
     let hover = a.hover
-    let ix = if a.nav.layout == .Split && a.results() { a.nav.selected } else { s.focus }
+    let ix = if a.nav.layout == .Orbit && a.results() { a.nav.selected } else { s.focus }
     let name = if !a.results() { "Scanned" } else if ix == s.focus { "Total size" } else { s.view.name(ix) }
     let value = if !a.results() { format_size(s.bytes) } else { format_size(s.view.size(ix)) }
     if a.results() && hover is .Some(hit) {
         match hit {
             .Node(i) => { name = s.view.name(i); value = format_size(s.view.size(i)) }
             .Small { count, size, .. } => { name = "${format_count(count)} smaller items"; value = format_size(size) }
-            .Center if a.nav.layout == .Split && ix != s.focus => name = if s.view.kind(ix) == .Dir { "Open folder" } else { "Show details" }
+            .Center if a.nav.layout == .Orbit && ix != s.focus => name = if s.view.kind(ix) == .Dir { "Open folder" } else { "Show details" }
             .Center if s.view.parent(s.focus).is_some() => name = "Enclosing folder"
             _ => {}
         }
@@ -206,7 +206,7 @@ priv fn Bloodroot.hub(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, h: f32) {
 }
 
 priv fn Bloodroot.selection_arc(a: Bloodroot, mut v: ui.View<UiMsg>) {
-    if a.nav.layout != .Split || !a.results() { return }
+    if a.nav.layout != .Orbit || !a.results() { return }
     let c = a.chart
     let ix = if a.hover is .Some(.Node(node)) { node } else { a.nav.selected }
     for m in c.marks {
@@ -259,15 +259,11 @@ priv fn Bloodroot.empty_map(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, h: f32)
 
 pub fn Bloodroot.chart_view(a: Bloodroot, mut v: ui.View<UiMsg>) {
     let p = a.ink()
-    let full = a.content_width()
     let w = a.map_width()
     let h = a.chart_height()
     let width = a.chart_width()
     let inset = (w - width) * 0.5
-    let show_breakdown = a.results() && a.nav.layout == .Orbit
-    let bw = if show_breakdown { full - w } else { 0.0 }
-    let row_w = if show_breakdown { full } else { w }
-    v.row("map-row", ui.Box { w: .Fixed(row_w), h: .Fill }) { mut v =>
+    v.row("map-row", ui.Box { w: .Fixed(w), h: .Fill }) { mut v =>
         v.col("map", ui.Box { w: .Fixed(w), h: .Fill }) { mut v =>
             if a.results() && a.chart.parts.is_empty() {
                 a.empty_map(mut v, w, h)
@@ -298,11 +294,6 @@ pub fn Bloodroot.chart_view(a: Bloodroot, mut v: ui.View<UiMsg>) {
             if a.results() {
                 a.legend_view(mut v, w)
                 a.map_options(mut v, w)
-            }
-        }
-        if show_breakdown {
-            v.col("breakdown", ui.Box { w: .Fixed(bw), h: .Fill, style: fill(mut v, p.panel, 0.0) }) { mut v =>
-                a.breakdown(mut v, bw, a.explore_height())
             }
         }
     }

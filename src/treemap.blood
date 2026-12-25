@@ -12,28 +12,17 @@ priv fn worst_shape(sum: f64, small: f64, large: f64, side: f64) -> f64 {
 // Squarified treemaps (Bruls, Huizing and van Wijk). Grow a row along
 // the short side while that improves the aspect of its worst rectangle.
 // Input order matters, especially while the scanner is still adding files.
-priv fn squarify(sectors: Vec<Sector>, area: Frame) -> Vec<Frame> {
-    let weights: Vec<f64> = []
-    let sum: f64 = 0.0
-    for sector in sectors {
-        let share = (sector.end - sector.start).to_f64()
-        weights.push(share)
-        sum += share
-    }
-    // Allow a real blank remainder for content below the display threshold.
-    if sum * 1.001 < 1.0 {
-        weights.push(1.0 - sum)
-        sum = 1.0
-    }
-    let tiles: Vec<Frame> = Vec.filled(sectors.len(), Frame {})
-    if sectors.is_empty() || area.x1 <= area.x0 || area.y1 <= area.y0 { return tiles }
+priv fn squarify_shares(weights: Vec<f64>, sum: f64, area: Frame) -> Vec<Frame> {
+    let count = weights.len()
+    let tiles: Vec<Frame> = Vec.filled(count, Frame {})
+    if count == 0u64 || sum <= 0.0 || area.x1 <= area.x0 || area.y1 <= area.y0 { return tiles }
     let left = area.x0.to_f64()
     let top = area.y0.to_f64()
     let right = area.x1.to_f64()
     let bottom = area.y1.to_f64()
     let scale = (right - left) * (bottom - top) / sum
     let i: u64 = 0
-    while i < sectors.len() {
+    while i < count {
         let width = right - left
         let height = bottom - top
         let side = std.num.min(width, height)
@@ -44,7 +33,7 @@ priv fn squarify(sectors: Vec<Sector>, area: Frame) -> Vec<Frame> {
         let large = total
         let ratio = worst_shape(total, small, large, side)
         let j = i + 1
-        while j < weights.len() {
+        while j < count {
             let a = weights[j] * scale
             let next = worst_shape(total + a, std.num.min(small, a), std.num.max(large, a), side)
             if next > ratio { break }
@@ -56,9 +45,9 @@ priv fn squarify(sectors: Vec<Sector>, area: Frame) -> Vec<Frame> {
         }
         let column = width >= height
         let available = std.num.max(width, height)
-        let thick = if j == weights.len() { available } else { std.num.min(available, total / side) }
+        let thick = if j == count { available } else { std.num.min(available, total / side) }
         let offset: f64 = 0.0
-        for k in i..std.num.min(j, sectors.len()) {
+        for k in i..std.num.min(j, count) {
             let next = if k + 1 == j { side } else { offset + side * weights[k] * scale / total }
             if column {
                 tiles[k] = Frame { x0: left.to_f32(), x1: (left + thick).to_f32(),
@@ -73,6 +62,159 @@ priv fn squarify(sectors: Vec<Sector>, area: Frame) -> Vec<Frame> {
         i = j
     }
     tiles
+}
+
+priv fn squarify(sectors: Vec<Sector>, area: Frame) -> Vec<Frame> {
+    let count = sectors.len()
+    let weights: Vec<f64> = []
+    let sum: f64 = 0.0
+    for sector in sectors {
+        let share = (sector.end - sector.start).to_f64()
+        weights.push(share)
+        sum += share
+    }
+    let total = if sum * 1.001 < 1.0 { 1.0 } else { sum }
+    if sum * 1.001 < 1.0 { weights.push(1.0 - sum) }
+    let placed = squarify_shares(weights, total, area)
+    if placed.len() <= count { return placed }
+    let out: Vec<Frame> = []
+    for i in 0..count { out.push(placed[i]) }
+    out
+}
+
+pub struct MapTile {
+    pub sector: Sector
+    pub frame: Frame
+}
+
+pub const BLOCK_MAX_LIFT: f32 = 68.0;
+
+pub fn blocks_area(w: f32, h: f32) -> Frame {
+    let y0 = 77.0 + BLOCK_MAX_LIFT
+    Frame { x0: 38.0, x1: std.num.max(39.0, w - 38.0), y0, y1: std.num.max(y0 + 1.0, h - 16.0) }
+}
+
+pub fn block_lift(share: f32) -> f32 {
+    std.num.clamp(10.0 + std.f32.sqrt(std.num.max(0.0, share)) * 72.0, 12.0, BLOCK_MAX_LIFT)
+}
+
+pub fn layout_blocks3d(sectors: Vec<Sector>, area: Frame) -> Vec<Frame> {
+    let bases = squarify(sectors, area)
+    let tops: Vec<Frame> = []
+    for i in 0..bases.len() {
+        let b = shrink_frame(bases[i], 1.0)
+        if b.x1 - b.x0 < 1.0 || b.y1 - b.y0 < 1.0 { tops.push(Frame {}); continue }
+        let share = std.num.clamp(sectors[i].end - sectors[i].start, 0.0, 1.0)
+        let lift = block_lift(share)
+        let skew = lift * 0.22
+        tops.push(Frame { x0: b.x0 - skew, x1: b.x1 - skew, y0: b.y0 - lift, y1: b.y1 - lift })
+    }
+    tops
+}
+
+priv const MAP_MAX_TILES: u64 = 640u64
+priv const MAP_MAX_DEPTH: u64 = 4u64
+priv const MAP_MAX_CHILDREN: u64 = 42u64
+priv const MAP_MIN_AREA: f32 = 28.0
+
+priv fn shrink_frame(f: Frame, inset: f32) -> Frame {
+    Frame { x0: f.x0 + inset, x1: f.x1 - inset, y0: f.y0 + inset, y1: f.y1 - inset }
+}
+
+priv fn map_header_height(depth: u64, rect: Frame) -> f32 {
+    let w = rect.x1 - rect.x0
+    let h = rect.y1 - rect.y0
+    if depth == 0u64 && w >= 108.0 && h >= 62.0 { return 30.0 }
+    if w >= 54.0 && h >= 34.0 { return 17.0 }
+    0.0
+}
+
+// Lay out nested directory rectangles inside their parent's colour. Parent
+// folders reserve a short header for their own name, and every deeper level
+// gets a small gap so the hierarchy stays readable without outlines.
+pub fn layout_treemap(t: Tree, focus: u64, area: Frame) -> Vec<MapTile> needs { WinListSys } {
+    let out: Vec<MapTile> = []
+    if area.x1 <= area.x0 || area.y1 <= area.y0 { return out }
+    place_treemap(t, focus, area, 0u64, 0u8, mut out)
+    out
+}
+
+priv fn place_treemap(t: Tree, parent: u64, area: Frame, depth: u64, parent_tone: u8, mut out: Vec<MapTile>) needs { WinListSys } {
+    if depth >= MAP_MAX_DEPTH || out.len() >= MAP_MAX_TILES { return }
+    let children = t.children(parent)
+    if children.is_empty() { return }
+    let total: u64 = 0
+    for kid in children { total += t.size(kid) }
+    if total == 0u64 { return }
+    let area_px = std.num.max(0.0, area.x1 - area.x0) * std.num.max(0.0, area.y1 - area.y0)
+    if area_px < 24.0 { return }
+    let picked: Vec<u64> = []
+    let picked_size: Vec<u64> = []
+    let picked_tone: Vec<u8> = []
+    let rest_size: u64 = 0
+    let rest_count: u64 = 0
+    let rest_first: u64 = 0
+    for pos in 0..children.len() {
+        let kid = children[pos]
+        let sz = t.size(kid)
+        if sz == 0u64 { continue }
+        let px = (sz.to_f64() / total.to_f64()) * area_px.to_f64()
+        let dir = t.kind(kid) == .Dir
+        // Keep folders visible even when they are much smaller than files;
+        // only the tiny file tail is folded into the remainder block.
+        let min_px = if dir { MAP_MIN_AREA.to_f64() } else { 160.0 }
+        let can_show = px >= min_px && picked.len() < MAP_MAX_CHILDREN && out.len() + picked.len() < MAP_MAX_TILES
+        if can_show {
+            picked.push(kid)
+            picked_size.push(sz)
+            picked_tone.push(if depth == 0u64 { (pos % 12u64).to_u8() } else { parent_tone })
+        } else {
+            if rest_count == 0u64 { rest_first = kid }
+            rest_size += sz
+            rest_count += 1u64
+        }
+    }
+    let count = picked.len() + (if rest_count > 0u64 { 1u64 } else { 0u64 })
+    if count == 0u64 { return }
+    let weights: Vec<f64> = []
+    let sum: f64 = 0.0
+    for i in 0..picked.len() {
+        let w = picked_size[i].to_f64() / total.to_f64()
+        weights.push(w)
+        sum += w
+    }
+    if rest_count > 0u64 {
+        let w = rest_size.to_f64() / total.to_f64()
+        weights.push(w)
+        sum += w
+    }
+    if sum <= 0.0 { return }
+    let placed = squarify_shares(weights, sum, area)
+    for j in 0..count {
+        let raw = placed[j]
+        let rect = shrink_frame(raw, if depth == 0u64 { 0.7 } else { 0.85 })
+        if rect.x1 - rect.x0 < 1.0 || rect.y1 - rect.y0 < 1.0 { continue }
+        let is_rest = rest_count > 0u64 && j == picked.len()
+        let hit: ChartHit = if is_rest { .Small { parent, count: rest_count, size: rest_size } } else { .Node(picked[j]) }
+        let kind: Kind = if is_rest { .File } else { t.kind(picked[j]) }
+        let first = if is_rest { if rest_first != 0u64 { rest_first } else { parent } } else { picked[j] }
+        let tone = if is_rest {
+            if depth == 0u64 { (picked.len() % 12u64).to_u8() } else { parent_tone }
+        } else { picked_tone[j] }
+        let folder_children = !is_rest && kind == .Dir && t.child_count(picked[j]) > 0u64
+        let header = if folder_children && depth + 1u64 < MAP_MAX_DEPTH { map_header_height(depth, rect) } else { 0.0 }
+        let label_h = if header > 0.0 { header } else { rect.y1 - rect.y0 }
+        out.push(MapTile {
+            sector: Sector { hit, kind, first, depth, start: 0.0, end: 1.0, tone, label_h },
+            frame: rect,
+        })
+        if folder_children && header > 0.0 && out.len() < MAP_MAX_TILES {
+            let inner = Frame { x0: rect.x0 + 2.0, x1: rect.x1 - 2.0, y0: rect.y0 + header + 1.0, y1: rect.y1 - 2.0 }
+            if inner.x1 - inner.x0 >= 10.0 && inner.y1 - inner.y0 >= 10.0 {
+                place_treemap(t, picked[j], inner, depth + 1u64, tone, mut out)
+            }
+        }
+    }
 }
 
 // A nearly empty wrapper (e.g. an app containing only Contents) produces
@@ -104,4 +246,10 @@ pub fn treemap_enclosing(t: Tree, ix: u64) -> Option<u64> needs { WinListSys } {
         up = parent
     }
     .Some(up)
+}
+
+test "3d block heights stay inside the reserved headroom" {
+    assert block_lift(0.0) == 12.0
+    assert block_lift(1.0) == BLOCK_MAX_LIFT
+    assert block_lift(0.25) > block_lift(0.04)
 }

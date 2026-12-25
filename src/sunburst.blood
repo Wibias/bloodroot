@@ -1,6 +1,6 @@
 namespace bloodroot
 
-// The radial and icicle projections share one partition. Angles are clockwise
+// The radial projection partition is shared with the inspector preview. Angles are clockwise
 // turns from the first spoke. Depth zero denotes the first ring outside the hub.
 priv const RING_COUNT: u64 = 6
 priv const MIN_TURNS: f64 = 0.004
@@ -13,10 +13,12 @@ priv fn ring_angle(turn: f32) -> f32 { (turn + START_TURN - 0.25) * motion.TAU }
 pub enum ChartHit { Center, Node(u64), Small { parent: u64, count: u64, size: u64 } }
 
 @derive(Copy, Eq)
-pub enum ChartType { Sunburst, Icicle, Treemap }
+pub enum ChartType { Sunburst, Blocks3d, Treemap }
 
 @derive(Copy, Eq)
 pub enum ColorBy { Folder, Kind, Safety }
+
+pub fn is_tiled(mode: ChartType) -> bool { mode == .Treemap || mode == .Blocks3d }
 
 @derive(Copy)
 pub struct Sector {
@@ -27,6 +29,7 @@ pub struct Sector {
     start: f32
     end: f32
     tone: u8
+    label_h: f32 = 0.0
 }
 
 pub fn Sector.owner(sector: Sector) -> u64 {
@@ -81,7 +84,7 @@ priv fn divide_sector(t: Tree, parent: u64, depth: u64, limit: u64, start: f32, 
                 let hi = start + (bytes.to_f64() * unit).to_f32()
                 let tone = (if depth == 0 { from } else { child_tone(parent_tone, from) }).to_u8()
                 out.push(Sector { hit: .Small { parent, count: i - from, size }, first,
-                    kind: .File, depth, start: lo, end: hi, tone })
+                    kind: .File, depth, start: lo, end: hi, tone, label_h: 0.0 })
             }
             continue
         }
@@ -90,7 +93,7 @@ priv fn divide_sector(t: Tree, parent: u64, depth: u64, limit: u64, start: f32, 
         i += 1
         let hi = start + (bytes.to_f64() * unit).to_f32()
         let tone = (if depth == 0 { index } else { child_tone(parent_tone, index) }).to_u8()
-        out.push(Sector { hit: .Node(first), first, kind: child_kind, depth, start: lo, end: hi, tone })
+        out.push(Sector { hit: .Node(first), first, kind: child_kind, depth, start: lo, end: hi, tone, label_h: 0.0 })
         if child_kind == .Dir && depth + 1 < limit {
             divide_sector(t, first, depth + 1, limit, lo, hi, tone.to_u64(), mut out)
         }
