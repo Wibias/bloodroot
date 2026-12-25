@@ -57,4 +57,4 @@ priv fn empty_response(ok: bool, error: str, elevated: bool) -> ServiceResponse 
     }
 }
 
-pub const SERVICE_VERSION: str = "0.7.0"
+pub const SERVICE_VERSION: str = "0.6.0"
