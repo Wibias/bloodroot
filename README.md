@@ -2,7 +2,7 @@
 
 **See where every byte takes root.**
 
-Bloodroot is a native Windows disk-space explorer written in [Blood](https://github.com/anomalyco/blood). It combines the live proportional map and cleanup workflow of [Petal](https://github.com/henrydennis/petal) with project-focused cleanup findings and read-only Git worktree review from [Leech](https://github.com/cyriltovena/leech). Current release line: **0.9.0**.
+Bloodroot is a native Windows disk-space explorer written in [Blood](https://github.com/anomalyco/blood). It combines the live proportional map and cleanup workflow of [Petal](https://github.com/henrydennis/petal) with project-focused cleanup findings and read-only Git worktree review from [Leech](https://github.com/cyriltovena/leech). Current release line: **0.10.0**.
 
 ![Bloodroot Dashboard](docs/bloodroot-dashboard.png)
 
@@ -33,7 +33,7 @@ Bloodroot is a native Windows disk-space explorer written in [Blood](https://git
 | Cleanup | Findings and Collector, confirmed moves to the Windows Recycle Bin |
 | Explorer | Optional per-user context menu and opt-in folder-size column hook |
 | Footprint | About 30 MB active private working set for an empty window on the WARP default |
-| Version | 0.9.0 |
+| Version | 0.10.0 |
 
 ## Quick start
 

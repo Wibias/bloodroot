@@ -1,26 +1,9 @@
 # Changelog
 
-## 0.9.0 - 2026-12-26
+## 0.10.0 - 2026-12-26
 
 ### Added
 
-- **Opt-in Explorer folder sizes.** Settings now has an **Explorer folder
-  sizes** toggle (off by default). It extracts an embedded per-user hook DLL,
-  resolves Microsoft public symbols for the installed `windows.storage.dll`,
-  and runs a hidden `bloodroot explorer-column watch` process that injects only
-  into `explorer.exe`. Explorer's native **Size** column shows recursive folder
-  sizes; calculation runs asynchronously with a bounded low-priority queue and
-  cache, so Explorer's UI thread never waits for a recursive walk.
-- **Per-user, reversible integration.** Enabling writes only an HKCU Run entry
-  and files under `%LOCALAPPDATA%\Bloodroot`; disabling removes the Run entry,
-  stops the watcher and disables the detours in running Explorer processes.
-  The installer uninstaller calls the same cleanup. CLI:
-  `bloodroot explorer-column enable|disable|status|watch`.
-- **Symbol/build validation.** Before hooking, the DLL checks the loaded
-  `windows.storage.dll` timestamp and image size against the generated config.
-  A Windows update that changes the module refuses to hook until symbols are
-  re-prepared instead of patching unknown code. Public PDB files are downloaded
-  from `msdl.microsoft.com` on first enable and after Windows updates.
 - **Dashboard.** A new landing workspace (`Ctrl+1` and the first sidebar item)
   summarizes the current or saved scan: root, size, file count and scan state;
   safe reclaimable space and findings count; Collector items and reclaimable
@@ -67,7 +50,49 @@
 ### Verified
 
 - `blood check src`, `blood lint src` (only the existing `github_at` advice),
-  `blood test` (64/64), version sync, Windows build/postbuild and the hook build
+  `blood test` (64/64), `node scripts/sync-version.mjs --check` (0.10.0),
+  Windows build/postbuild and the hook build pass; `dist/bloodroot.exe
+  --version` reports `bloodroot 0.10.0`.
+- Rendered verification: the refreshed icon was inspected at 1024 px and at ICO
+  sizes from 16 to 256 px; the rebuilt executable embedded the icon and hook
+  DLL; the sidebar mark and refreshed Dashboard, Orbit/Sunburst, Blocks 3D,
+  Treemap and Settings captures were inspected on the current build.
+- Dashboard verification: saved-scan launch lands on the Dashboard; the
+  no-scan start state, Review findings and Explore actions work; Locations show
+  root, Archives, Documents, Downloads, Media, Projects in sorted order.
+- Index/UI verification: Settings shows the Bloodroot Index card with Turn on,
+  off-by-default status and elevation note; Index search and the Dashboard card
+  expose the Settings path while Index is off or offline. The Windows UAC
+  prompt itself remains a user confirmation and was not automated.
+- Treemap verification: nested child hues, darker headers, deeper folder/file
+  labels and immediate labels after switching projections were inspected.
+
+## 0.9.0 - 2026-12-26
+
+### Added
+
+- **Opt-in Explorer folder sizes.** Settings now has an **Explorer folder
+  sizes** toggle (off by default). It extracts an embedded per-user hook DLL,
+  resolves Microsoft public symbols for the installed `windows.storage.dll`,
+  and runs a hidden `bloodroot explorer-column watch` process that injects only
+  into `explorer.exe`. Explorer's native **Size** column shows recursive folder
+  sizes; calculation runs asynchronously with a bounded low-priority queue and
+  cache, so Explorer's UI thread never waits for a recursive walk.
+- **Per-user, reversible integration.** Enabling writes only an HKCU Run entry
+  and files under `%LOCALAPPDATA%\Bloodroot`; disabling removes the Run entry,
+  stops the watcher and disables the detours in running Explorer processes.
+  The installer uninstaller calls the same cleanup. CLI:
+  `bloodroot explorer-column enable|disable|status|watch`.
+- **Symbol/build validation.** Before hooking, the DLL checks the loaded
+  `windows.storage.dll` timestamp and image size against the generated config.
+  A Windows update that changes the module refuses to hook until symbols are
+  re-prepared instead of patching unknown code. Public PDB files are downloaded
+  from `msdl.microsoft.com` on first enable and after Windows updates.
+
+### Verified
+
+- `blood check src`, `blood lint src` (only the existing `github_at` advice),
+  `blood test` (63/63), version sync, Windows build/postbuild and the hook build
   pass.
 - Live Windows 11 check: enabled and disabled from Bloodroot Settings; hook DLL
   loaded into existing and newly started Explorer processes; the native Size
@@ -75,17 +100,6 @@
   after disabling and F5 the folder cells returned to blank and the HKCU Run
   entry and watcher were removed. Re-enabling in the same Explorer process
   restored the sizes.
-- Rendered verification: the new icon was inspected at 1024 px and at ICO sizes
-  from 16 to 256 px, the rebuilt executable embedded the updated icon and hook
-  DLL, and the sidebar mark plus the refreshed Orbit, Blocks 3D, Treemap and
-  Settings captures were inspected from the current build.
-- Dashboard verification: the saved-scan launch, no-scan start state, Review
-  findings and Explore actions were exercised on the rebuilt window; Locations
-  showed root, Archives, Documents, Downloads, Media, Projects in sorted order.
-- Index/UI verification: Settings shows the Bloodroot Index card with Turn on,
-  off-by-default status and elevation note; Index search and Dashboard expose
-  the Settings path when Index is not enabled. Treemap was inspected at nested
-  depth with distinct child hues and immediate labels after switching views.
 
 ## 0.8.0 - 2026-12-26
 
