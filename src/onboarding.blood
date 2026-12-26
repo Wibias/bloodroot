@@ -24,6 +24,7 @@ pub fn mark_first_run_done() needs { Platform, std.sys.Env } {
 
 pub fn Bloodroot.load_preferences(mut a: Bloodroot) needs { Platform, std.sys.Env } {
     a.index_saved = load_saved_filters()
+    a.index_excludes = load_index_excludes()
     a.explorer_column_status = load_explorer_column_status()
     if a.capture { return }
     let dir = state_dir() ?? return

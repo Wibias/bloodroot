@@ -207,15 +207,45 @@ priv fn signed_weight(b: u8) -> f32 {
     if b < 128 { b.to_f32() } else { b.to_f32() - 256.0 }
 }
 
-pub fn classify(path: str, is_file: bool) -> FileKind {
-    // A common positive scale and softmax preserve the rank of the scores.
+priv const MODEL_SCORES_BYTES: u64 = 36u64
+
+pub fn classify(path: str, is_file: bool) -> FileKind needs { WinModelSys } {
+    let features = path_features(path, is_file)
+    let indices: [u64] = features.view_of()
+    let out_buf: Vec<u8> = Vec.filled(MODEL_SCORES_BYTES, 0u8)
+    let out: [u8] = out_buf.slice_mut(0u64, MODEL_SCORES_BYTES)
+    if WinModelSys.model_scores(indices, mut out) != 0i32 { return .Mixed }
     let scores: [f32; 9] = [0.0; 9]
-    let row: [u8; 9] = [0; 9]
-    for index in path_features(path, is_file) {
-        let offset = 16 + index * 12
-        let n = std.enc.base64_decode_into(PATH_MODEL[offset..offset + 12], .Standard, mut row) ?? 0
-        if n != 9 { return .Mixed }
-        for k in 0..9 { scores[k] += signed_weight(row[k]) }
+    for k in 0..9u64 {
+        scores[k] = std.f32.from_bits(std.bytes.load_u32_le(out, k * 4u64))
     }
     best_kind(scores)
+}
+
+test "native classifier scores match the embedded base64 model" {
+    provide { WinModelSys } {
+        let samples: [str; 8] = [
+            "/Users/me/Downloads/installer.zip",
+            "/Users/me/Library/Caches/com.apple.dt.Xcode",
+            "/Users/me/Documents/taxes-2025.pdf",
+            "/projects/app/node_modules/typescript/lib",
+            "/projects/app/target/debug/build",
+            "/Windows/System32/drivers/etc/hosts",
+            "/home/me/Pictures/holiday/IMG_0042.JPG",
+            "/home/me/.cache/pip/http-v2",
+        ]
+        let row: [u8; 9] = [0; 9]
+        for path in samples {
+            for is_file in [false, true] {
+                let scores: [f32; 9] = [0.0; 9]
+                for index in path_features(path, is_file) {
+                    let offset = 16u64 + index * 12u64
+                    let n = std.enc.base64_decode_into(PATH_MODEL[offset..offset + 12u64], .Standard, mut row) ?? 0
+                    assert n == 9
+                    for k in 0..9u64 { scores[k] += signed_weight(row[k]) }
+                }
+                assert classify(path, is_file) == best_kind(scores)
+            }
+        }
+    }
 }

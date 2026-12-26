@@ -2,7 +2,7 @@
 
 **See where every byte takes root.**
 
-Bloodroot is a native Windows disk-space explorer written in [Blood](https://github.com/anomalyco/blood). It combines the live proportional map and cleanup workflow of [Petal](https://github.com/henrydennis/petal) with project-focused cleanup findings and read-only Git worktree review from [Leech](https://github.com/cyriltovena/leech). Current release line: **0.11.0**.
+Bloodroot is a native Windows disk-space explorer written in [Blood](https://github.com/anomalyco/blood). It combines the live proportional map and cleanup workflow of [Petal](https://github.com/henrydennis/petal) with project-focused cleanup findings and read-only Git worktree review from [Leech](https://github.com/cyriltovena/leech). Current release line: **0.11.1**.
 
 ![Bloodroot Dashboard](docs/bloodroot-dashboard.png)
 
@@ -33,7 +33,8 @@ Bloodroot is a native Windows disk-space explorer written in [Blood](https://git
 | Cleanup | Findings and Collector, confirmed moves to the Windows Recycle Bin with an animated deletion view |
 | Explorer | Optional per-user context menu and opt-in folder-size column hook |
 | Footprint | About 30 MB active private working set for an empty window on the WARP default |
-| Version | 0.11.0 |
+| Portable EXE | About 2.9 MB (release build, compressed path model) |
+| Version | 0.11.1 |
 
 ## Quick start
 
@@ -122,8 +123,9 @@ The Index is built into the same `bloodroot.exe`. It is an Everything-style inst
 
 | Area | Details |
 | --- | --- |
-| **Service** | **Off by default.** Turn it on once in **Settings** (one Windows elevation prompt): this runs the same setup as `bloodroot index service install`, registers the per-user `BloodrootIndex` logon task with highest privileges and starts it now. Turning it off stops the service and removes the logon task. The window never starts the service silently from Index search. CLI `service start` / `stop` / `status` / `uninstall` remain available. The local pipe is `\.\pipe\BloodrootIndex.v1` (owner-only, remote clients rejected). |
+| **Service** | **Off by default.** Turn it on once in **Settings** (one Windows elevation prompt): this runs the same setup as `bloodroot index service install`, registers the per-user `BloodrootIndex` logon task with highest privileges and starts it now. Turning it off stops the service and removes the logon task. The settings card reports install progress and the specific failure reason (for example a cancelled prompt or task error). The window never starts the service silently from Index search. CLI `service start` / `stop` / `status` / `uninstall` remain available. The local pipe is `\.\pipe\BloodrootIndex.v1` (owner-only, remote clients rejected). |
 | **Window** | **Index search** sends debounced queries, shows drive state (MFT + USN or walk snapshot), **Reveal**, **Copy path**, **Save search** and up to six saved-search chips stored in `%LOCALAPPDATA%\Bloodroot\index-filters`. While Index is off or offline the page points to **Settings** instead of starting a background process. |
+| **Results** | Up to 500 hits are shown in a virtualized list, sorted by **Path**, **Name**, **Size** or **Newest**. Up to six excluded folder trees can be added with **Exclude folder…** and removed as chips; matching Index hits are hidden from every search. |
 | **Drive modes** | The MFT/USN path needs NTFS and elevation. `index build --walk` works without elevation but produces a manual snapshot that cannot be USN-updated. `build`, `update` and `watch` request UAC when needed; a cancelled prompt or non-NTFS drive falls back clearly. |
 | **Multi-drive search** | One `.bri` file per drive in `%LOCALAPPDATA%\Bloodroot\index\<drive>.bri`. Omitting `DRIVE` searches all saved indexes and merges hits; the service searches all loaded drives in memory. |
 | **Verification** | `index verify C:` compares top-level folder totals with a real directory scan and reports `MISMATCH`/`MISSING` (exit 1). `index info` and `index status` show counts, source, journal tracking and per-drive state. |
@@ -161,7 +163,8 @@ Everything on **Settings** (gear icon) is **off by default**, reversible and per
 | Setting | What it does | How it is removed |
 | --- | --- | --- |
 | **Explorer context menu** | Adds **Open in Bloodroot** for folders, drives and folder backgrounds. The command points at the current `bloodroot.exe` with its embedded icon. | Turn off in Settings or uninstall; removes only those exact HKCU keys. |
-| **Explorer folder sizes** | Opt-in Windows 11 x64 hook that fills Explorer's native **Size** column for folders. Embeds a hook DLL (built with vendored MinHook, BSD-2-Clause) in `bloodroot.exe`, downloads the matching Microsoft public PDB once per Windows build from `msdl.microsoft.com`, validates the loaded `windows.storage.dll` before detouring, and calculates sizes asynchronously on a bounded low-priority worker. | Turn off stops the watcher and disables detours; uninstaller also cleans `ExplorerColumn` and cached symbols. |
+| **Explore MFT scan** | A drive-root scan (`C:`, `D:`, …) on NTFS in an elevated Bloodroot process reads the MFT directly and builds the same disk-backed tree in two passes. The Walk fallback for subfolders, non-NTFS volumes, standard-user sessions and MFT open failures prefetches sibling directory listings in parallel while the tree writer and live progress stay on the scanner thread. | Read-only; no elevation is requested automatically. |
+| **Explorer folder sizes** | Opt-in Windows 11 x64 hook that fills Explorer's native **Size** column for folders. Embeds a hook DLL (built with vendored MinHook, BSD-2-Clause) in `bloodroot.exe`, downloads the matching Microsoft public PDB once per Windows build from `msdl.microsoft.com`, validates the loaded `windows.storage.dll` before detouring, and calculates sizes asynchronously on a bounded low-priority worker. The first enable can take a few seconds while symbols download; later toggles reuse a matching cached hook config and are fast. | Turn off stops the watcher and disables detours; uninstaller also cleans `ExplorerColumn` and cached symbols. |
 | **Bloodroot Index** | Turns on the built-in background index service: one index per local drive, MFT + USN updates when elevated, read-only walk snapshots otherwise. Off means no background process, no logon task and no automatic start from Index search. | Turn off in Settings; stops the service and removes the `BloodrootIndex` logon task. CLI equivalents: `bloodroot index service install`, `uninstall`, `start` and `stop`. |
 
 <details>
@@ -250,14 +253,15 @@ blood pkg fetch
 blood check src
 blood lint src
 blood test
+python scripts/embed-model.py --check
 pwsh -NoProfile -File scripts/build-explorer-hook.ps1
-blood build bloodroot.main -o dist/bloodroot.exe
+blood build bloodroot.main -o dist/bloodroot.exe --release --opt z --lto full
 python scripts/postbuild.py dist/bloodroot.exe
 .\scripts\build-installer.ps1                 # Inno Setup 6 (ISCC.exe)
 .\dist\bloodroot.exe "$env:USERPROFILE"
 ```
 
-`scripts/build-explorer-hook.ps1` compiles the opt-in hook DLL and vendored MinHook into `dist\BloodrootExplorerHook.dll`. `scripts/postbuild.py` converts the PE to a Windows GUI subsystem (CLI output reattaches to a parent terminal), embeds `packaging/AppIcon.ico` as the executable/window icon, and embeds the hook DLL as an RCDATA resource. `python scripts/postbuild.py --check dist/bloodroot.exe` fails unless the GUI subsystem, icon group and hook payload are all present; `scripts/build-installer.ps1` runs that check before packaging. Run `python scripts/make-icon.py packaging` after icon changes; `node scripts/sync-version.mjs` syncs version constants.
+`scripts/build-explorer-hook.ps1` compiles the opt-in hook DLL and vendored MinHook into `dist\BloodrootExplorerHook.dll`. `scripts/postbuild.py` converts the PE to a Windows GUI subsystem (CLI output reattaches to a parent terminal), embeds `packaging/AppIcon.ico` as the executable/window icon, and embeds the hook DLL as an RCDATA resource. `python scripts/postbuild.py --check dist/bloodroot.exe` fails unless the GUI subsystem, icon group and hook payload are all present; `scripts/build-installer.ps1` runs that check before packaging. Run `python scripts/make-icon.py packaging` after icon changes; `node scripts/sync-version.mjs` syncs version constants; `python scripts/embed-model.py` repacks `src/classify_model.blood` into the compressed native weights after retraining (CI runs `--check`). Release builds use `--release --opt z --lto full`; a postbuilt 0.11.1 portable EXE is about 2.9 MB.
 
 <details>
 <summary>Icon source, installer and CI</summary>

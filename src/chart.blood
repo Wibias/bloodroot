@@ -129,7 +129,7 @@ priv fn scanned_share(s: Session) -> f32 needs { WinListSys } {
 
 // Classification depends on the path and whether this is a file. Reuse
 // only the previous layout, checking both inputs even if a scan reused IDs.
-priv fn Chart.classification(c: Chart, ix: u64, path: str, kind: Kind) -> FileKind {
+priv fn Chart.classification(c: Chart, ix: u64, path: str, kind: Kind) -> FileKind needs { WinModelSys } {
     if kind == .Other { return .System }
     if c.category_parts.lookup(ix) is .Some(i) {
         let old = c.parts[i]
@@ -138,7 +138,7 @@ priv fn Chart.classification(c: Chart, ix: u64, path: str, kind: Kind) -> FileKi
     classify(path, kind == .File)
 }
 
-priv fn Chart.layout(mut c: Chart, s: Session) -> Vec<Piece> needs { WinListSys } {
+priv fn Chart.layout(mut c: Chart, s: Session) -> Vec<Piece> needs { WinListSys, WinModelSys } {
     c.swatches.clear()
     let category_parts: Map<u64, u64> = Map.new()
     c.visible.clear()
@@ -198,7 +198,7 @@ priv fn Chart.layout(mut c: Chart, s: Session) -> Vec<Piece> needs { WinListSys 
     parts
 }
 
-priv fn Chart.retarget(mut c: Chart, s: Session, focus: u64, mode: ChartType, by: ColorBy, w: f32, h: f32, now: u64) needs { WinListSys } {
+priv fn Chart.retarget(mut c: Chart, s: Session, focus: u64, mode: ChartType, by: ColorBy, w: f32, h: f32, now: u64) needs { WinListSys, WinModelSys } {
     let reset = c.generation != s.generation || mode != c.mode || c.edges.is_empty()
     let finish = !reset && c.scanning && !s.scanning && !c.parts.is_empty()
     let zoom = !reset && !finish && focus != c.focus && c.revision == s.revision
@@ -263,11 +263,11 @@ priv fn Chart.resize(mut c: Chart, w: f32, h: f32, now: u64) {
     for p in mut c.parts { p.pose = stationary(p.target) }
 }
 
-pub fn Chart.update(mut c: Chart, s: Session, mode: ChartType, by: ColorBy, w: f32, h: f32, now: u64) -> bool needs { WinListSys } {
+pub fn Chart.update(mut c: Chart, s: Session, mode: ChartType, by: ColorBy, w: f32, h: f32, now: u64) -> bool needs { WinListSys, WinModelSys } {
     c.update_focus(s, s.focus, mode, by, w, h, now)
 }
 
-pub fn Chart.update_focus(mut c: Chart, s: Session, focus: u64, mode: ChartType, by: ColorBy, w: f32, h: f32, now: u64) -> bool needs { WinListSys } {
+pub fn Chart.update_focus(mut c: Chart, s: Session, focus: u64, mode: ChartType, by: ColorBy, w: f32, h: f32, now: u64) -> bool needs { WinListSys, WinModelSys } {
     let dirty = c.edges.is_empty() || c.generation != s.generation || c.revision != s.revision
         || c.focus != focus || c.mode != mode || c.by != by || c.scanning != s.scanning
     let resized = c.w != w || c.h != h

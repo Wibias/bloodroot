@@ -43,7 +43,7 @@ priv fn dispatch(args: Vec<str>) -> u8 needs { UiServices, AdminServices, WinLis
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, ui.WindowHost, WinListSys, WinIconSys, WinConsoleSys, WinDiskSys, WinExplorerSys, bloodroot_index.WinListSys, bloodroot_index.NtfsSys, bloodroot_index.WinIpcSys, bloodroot_index.WinAdminSys } {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, ui.WindowHost, WinListSys, WinIconSys, WinConsoleSys, WinDiskSys, WinExplorerSys, WinModelSys, bloodroot_index.WinListSys, bloodroot_index.NtfsSys, bloodroot_index.WinIpcSys, bloodroot_index.WinAdminSys } {
         attach_parent_console()
         let home = normalize_path(std.sys.Env.var("USERPROFILE") ?? std.sys.Env.var("HOME") ?? "")
         let args = std.os.args()

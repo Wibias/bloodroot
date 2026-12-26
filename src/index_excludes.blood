@@ -1,0 +1,72 @@
+namespace bloodroot
+
+pub const INDEX_EXCLUDE_LIMIT: u64 = 6u64
+
+pub fn parse_index_excludes(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.split("\n") {
+        let clean = line.trim()
+        if clean.is_empty() { continue }
+        let path = normalize_path(clean)
+        if path.is_empty() || out.contains(path) || out.len() >= INDEX_EXCLUDE_LIMIT { continue }
+        out.push(path)
+    }
+    out
+}
+
+pub fn serialize_index_excludes(excludes: Vec<str>) -> str {
+    let out = ""
+    for item in excludes {
+        let path = normalize_path(item.trim())
+        if path.is_empty() || out.contains(path) { continue }
+        if !out.is_empty() { out.push("\n") }
+        out.push(path)
+    }
+    out
+}
+
+pub fn load_index_excludes() -> Vec<str> needs { Platform, std.sys.Env } {
+    let dir = state_dir() ?? return []
+    let text = std.sys.Fs.read_text(join_rel(dir, "index-excludes")) ?? return []
+    parse_index_excludes(text)
+}
+
+pub fn save_index_excludes(excludes: Vec<str>) needs { Platform, std.sys.Env } {
+    let dir = state_dir() ?? return
+    std.sys.Fs.make_dir_all(dir) ?? return
+    std.sys.write_text(join_rel(dir, "index-excludes"), serialize_index_excludes(excludes)) ?? return
+}
+
+pub fn index_path_excluded(path: str, excludes: Vec<str>) -> bool {
+    if excludes.is_empty() { return false }
+    let candidate = std.text.lower(normalize_path(path))
+    for item in excludes {
+        let excluded = std.text.lower(normalize_path(item))
+        if excluded.is_empty() { continue }
+        if excluded.len() == 2u64 && excluded.byte(1u64) == ':' {
+            if candidate == excluded || candidate.starts_with("${excluded}/") { return true }
+            continue
+        }
+        if excluded.ends_with("/") {
+            if candidate.starts_with(excluded) { return true }
+        } else if candidate == excluded ||
+            (candidate.starts_with(excluded) && candidate.len() > excluded.len() &&
+             candidate.byte(excluded.len()) == '/') {
+            return true
+        }
+    }
+    false
+}
+
+test "index excludes normalize paths and match directory boundaries" {
+    let parsed = parse_index_excludes(" D:\\Temp\\Private \n\n D:/Temp/Private \nD:\\Cache\n")
+    assert parsed.len() == 2u64
+    assert parsed[0] == "D:/Temp/Private"
+    assert index_path_excluded("D:/Temp/Private/secret.txt", parsed)
+    assert index_path_excluded("D:/Temp/Private2/visible.txt", parsed) == false
+    assert index_path_excluded("D:/Cache/a/b.txt", parsed)
+    assert index_path_excluded("D:/Temp/Other/secret.txt", parsed) == false
+    let drives: Vec<str> = ["D:"]
+    assert index_path_excluded("D:/anything.txt", drives)
+    assert index_path_excluded("C:/anything.txt", drives) == false
+}

@@ -210,6 +210,45 @@ pub fn Bloodroot.action(mut a: Bloodroot, sh: ui.Window, msg: UiMsg) needs { UiS
             a.index_query = text.clone()
             a.index_dirty = true
             a.index_query_at = a.now
+            a.index_scroll = 0.0
+        }
+        .IndexSort(mode) => {
+            if a.index_sort != mode {
+                a.index_sort = mode
+                a.sort_index_hits()
+                a.index_scroll = 0.0
+            }
+        }
+        .IndexScroll(dy) => {
+            a.index_scroll = std.num.max(0.0, a.index_scroll + dy)
+        }
+        .IndexExcludePick => {
+            if pick_folder() is .Some(path) {
+                let clean = normalize_path(path)
+                if !clean.is_empty() && !a.index_excludes.contains(clean) &&
+                    a.index_excludes.len() < INDEX_EXCLUDE_LIMIT {
+                    a.index_excludes.push(clean)
+                    save_index_excludes(a.index_excludes)
+                    a.index_dirty = true
+                    a.index_query_at = a.now
+                    a.notice = "Excluded folder from Index search."
+                } else if a.index_excludes.len() >= INDEX_EXCLUDE_LIMIT {
+                    a.notice = "Index exclusions are limited to ${INDEX_EXCLUDE_LIMIT} folders."
+                }
+            }
+        }
+        .IndexRemoveExclude(i) => {
+            if i < a.index_excludes.len() {
+                let next: Vec<str> = []
+                for j in 0..a.index_excludes.len() {
+                    if j != i { next.push(a.index_excludes[j].clone()) }
+                }
+                a.index_excludes = move next
+                save_index_excludes(a.index_excludes)
+                a.index_dirty = true
+                a.index_query_at = a.now
+                a.notice = "Removed Index exclusion."
+            }
         }
         .IndexReveal(i) => {
             if i < a.index_hits.len() {
@@ -285,10 +324,14 @@ pub fn Bloodroot.action(mut a: Bloodroot, sh: ui.Window, msg: UiMsg) needs { UiS
         .ToggleIndex => {
             if !a.index_service_busy {
                 let next = !a.index_enabled
+                bloodroot_index.clear_service_result()
                 if index_service_spawn(next) {
                     a.index_enabled = next
                     a.index_service_busy = true
-                    a.index_service_until = a.now + 30_000u64
+                    a.index_service_until = a.now + 90_000u64
+                    a.index_service_result_ok = false
+                    a.index_service_detail = if next { "Starting… confirm the Windows elevation prompt." }
+                        else { "Stopping and removing the logon task…" }
                     a.index_error = ""
                     a.save_preferences()
                     a.notice = if next { "Enabling Bloodroot Index… confirm the Windows prompt." }

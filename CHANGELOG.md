@@ -1,5 +1,92 @@
 # Changelog
 
+## 0.11.1 - 2026-12-26
+
+### Fixed
+
+- **Bloodroot Index could not be enabled from Settings.** The hidden
+  `schtasks.exe` calls passed verbs without the leading slash (`Create`,
+  `Run`, `End`, `Delete`, `Query`), so Windows rejected the elevated
+  task setup with `Invalid argument/option` after the UAC prompt, and status
+  queries always reported “not installed”. All service actions now use
+  `/Create`, `/Run`, `/End`, `/Delete` and `/Query`; an install whose
+  start step fails removes the half-created task again.
+- **Index Settings feedback.** The service helper writes a completion record
+  with action, status and error message. Settings now moves from “Starting…”
+  to the actual outcome, reports cancellation or task errors immediately, and
+  no longer relies on a 30 s silent timeout to show failure.
+- **Slow Explorer folder-size toggles.** Re-enabling the hook reloaded the
+  Microsoft PDB symbols on every toggle. `bloodroot_explorer_prepare` now
+  validates an existing `hook-config.bin` against the installed
+  `windows.storage.dll` and returns immediately when it is current. First-time
+  enable and Windows updates still download symbols once; later toggles are
+  fast.
+- **Explorer folder-size status text.** The Settings card now explains that the
+  first enable can take a few seconds while Microsoft symbols download, and the
+  status line reports that first-time setup or Explorer attachment in progress.
+- **Index search results.** The Index page now requests up to 500 hits and
+  virtualizes the list, adds **Path / Name / Size / Newest** sorting, and keeps
+  up to six persistent per-user excluded folder trees (`index-excludes`) with
+  an in-app folder picker and removable chips. Excluded paths are filtered
+  before display and sorting; changing an exclusion reruns the active query.
+- **Direct MFT Explore scan.** Scanning an NTFS drive root in an elevated
+  process now builds the Explore snapshot directly from the MFT with two
+  read-only passes: directory nodes are created parent-before-child, then files
+  (including zero-byte extra hard-link names and one counted primary) are
+  attached, directory sizes/items aggregate bottom-up and children are sorted
+  by size. Subfolders, non-NTFS volumes, standard-user sessions and MFT open
+  failures transparently use the existing Walk path. A synthetic MFT harness
+  verified nested folders, hardlinks, orphan filtering, child order and totals.
+- **Parallel Walk fallback.** The directory walk keeps its single tree writer,
+  live-progress mutex and hardlink-seen set in deterministic order, but
+  prefetches sibling child-directory listings through `std.tasks.par_map` when
+  a directory has more than one child folder. Errors from prefetched listings
+  still produce the same unreadable records and continue scanning the other
+  branches.
+
+### Build and performance
+
+- **Release build size.** CI and release now build with
+  `--release --opt z --lto full` instead of an unoptimized default build.
+  Native C helpers compile with `-O2`.
+  Together with the compressed path model, the postbuilt portable EXE
+  shrank from 4,858,880 bytes to 2,971,648 bytes (about 38.8% smaller).
+- **Compressed path model.** The 589,824 weight bytes (786,448 Base64
+  characters in source) are stored as a 108,610-byte XPRESS stream in the
+  native image and decompressed once on first classification.
+  `WinModelSys` scores sparse feature indices directly into nine float32
+  totals, removing per-feature Base64 decoding. The Blood source stays
+  canonical; `scripts/embed-model.py --check` guards the packed data in CI
+  and release.
+
+### Verified
+
+- `blood check src`, `blood lint src` (only the existing `github_at`
+  advice), `blood test` (69/69, including native-vs-Base64 classifier
+  equivalence), `node scripts/sync-version.mjs --check`
+  (0.11.1), Windows build/postbuild and `postbuild.py --check` pass.
+- Non-elevated drive-root scan on `E:/` fell back to Walk and returned the
+  same 3 files, 1 folder and 33,554,520 bytes as the pre-MFT binary. The
+  synthetic MFT C harness passed nested-folder, hardlink, orphan and
+  root-total assertions (4 files, 4 dirs, 35 bytes). The live elevated MFT
+  open still requires a UAC-confirmed console/volume.
+- Warm `scan C:\Program Files --json --depth 0 --top 1` comparison: sequential
+  Walk took 3.08-3.59 s, parallel-prefetch Walk 2.26-2.73 s (about 25-30%
+  faster) with identical 350,337 files, 35,718 folders, 91,411,135,514 bytes
+  and 8 errors.
+- Warm `scan C:\Program Files --json --depth 0 --top 1` produced identical
+  results across both builds: 350,337 files, 35,718 folders, 91,411,135,514
+  bytes, 8 errors, in about 2.9 s.
+- The Index exclusion parser/normalizer has a boundary test (sibling prefix
+  `Private2` is not hidden by `Private`, drive-root exclusions work).
+- Cached `explorer-column prepare` measured 1.10 s before the fast path and
+  0.033 s after it; a second prepare in a fresh state directory measured
+  0.016 s after the first cold setup.
+- `schtasks` syntax check: the corrected `/Create` command reaches the
+  expected permission check instead of failing with
+  `Invalid argument/option - 'Create'`; the elevated UAC confirmation itself
+  requires an interactive desktop and was not automated in this session.
+
 ## 0.11.0 - 2026-12-26
 
 ### Added

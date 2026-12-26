@@ -776,6 +776,15 @@ int32_t bloodroot_tree_writer_finish_dir(uint64_t handle, uint32_t ix, uint64_t 
     return br_writer_finish_dir(w, ix, size, items, kids, count) ? 0 : -1;
 }
 
+int32_t bloodroot_tree_writer_set_size_items(uint64_t handle, uint32_t ix, uint64_t size, uint64_t items) {
+    BrWriter* w = (BrWriter*)(uintptr_t)handle;
+    if (!w || w->magic != BR_WRITER_MAGIC || !w->nodes || (uint64_t)ix >= w->node_count) return -1;
+    BrNode* n = (BrNode*)(w->nodes + (uint64_t)ix * sizeof(BrNode));
+    n->size = size;
+    n->items = items;
+    return 0;
+}
+
 int32_t bloodroot_tree_writer_unreadable(uint64_t handle, const uint8_t* path, size_t path_len,
     uint32_t whole, uint64_t errors) {
     BrWriter* w = (BrWriter*)(uintptr_t)handle;

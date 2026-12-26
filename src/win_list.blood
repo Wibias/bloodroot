@@ -49,6 +49,7 @@ shareable extern service WinListSys {
     fn tree_writer_finish_dir(handle: u64, ix: u32, size: u64, items: u64, kids: [u64]) -> i32 = "bloodroot_tree_writer_finish_dir";
     fn tree_writer_unreadable(handle: u64, path: [u8], whole: u32, errors: u64) -> i32 = "bloodroot_tree_writer_unreadable";
     fn tree_writer_finish(handle: u64, root: [u8], resolved: [u8], root_path: [u8], saved_at: u64, elapsed: u64, errors: u64, cloud_only: u64) -> u64 = "bloodroot_tree_writer_finish";
+    fn mft_scan_tree(writer: u64, root: [u16], mut out: [u8]) -> i32 = "bloodroot_ntfs_scan_tree";
     fn tree_writer_abort(handle: u64) = "bloodroot_tree_writer_abort";
     fn tree_open_any(path: [u16]) -> u64 = "bloodroot_tree_open_any";
     fn tree_close(handle: u64) = "bloodroot_tree_close";

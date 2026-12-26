@@ -162,14 +162,15 @@ priv fn Bloodroot.settings_panel(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, h:
         glyph(mut v, "icon", 16.0, 18.0, 26.0, "list.bullet", 19.0, if column_on { p.accent } else { p.dim })
         caption(mut v, "name", 54.0, 12.0, room - 164.0, 28.0, "Explorer folder sizes", 16.0, true, p.text, .Left)
         button(mut v, "toggle-button", room - 108.0, 12.0, 92.0, 32.0, if column_on { "Turn off" } else { "Turn on" }, .ToggleExplorerColumn, p, if column_on { p.base } else { p.button })
-        paragraph(mut v, "Shows recursive folder sizes in Explorer's Size column through a per-user hook in explorer.exe. Off by default; turning it off restores the normal Explorer view.", 54.0, 42.0, room - 76.0, 3, p)
+        paragraph(mut v, "Shows recursive folder sizes in Explorer's Size column via a per-user hook. The first enable may take a few seconds while Microsoft symbols download; later toggles are fast.", 54.0, 42.0, room - 76.0, 3, p)
         caption(mut v, "status", 54.0, 104.0, room - 76.0, 20.0, column_status, 11.5, false, if column_on { p.accent } else { p.muted }, .Left)
     }
     let index_on = a.index_enabled
     let index_busy = a.index_service_busy
     let index_label = if index_busy { if index_on { "Starting…" } else { "Stopping…" } } else if index_on { "Turn off" } else { "Turn on" }
     let index_status = if index_busy {
-        if index_on { "Starting… confirm the Windows elevation prompt." } else { "Stopping and removing the logon task…" }
+        if !a.index_service_detail.is_empty() { a.index_service_detail.clone() }
+        else if index_on { "Starting… confirm the Windows elevation prompt." } else { "Stopping and removing the logon task…" }
     } else if index_on {
         if a.index_connected {
             if a.index_elevated { "On · elevated · live USN updates" } else { "On · running · walk snapshots" }

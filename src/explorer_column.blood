@@ -79,8 +79,8 @@ pub fn explorer_column_enable() -> bool needs { Platform, std.sys.Env, WinExplor
         let _ = try { std.sys.Fs.remove(stop)?; true } catch { std.sys.IoError { .. } => false }
     }
     let spawned = explorer_column_spawn_watcher()
-    for _ in 0..6u64 {
-        std.sys.Clock.sleep(std.time.millis(100))
+    for _ in 0..24u64 {
+        std.sys.Clock.sleep(std.time.millis(25))
         if WinExplorerSys.watch_running() != 0 { return true }
     }
     spawned && WinExplorerSys.watch_running() != 0
@@ -127,9 +127,12 @@ pub fn explorer_column_watch() -> u8 needs { Platform, std.sys.Env, WinExplorerS
     loop {
         if std.sys.Fs.exists(stop) ?? false { break }
         if explorer_column_inject() > 0u64 {
+            let active = "On · folder sizes are active in Explorer"
+            if load_explorer_column_status() != active { write_explorer_column_status(active) }
             misses = 0u64
         } else {
             misses += 1u64
+            if misses == 2u64 { write_explorer_column_status("On · waiting for Explorer") }
             if misses >= 5u64 && misses % 20u64 == 0u64 {
                 if explorer_column_prepare() { misses = 0u64 }
             }
@@ -148,10 +151,9 @@ pub fn cmd_explorer_column(args: Vec<str>) -> u8 needs { Platform, std.sys.Env, 
         return 0u8
     }
     if command == "enable" {
-        write_explorer_column_status("Enabling…")
+        write_explorer_column_status("Enabling… first-time setup can take a few seconds while Microsoft symbols download")
         let ok = explorer_column_enable()
         if ok {
-            write_explorer_column_status("On · folder sizes are active in Explorer")
             let _ = std.sys.Stdio.write_out_or_broken_pipe("Explorer folder sizes enabled.\n") ?? false
         } else {
             write_explorer_column_status("Off · couldn't enable; check Internet access and Windows compatibility")
