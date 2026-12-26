@@ -1,7 +1,10 @@
 namespace bloodroot
 
 priv fn index_drive_status(a: Bloodroot) -> str {
-    if !a.index_connected { return "Index service not running" }
+    if !a.index_connected {
+        if !a.index_enabled { return "Index off · turn it on in Settings" }
+        return "Index service offline"
+    }
     let text = ""
     for d in a.index_drives {
         if !text.is_empty() { text.push("   ·   ") }
@@ -42,8 +45,11 @@ pub fn Bloodroot.index_page(a: Bloodroot, mut v: ui.View<UiMsg>) {
         v.stack("index-head", ui.Box { h: .Fixed(HEADER) }) { mut v =>
             a.heading(mut v, "Index search", "Search every indexed drive without walking folders", 330.0)
             let online = a.index_connected
-            caption(mut v, "service", w - 318.0, 22.0, 280.0, 24.0, if online { "Index service running" } else { "Index service offline" }, 14.0, true, if online { p.safe } else { p.warn }, .Right)
-            let mode = if online { if a.index_elevated { "elevated · live USN updates" } else { "standard user · walk snapshots" } } else { "start it once, no process per search" }
+            let service = if online { "Index service running" } else if a.index_enabled { "Index service offline" } else { "Index off" }
+            let service_ink = if online { p.safe } else if a.index_enabled { p.warn } else { p.dim }
+            caption(mut v, "service", w - 318.0, 22.0, 280.0, 24.0, service, 14.0, true, service_ink, .Right)
+            let mode = if online { if a.index_elevated { "elevated · live USN updates" } else { "standard user · walk snapshots" } }
+                else if a.index_enabled { "on · waiting for the service" } else { "opt-in · enable it in Settings" }
             caption(mut v, "mode", w - 318.0, 46.0, 280.0, 22.0, mode, 12.0, false, p.dim, .Right)
         }
         v.col("index-search", ui.Box { h: .Fixed(60.0), pad: ui.Insets { left: 28.0, right: 28.0, top: 7.0, bottom: 7.0 } }) { mut v =>
@@ -75,15 +81,19 @@ pub fn Bloodroot.index_page(a: Bloodroot, mut v: ui.View<UiMsg>) {
             }
         }
         v.stack("index-status", ui.Box { h: .Fixed(46.0) }) { mut v =>
-            caption(mut v, "drives", 30.0, 12.0, w - 250.0, 24.0, status, 12.5, false, if a.index_connected { p.second } else { p.warn }, .Left)
+            caption(mut v, "drives", 30.0, 12.0, w - 250.0, 24.0, status, 12.5, false,
+                if a.index_connected { p.second } else if a.index_enabled { p.warn } else { p.dim }, .Left)
             if !a.index_connected {
-                button(mut v, "start", w - 204.0, 3.0, 176.0, 34.0, "Start index service", .IndexStart, p, p.button)
+                button(mut v, "start", w - 204.0, 3.0, 176.0, 34.0, if a.index_enabled { "Index settings" } else { "Enable in Settings" },
+                    if a.index_service_busy { .Idle } else { .Panel(.Settings) }, p, p.button)
             } else {
                 button(mut v, "rebuild", w - 164.0, 3.0, 136.0, 34.0, "Rebuild index", .IndexRebuild, p, p.base)
             }
         }
         let count = a.index_hits.len()
-        let line = if a.index_pending { "Searching…" }
+        let line = if !a.index_enabled { "Turn on Bloodroot Index in Settings to search indexed drives." }
+            else if !a.index_connected { "Bloodroot Index is offline. Check it in Settings." }
+            else if a.index_pending { "Searching…" }
             else if !a.index_error.is_empty() { a.index_error.clone() }
             else if query_text.trim().is_empty() { "Type a name or operator. Results come from the background index." }
             else if count == 0 { "No matches" }
@@ -94,12 +104,17 @@ pub fn Bloodroot.index_page(a: Bloodroot, mut v: ui.View<UiMsg>) {
                 text
             }
         v.stack("index-count", ui.Box { h: .Fixed(30.0) }) { mut v =>
-            caption(mut v, "count", 31.0, 2.0, w - 62.0, 24.0, line, 12.5, true, if !a.index_error.is_empty() { p.warn } else { p.dim }, .Left)
+            caption(mut v, "count", 31.0, 2.0, w - 62.0, 24.0, line, 12.5, true,
+                if !a.index_error.is_empty() || !a.index_enabled || !a.index_connected { p.warn } else { p.dim }, .Left)
         }
         v.col("index-results-area", ui.Box { h: .Fill, pad: ui.Insets { left: 28.0, right: 28.0, top: 2.0, bottom: 8.0 } }) { mut v =>
             if count == 0 {
-                let title = if !a.index_connected { "Start the index service" } else if a.index_pending { "Searching indexed drives…" } else { "No results yet" }
-                let sub = if !a.index_connected { "One background process keeps the indexes fresh; this window talks to it locally." } else { "Try ext:rs, modified:>=2025-01-01, age:>30d, size:>100mb, content:todo, or /report.*2026/i." }
+                let title = if !a.index_enabled { "Turn on Bloodroot Index" }
+                    else if !a.index_connected { "Index service offline" }
+                    else if a.index_pending { "Searching indexed drives…" } else { "No results yet" }
+                let sub = if !a.index_enabled { "Enable it once in Settings. It prepares one index per drive in the background and reuses it for every search." }
+                    else if !a.index_connected { "Turn Bloodroot Index off and on in Settings, or run: bloodroot index service start" }
+                    else { "Try ext:rs, modified:>=2025-01-01, age:>30d, size:>100mb, content:todo, or /report.*2026/i." }
                 v.stack("index-empty", ui.Box.fill()) { mut v =>
                     caption(mut v, "title", 0.0, 80.0, w - 56.0, 30.0, title, 20.0, true, p.text, .Center)
                     caption(mut v, "sub", 0.0, 118.0, w - 56.0, 24.0, sub, 13.0, false, p.dim, .Center)

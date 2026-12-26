@@ -38,6 +38,7 @@ pub fn Bloodroot.load_preferences(mut a: Bloodroot) needs { Platform, std.sys.En
             "collapsed" => a.nav.collapsed = true
             "explorer-menu" => a.explorer_menu = true
             "explorer-column" => a.explorer_column = true
+            "index-enabled" => a.index_enabled = true
             _ => {}
         }
     }
@@ -51,6 +52,7 @@ pub fn Bloodroot.save_preferences(a: Bloodroot) needs { Platform, std.sys.Env } 
     if a.nav.collapsed { prefs.push("\ncollapsed") }
     if a.explorer_menu { prefs.push("\nexplorer-menu") }
     if a.explorer_column { prefs.push("\nexplorer-column") }
+    if a.index_enabled { prefs.push("\nindex-enabled") }
     std.sys.Fs.make_dir_all(dir) ?? return
     std.sys.write_text(join_rel(dir, "appearance"), prefs) ?? return
 }

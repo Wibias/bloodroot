@@ -28,6 +28,13 @@
   folders with share bars; drive usage for the first volumes; and quick actions
   for Explore, Rescan, Findings, Collector, Index search and All disks. Before
   any scan it offers Open folder, Scan Home Folder and per-disk Scan buttons.
+- **Opt-in Bloodroot Index switch.** Settings now has a **Bloodroot Index**
+  card with a Turn on / Turn off control and live status. Index is off by
+  default: Bloodroot no longer starts the service silently from the Index
+  search page or on demand. Turning it on runs the per-user logon-task install
+  (one Windows elevation prompt) and starts the service; turning it off stops
+  the service and removes the logon task. The Index page, its empty states and
+  the Dashboard card now point to Settings while Index is off or offline.
 
 ### Changed
 
@@ -48,11 +55,19 @@
   (Desktop, Documents, Downloads, Music, Pictures, Videos, Projects, Work,
   Library, Movies) are listed first and sorted, then other non-hidden folders
   sorted A-Z. Up to six locations are shown.
+- **Treemap and color consistency.** Treemap now uses the same 12-ink palette
+  rotation as Sunburst and Blocks 3D at every nesting level instead of giving
+  all children the parent's hue. Deeper nesting is exposed (up to six levels),
+  header strips are darker, tiles have slightly more breathing room and
+  rounded corners, and narrow labels use a smaller type size. This also fixes
+  the flat single-color wash during scans. Chart layout now runs before the
+  view cache is prepared, removing the stale "0 bytes"/blank labels on the
+  first Treemap frame after switching projections.
 
 ### Verified
 
 - `blood check src`, `blood lint src` (only the existing `github_at` advice),
-  `blood test` (63/63), version sync, Windows build/postbuild and the hook build
+  `blood test` (64/64), version sync, Windows build/postbuild and the hook build
   pass.
 - Live Windows 11 check: enabled and disabled from Bloodroot Settings; hook DLL
   loaded into existing and newly started Explorer processes; the native Size
@@ -67,6 +82,10 @@
 - Dashboard verification: the saved-scan launch, no-scan start state, Review
   findings and Explore actions were exercised on the rebuilt window; Locations
   showed root, Archives, Documents, Downloads, Media, Projects in sorted order.
+- Index/UI verification: Settings shows the Bloodroot Index card with Turn on,
+  off-by-default status and elevation note; Index search and Dashboard expose
+  the Settings path when Index is not enabled. Treemap was inspected at nested
+  depth with distinct child hues and immediate labels after switching views.
 
 ## 0.8.0 - 2026-12-26
 

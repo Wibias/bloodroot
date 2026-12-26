@@ -94,7 +94,8 @@ priv fn tile_label(mut v: ui.View<UiMsg>, s: Session, i: u64, m: ChartMark, t: T
     }
     let ink = if light_background(t.rgb()) { ui.Color.from_rgb(0x141414, 0.85 * t.alpha) }
         else { ui.Color.from_rgb(0xffffff, 0.92 * t.alpha) }
-    let name_pt: f32 = if compact { 10.8 } else { 12.5 }
+    let narrow = w < 104.0
+    let name_pt: f32 = if compact { 10.8 } else if narrow { 11.2 } else { 12.5 }
     let inline_size = compact && w >= 82.0
     let detail_w = if inline_size { std.num.min(w * 0.42, v.measure_text(detail, font(10.5, false))) } else { 0.0 }
     let name_w = if inline_size { w - detail_w - 6.0 } else { w }
@@ -147,12 +148,15 @@ priv fn paint_boxes(mut v: ui.View<UiMsg>, c: Chart, s: Session, colors: Vec<Tin
         let h = f.y1 - f.y0
         if w <= 0.0 || h <= 0.0 { continue }
         let small = std.num.min(w, h)
-        let radius: f32 = if small >= 6.0 { 2.2 } else if small >= 3.0 { 1.0 } else { 0.0 }
+        let radius: f32 = if small >= 12.0 { 3.0 } else if small >= 6.0 { 2.2 } else if small >= 3.0 { 1.0 } else { 0.0 }
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: f.x0, y: f.y0, w, h },
             fill: ui.Color.from_rgb(colors[i].rgb(), colors[i].alpha), radius })
         if c.marks[i].label_h > 0.0 && c.marks[i].label_h < h - 2.0 {
-            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: f.x0 + 1.0, y: f.y0 + c.marks[i].label_h, w: std.num.max(0.0, w - 2.0), h: 1.0 },
-                fill: ui.Color.from_rgb(0x000000, 0.20 * colors[i].alpha), radius: 0.0 })
+            // A slightly darker header strip gives folder names a clear home.
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: f.x0, y: f.y0, w, h: c.marks[i].label_h },
+                fill: ui.Color.from_rgb(0x000000, 0.16 * colors[i].alpha), radius })
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: f.x0 + 1.0, y: f.y0 + c.marks[i].label_h - 1.0, w: std.num.max(0.0, w - 2.0), h: 1.0 },
+                fill: ui.Color.from_rgb(0x000000, 0.30 * colors[i].alpha), radius: 0.0 })
         }
     }
     paint_focus_text(mut v, c, s, p)

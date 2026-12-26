@@ -210,7 +210,7 @@ pub fn Bloodroot.action(mut a: Bloodroot, sh: ui.Window, msg: UiMsg) needs { UiS
                 a.copy_text(sh, path, "Copied $short")
             }
         }
-        .IndexStart => { a.index_start_requested = true; a.index_error = "" }
+        .IndexStart => { a.nav.panel = .Settings; a.notice = "Turn on Bloodroot Index in Settings." }
         .IndexRebuild => { a.index_rebuild_requested = true; a.index_error = "" }
         .IndexSaveFilter => {
             let query = a.index_query.trim()
@@ -268,6 +268,23 @@ pub fn Bloodroot.action(mut a: Bloodroot, sh: ui.Window, msg: UiMsg) needs { UiS
                 a.notice = "Couldn’t start the Explorer folder-sizes helper."
             }
             a.explorer_column_check_at = a.now + 300u64
+        }
+        .ToggleIndex => {
+            if !a.index_service_busy {
+                let next = !a.index_enabled
+                if index_service_spawn(next) {
+                    a.index_enabled = next
+                    a.index_service_busy = true
+                    a.index_service_until = a.now + 30_000u64
+                    a.index_error = ""
+                    a.save_preferences()
+                    a.notice = if next { "Enabling Bloodroot Index… confirm the Windows prompt." }
+                        else { "Disabling Bloodroot Index…" }
+                    a.index_status_at = a.now + 250u64
+                } else {
+                    a.notice = "Couldn’t start the Index service helper."
+                }
+            }
         }
     }
     if a.session.collector_version != version {

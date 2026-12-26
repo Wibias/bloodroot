@@ -131,6 +131,18 @@ priv fn service_exe() -> str needs { bloodroot_index.WinIpcSys } {
     normalize_path(std.text.from_utf8_lossy(dst[0..n.to_u64()]))
 }
 
+// The Settings switch runs the same elevated install/uninstall command as the
+// CLI, hidden in the background so the UAC prompt never blocks the UI thread.
+pub fn index_service_spawn(enable: bool) -> bool needs { Platform, bloodroot_index.WinIpcSys } {
+    let exe = current_exe_path()
+    if exe.is_empty() || !(std.sys.Fs.exists(exe) ?? false) { return false }
+    let wide_exe = std.utf16.utf8_to_utf16(exe)
+    let wide_params = std.utf16.utf8_to_utf16(if enable { "index service install" } else { "index service uninstall" })
+    let exe_units: [u16] = wide_exe.view_of()
+    let param_units: [u16] = wide_params.view_of()
+    bloodroot_index.WinIpcSys.spawn_hidden(exe_units, param_units) == 0
+}
+
 priv fn connect_for_request(auto_start: bool, stop: std.sync.Atomic<bool>) -> i64 needs { bloodroot_index.WinIpcSys, std.sys.Clock, std.sys.Fs } {
     let first = index_connect()
     if first > 0i64 { return first }
@@ -181,7 +193,7 @@ priv fn process_index_job(job: IndexJob, stop: std.sync.Atomic<bool>) -> Option<
             }
         }
         .Rebuild { drive } => {
-            match exchange("rebuild", "", 0u64, drive, true, stop) {
+            match exchange("rebuild", "", 0u64, drive, false, stop) {
                 .Ok(response) => .Some(.Reply { gen: 0u64, response: move response }),
                 .Err(message) => .Some(.Failed { gen: 0u64, message: move message }),
             }

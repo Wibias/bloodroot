@@ -19,7 +19,7 @@ pub enum UiMsg {
     Query(str), Choose(u64), SearchStep(bool), Shortcut(u64)
     , IndexQuery(str), IndexReveal(u64), IndexCopy(u64), IndexStart, IndexRebuild,
     CancelScan, ScanView, Visit(u64), DismissClosePrompt, ConfirmCloseAfterCurrent, ToggleExplorer,
-    IndexSaveFilter, IndexApplyFilter(u64), IndexRemoveFilter(u64), ToggleExplorerColumn
+    IndexSaveFilter, IndexApplyFilter(u64), IndexRemoveFilter(u64), ToggleExplorerColumn, ToggleIndex
 }
 
 @derive(Copy, Eq)
@@ -95,6 +95,9 @@ pub struct Bloodroot {
     index_refresh_at: u64 = 0
     index_start_requested: bool = false
     index_rebuild_requested: bool = false
+    index_enabled: bool = false
+    index_service_busy: bool = false
+    index_service_until: u64 = 0
     dash_ix: Vec<u64> = []
     dash_names: Vec<str> = []
     dash_sizes: Vec<u64> = []
@@ -364,6 +367,29 @@ pub fn Bloodroot.tick(mut a: Bloodroot, worker: Worker, client: IndexClient, sh:
         changed = true
     }
     changed = a.poll_index(client, mut changed)
+    if a.index_service_busy {
+        if a.index_enabled && a.index_connected {
+            a.index_service_busy = false
+            a.notice = "Bloodroot Index enabled."
+            changed = true
+        } else if !a.index_enabled && !a.index_connected {
+            a.index_service_busy = false
+            a.notice = "Bloodroot Index disabled."
+            changed = true
+        } else if a.now >= a.index_service_until {
+            a.index_service_busy = false
+            if a.index_enabled {
+                a.index_enabled = false
+                a.save_preferences()
+                a.notice = "Couldn’t start Bloodroot Index. The elevation prompt may have been cancelled."
+            } else {
+                a.index_enabled = true
+                a.save_preferences()
+                a.notice = "Couldn’t stop Bloodroot Index. The elevation prompt may have been cancelled."
+            }
+            changed = true
+        }
+    }
     if a.nav.panel == .Search && (a.session.revision != revision || a.session.finding_order != finding_order) {
         let term = a.nav.search.text.clone()
         a.nav.search.start(a.session, term)
@@ -398,8 +424,6 @@ pub fn Bloodroot.tick(mut a: Bloodroot, worker: Worker, client: IndexClient, sh:
         }
     }
     if a.nav.panel == .Search && a.results() && a.nav.search.advance(a.session) { changed = true }
-    a.prepare_view()
-    a.refresh_workspace()
     a.refresh_dashboard()
     if !a.session.root.is_empty() && a.nav.page == .Explore {
         if a.results() && a.nav.layout == .Outline {
@@ -419,6 +443,10 @@ pub fn Bloodroot.tick(mut a: Bloodroot, worker: Worker, client: IndexClient, sh:
             }
         }
     }
+    // Build the chart first: a mode switch can expose deeper treemap nodes,
+    // and the view cache must contain them before this frame is painted.
+    a.prepare_view()
+    a.refresh_workspace()
     if a.hover != old_hover || a.legend != old_legend || a.tip != old_tip { changed = true }
     changed
 }
@@ -493,8 +521,7 @@ pub fn Bloodroot.poll_index(mut a: Bloodroot, client: IndexClient, mut changed: 
     }
     if a.index_start_requested {
         a.index_start_requested = false
-        a.index_status_at = now + 1000u64
-        client.submit(.Status { auto_start: true })
+        a.index_status_at = now + 250u64
         changed = true
     }
     if a.index_rebuild_requested {
@@ -512,26 +539,31 @@ pub fn Bloodroot.poll_index(mut a: Bloodroot, client: IndexClient, mut changed: 
             a.index_pending = false
             a.index_error = ""
             a.index_limited = false
+        } else if !a.index_enabled {
+            a.index_pending = false
+            a.index_hits = []
+            a.index_limited = false
+            a.index_error = "Turn on Bloodroot Index in Settings to search indexed drives."
         } else {
             a.index_pending = true
             a.index_error = ""
-            client.submit(.Query { gen: a.index_gen, query: text.clone(), limit: 100u64, auto_start: true })
+            client.submit(.Query { gen: a.index_gen, query: text.clone(), limit: 100u64, auto_start: false })
         }
         changed = true
     }
     // Refresh a live query while the service is still building missing drives.
     if a.nav.page == .Index && !a.index_pending && !a.index_query.trim().is_empty()
-        && index_drives_working(a.index_drives) && now >= a.index_refresh_at + 2200u64 {
+        && a.index_enabled && index_drives_working(a.index_drives) && now >= a.index_refresh_at + 2200u64 {
         a.index_refresh_at = now
         a.index_gen += 1u64
         a.index_pending = true
-        client.submit(.Query { gen: a.index_gen, query: a.index_query.trim().clone(), limit: 100u64, auto_start: true })
+        client.submit(.Query { gen: a.index_gen, query: a.index_query.trim().clone(), limit: 100u64, auto_start: false })
         changed = true
     }
     if a.index_status_at == 0u64 { a.index_status_at = now + 50u64 }
     if now >= a.index_status_at {
-        a.index_status_at = now + 2500u64
-        client.submit(.Status { auto_start: a.nav.page == .Index })
+        a.index_status_at = now + if a.index_service_busy { 500u64 } else { 2500u64 }
+        client.submit(.Status { auto_start: false })
     }
     changed
 }

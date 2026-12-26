@@ -15,7 +15,7 @@ Bloodroot is a native Windows disk-space explorer written in [Blood](https://git
 - [Dashboard](#dashboard)
 - [Cleanup workflow](#cleanup-workflow)
 - [Bloodroot Index](#bloodroot-index)
-- [Settings and Explorer integration](#settings-and-explorer-integration)
+- [Settings, Index and Explorer integration](#settings-and-explorer-integration)
 - [Command line](#command-line)
 - [Keyboard shortcuts](#keyboard-shortcuts)
 - [Build and development](#build-and-development)
@@ -42,7 +42,7 @@ Bloodroot is a native Windows disk-space explorer written in [Blood](https://git
 3. **Scan** a disk from the Dashboard, choose **Scan Home Folder**, press **Ctrl+O**, or run `bloodroot.exe PATH`.
 4. **Explore** the map in Orbit or switch to Outline for a dense table. Click a folder to drill in.
 5. **Review** cleanup ideas in **Findings**, add what you want to **Collector**, then move it to the Recycle Bin after confirming.
-6. **Search** every indexed drive from **Index search** (Ctrl+Shift+F).
+6. **Search** every indexed drive from **Index search** (Ctrl+Shift+F) after turning on **Bloodroot Index** once in **Settings**. It stays off and never starts itself until you opt in.
 
 A fresh disk walk starts only on **Scan**, **Rescan** (Ctrl+R), **Open folder…**, or a `PATH` argument. Simply reopening the app or switching pages never rescans.
 
@@ -55,7 +55,7 @@ A fresh disk walk starts only on **Scan**, **Rescan** (Ctrl+R), **Open folder…
 | **Findings** | Sidebar | Cleanup suggestions grouped by project artifact or cache, filtered as All, Safe or Review. |
 | **Collector** | Sidebar | Review staged paths and their reclaimable estimate, then move them to the Recycle Bin. |
 | **Index search** | Ctrl+Shift+F or sidebar | Instant filename, path, size, date and content search across indexed drives. |
-| **Settings** | Gear icon | Opt-in Explorer context menu and opt-in Explorer folder sizes. |
+| **Settings** | Gear icon | Opt-in **Bloodroot Index**, Explorer context menu and Explorer folder sizes. |
 
 The sidebar keeps the Bloodroot drop-and-roots mark above **Workspace** and **Locations**. Locations are ordered deliberately: the current scan root comes first, followed by its folders A–Z; when scanning Home, common folders (Desktop, Documents, Downloads, Music, Pictures, Videos, Projects, Work) come first, each group sorted A–Z. Switching pages or starting a new scan never interrupts a running scan. While a scan is active, the top bar shows **Scanning NN%** to return to progress.
 
@@ -71,7 +71,7 @@ The top bar holds history back/forward, breadcrumbs, **Scan details**, **Rescan*
 | --- | --- | --- |
 | **Sunburst** | Ctrl+Alt+1 | Nested rings show the folder hierarchy at a glance. Filled wedges keep WARP rendering light and idle interaction CPU near zero. |
 | **Blocks 3D** | Ctrl+Alt+2 | Extruded blocks sized by share, with shaded top, front and side faces. Replaces the old Icicle rows. |
-| **Treemap** | Ctrl+Alt+3 | Folder tiles nest inside their parent colour, with reserved folder headers for names and sizes and only the tiny file tail folded into a remainder. |
+| **Treemap** | Ctrl+Alt+3 | Folder tiles nest up to six levels inside their parents. Each child folder rotates to its own hue from the same 12-ink palette as Sunburst, darker header strips carry names and sizes, and only the tiny file tail folds into a remainder. |
 
 ![Orbit with Sunburst and the folder tree](docs/bloodroot-windows.png)
 
@@ -116,8 +116,8 @@ The Index is built into the same `bloodroot.exe`. It is an Everything-style inst
 
 | Area | Details |
 | --- | --- |
-| **Service** | `bloodroot index service install` registers a per-user logon task with highest privileges; `service start` / `stop` / `status` / `uninstall` manage it. Without the task, the window starts the service once on demand and reuses it for every search. The local pipe is `\\.\pipe\BloodrootIndex.v1` (owner-only, remote clients rejected). |
-| **Window** | **Index search** sends debounced queries, shows drive state (MFT + USN or walk snapshot), **Reveal**, **Copy path**, **Save search** and up to six saved-search chips stored in `%LOCALAPPDATA%\Bloodroot\index-filters`. |
+| **Service** | **Off by default.** Turn it on once in **Settings** (one Windows elevation prompt): this runs the same setup as `bloodroot index service install`, registers the per-user `BloodrootIndex` logon task with highest privileges and starts it now. Turning it off stops the service and removes the logon task. The window never starts the service silently from Index search. CLI `service start` / `stop` / `status` / `uninstall` remain available. The local pipe is `\.\pipe\BloodrootIndex.v1` (owner-only, remote clients rejected). |
+| **Window** | **Index search** sends debounced queries, shows drive state (MFT + USN or walk snapshot), **Reveal**, **Copy path**, **Save search** and up to six saved-search chips stored in `%LOCALAPPDATA%\Bloodroot\index-filters`. While Index is off or offline the page points to **Settings** instead of starting a background process. |
 | **Drive modes** | The MFT/USN path needs NTFS and elevation. `index build --walk` works without elevation but produces a manual snapshot that cannot be USN-updated. `build`, `update` and `watch` request UAC when needed; a cancelled prompt or non-NTFS drive falls back clearly. |
 | **Multi-drive search** | One `.bri` file per drive in `%LOCALAPPDATA%\Bloodroot\index\<drive>.bri`. Omitting `DRIVE` searches all saved indexes and merges hits; the service searches all loaded drives in memory. |
 | **Verification** | `index verify C:` compares top-level folder totals with a real directory scan and reports `MISMATCH`/`MISSING` (exit 1). `index info` and `index status` show counts, source, journal tracking and per-drive state. |
@@ -144,18 +144,19 @@ Index format v3 stores modification dates; v2 files still load with unknown date
 - **Bounded parsing.** Every NTFS record, attribute, data run and USN entry is length-checked. Malformed data fails the call; the directory lister remains the fallback.
 - **Updates and heartbeat.** `update` and the service read the USN journal from the stored position and refresh changed records from the MFT. A stale journal or transient read error triggers an automatic MFT rebuild. The name arena compacts after updates. `watch` repeats on an interval; only access-denied or walk-built indexes stop it.
 - **Cycle guard.** Parent references resolve paths with a 256-step cycle guard.
-- **Sources and tests.** Index sources live in namespace `bloodroot_index` under `src/index_*.blood` with native helpers in `native/`. The test suite (63 tests) covers synthetic MFT parsing, walk indexing, update merge, name compaction, top-level totals, query language, service JSON, saved-filter parsing, duplicate detection, scanner, snapshots, 3D projection and UI helpers.
+- **Sources and tests.** Index sources live in namespace `bloodroot_index` under `src/index_*.blood` with native helpers in `native/`. The test suite (64 tests) covers synthetic MFT parsing, walk indexing, update merge, name compaction, top-level totals, query language, service JSON, saved-filter parsing, duplicate detection, scanner, snapshots, 3D projection and UI helpers.
 
 </details>
 
-## Settings and Explorer integration
+## Settings, Index and Explorer integration
 
-Both Explorer integrations are **off by default**, configured from **Settings** (gear icon), and write only per-user state under HKCU and `%LOCALAPPDATA%\Bloodroot`. No administrator rights, HKLM writes or system-file changes are involved.
+Everything on **Settings** (gear icon) is **off by default**, reversible and per-user. Explorer opt-ins write only HKCU and `%LOCALAPPDATA%\Bloodroot`; Bloodroot Index asks once for elevation when you turn it on because its logon task runs with highest privileges.
 
 | Setting | What it does | How it is removed |
 | --- | --- | --- |
 | **Explorer context menu** | Adds **Open in Bloodroot** for folders, drives and folder backgrounds. The command points at the current `bloodroot.exe` with its embedded icon. | Turn off in Settings or uninstall; removes only those exact HKCU keys. |
 | **Explorer folder sizes** | Opt-in Windows 11 x64 hook that fills Explorer's native **Size** column for folders. Embeds a hook DLL (built with vendored MinHook, BSD-2-Clause) in `bloodroot.exe`, downloads the matching Microsoft public PDB once per Windows build from `msdl.microsoft.com`, validates the loaded `windows.storage.dll` before detouring, and calculates sizes asynchronously on a bounded low-priority worker. | Turn off stops the watcher and disables detours; uninstaller also cleans `ExplorerColumn` and cached symbols. |
+| **Bloodroot Index** | Turns on the built-in background index service: one index per local drive, MFT + USN updates when elevated, read-only walk snapshots otherwise. Off means no background process, no logon task and no automatic start from Index search. | Turn off in Settings; stops the service and removes the `BloodrootIndex` logon task. CLI equivalents: `bloodroot index service install`, `uninstall`, `start` and `stop`. |
 
 <details>
 <summary>Explorer folder-size details and limits</summary>
