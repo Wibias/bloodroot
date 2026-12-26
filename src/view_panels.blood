@@ -147,15 +147,27 @@ priv fn Bloodroot.settings_panel(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, h:
     a.panel_title(mut v, "Settings", w)
     let on = a.explorer_menu
     v.stack("explorer-integration", point_box(24.0, 66.0, room, 112.0)) { mut v =>
-        mark(mut v, 0.0, 0.0, room, 112.0, p.panel, 10.0)
+        box_at(mut v, "card", 0.0, 0.0, room, 112.0, fill(mut v, p.panel, 10.0))
         glyph(mut v, "icon", 16.0, 18.0, 26.0, "folder", 19.0, if on { p.accent } else { p.dim })
         caption(mut v, "name", 54.0, 12.0, room - 164.0, 28.0, "Explorer context menu", 16.0, true, p.text, .Left)
         button(mut v, "toggle-button", room - 108.0, 12.0, 92.0, 32.0, if on { "Turn off" } else { "Turn on" }, .ToggleExplorer, p, if on { p.base } else { p.button })
         paragraph(mut v, "Adds \"Open in Bloodroot\" to folder, drive and folder-background right-click menus. Per-user only and no administrator rights are required.", 54.0, 42.0, room - 76.0, 3, p)
     }
-    caption(mut v, "explorer-title", 24.0, 200.0, room, 26.0, "Explorer folder sizes and search", 16.0, true, p.text, .Left)
-    paragraph(mut v, "Windows Explorer needs a separate in-process shell extension for a folder-size column, and a search protocol handler to replace its search box. Bloodroot stays a single portable executable, so these are not installed automatically. Use Outline for instant folder sizes and Index search for indexed drive search.", 24.0, 232.0, room, 5, p)
-    caption(mut v, "more", 24.0, h - 72.0, room, 24.0, "Can be removed at any time without touching your files.", 12.0, false, p.muted, .Left)
+    let column_on = a.explorer_column
+    let column_status = if a.explorer_column_status.is_empty() {
+        if column_on { "On · opt-in Explorer hook" } else { "Off · Opt-in only" }
+    } else { a.explorer_column_status.clone() }
+    v.stack("explorer-column", point_box(24.0, 190.0, room, 136.0)) { mut v =>
+        box_at(mut v, "card", 0.0, 0.0, room, 136.0, fill(mut v, p.panel, 10.0))
+        glyph(mut v, "icon", 16.0, 18.0, 26.0, "list.bullet", 19.0, if column_on { p.accent } else { p.dim })
+        caption(mut v, "name", 54.0, 12.0, room - 164.0, 28.0, "Explorer folder sizes", 16.0, true, p.text, .Left)
+        button(mut v, "toggle-button", room - 108.0, 12.0, 92.0, 32.0, if column_on { "Turn off" } else { "Turn on" }, .ToggleExplorerColumn, p, if column_on { p.base } else { p.button })
+        paragraph(mut v, "Shows recursive folder sizes in Explorer's Size column through a per-user hook in explorer.exe. Off by default; turning it off restores the normal Explorer view.", 54.0, 42.0, room - 76.0, 3, p)
+        caption(mut v, "status", 54.0, 104.0, room - 76.0, 20.0, column_status, 11.5, false, if column_on { p.accent } else { p.muted }, .Left)
+    }
+    caption(mut v, "explorer-title", 24.0, 342.0, room, 26.0, "Good to know", 16.0, true, p.text, .Left)
+    paragraph(mut v, "Windows 11 has no official folder-size column extension point, so this opt-in hook runs only in explorer.exe and never modifies system files. On first use and after Windows updates it downloads Microsoft public symbols once. Some security tools may warn about injected modules. A replacement for Explorer's search box is not included.", 24.0, 372.0, room, 5, p)
+    caption(mut v, "more", 24.0, h - 60.0, room, 24.0, "Can be removed at any time without touching your files.", 12.0, false, p.muted, .Left)
 }
 
 pub fn Bloodroot.panel(a: Bloodroot, mut v: ui.View<UiMsg>) {
@@ -168,7 +180,7 @@ pub fn Bloodroot.panel(a: Bloodroot, mut v: ui.View<UiMsg>) {
         .ScanInfo => 438.0
         .Details(_) => 330.0
         .Path => std.num.min(440.0, 79.0 + a.session.view.ancestry(a.session.focus).len().to_f32() * 44.0)
-        .Settings => 430.0
+        .Settings => 560.0
         .Colour => 186.0
         .Closed => return
     }

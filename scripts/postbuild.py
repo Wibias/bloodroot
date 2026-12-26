@@ -20,6 +20,8 @@ IMAGE_SUBSYSTEM_WINDOWS_CUI = 3
 RT_ICON = 3
 RT_GROUP_ICON = 14
 GROUP_ICON_ID = 1
+RT_RCDATA = 10
+HOOK_DLL_ID = 101
 
 
 def patch_subsystem(path):
@@ -91,18 +93,50 @@ def embed_icon(path, images):
             k32.EndUpdateResourceW(update, True)
 
 
+def embed_payload(path, resource_id, blob):
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.BeginUpdateResourceW.argtypes = [ctypes.c_wchar_p, ctypes.c_bool]
+    k32.BeginUpdateResourceW.restype = ctypes.c_void_p
+    k32.UpdateResourceW.argtypes = [
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+        ctypes.c_ushort, ctypes.c_void_p, ctypes.c_uint,
+    ]
+    k32.UpdateResourceW.restype = ctypes.c_bool
+    k32.EndUpdateResourceW.argtypes = [ctypes.c_void_p, ctypes.c_bool]
+    k32.EndUpdateResourceW.restype = ctypes.c_bool
+    update = k32.BeginUpdateResourceW(os.path.abspath(path), False)
+    if not update:
+        raise OSError(ctypes.get_last_error(), "BeginUpdateResourceW failed")
+    ok = False
+    try:
+        data = ctypes.create_string_buffer(blob, len(blob))
+        if not k32.UpdateResourceW(update, RT_RCDATA, resource_id, 0, data, len(blob)):
+            raise OSError(ctypes.get_last_error(), "UpdateResourceW(RT_RCDATA) failed")
+        if not k32.EndUpdateResourceW(update, False):
+            raise OSError(ctypes.get_last_error(), "EndUpdateResourceW failed")
+        ok = True
+    finally:
+        if not ok:
+            k32.EndUpdateResourceW(update, True)
+
+
 def main():
     exe = sys.argv[1] if len(sys.argv) > 1 else os.path.join("dist", "bloodroot.exe")
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     ico = os.path.join(root, "packaging", "AppIcon.ico")
+    hook_dll = os.path.join(root, "dist", "BloodrootExplorerHook.dll")
     if not os.path.isfile(exe):
         raise SystemExit(f"missing {exe}; build it first")
     if not os.path.isfile(ico):
         raise SystemExit(f"missing {ico}; run scripts/make-icon.py packaging")
+    if not os.path.isfile(hook_dll):
+        raise SystemExit(f"missing {hook_dll}; run scripts/build-explorer-hook.ps1 first")
     images = read_ico(ico)
     subsystem = patch_subsystem(exe)
     embed_icon(exe, images)
-    print(f"postbuild: subsystem {subsystem}; embedded {len(images)} icon sizes from {os.path.basename(ico)}")
+    hook_blob = open(hook_dll, "rb").read()
+    embed_payload(exe, HOOK_DLL_ID, hook_blob)
+    print(f"postbuild: subsystem {subsystem}; embedded {len(images)} icon sizes from {os.path.basename(ico)} and {len(hook_blob)} bytes from {os.path.basename(hook_dll)}")
 
 
 if __name__ == "__main__":

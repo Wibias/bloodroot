@@ -1,0 +1,16 @@
+namespace bloodroot
+
+// Native Windows Explorer folder-size integration helpers. The optional hook
+// DLL is embedded in bloodroot.exe and extracted per-user; no admin rights and
+// no system file changes are involved.
+shareable extern service WinExplorerSys {
+    fn extract_dll(path: [u8]) -> i32 = "bloodroot_explorer_extract_dll";
+    fn prepare(state_dir: [u8]) -> i32 = "bloodroot_explorer_prepare";
+    fn inject(state_dir: [u8]) -> i32 = "bloodroot_explorer_inject";
+    fn set_autostart(enable: i32) -> i32 = "bloodroot_explorer_set_autostart";
+    fn watch_begin() -> i32 = "bloodroot_explorer_watch_begin";
+    fn watch_end() = "bloodroot_explorer_watch_end";
+    fn autostart_enabled() -> i32 = "bloodroot_explorer_autostart_enabled";
+    fn watch_running() -> i32 = "bloodroot_explorer_watch_running";
+}
+

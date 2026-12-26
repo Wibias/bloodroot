@@ -24,6 +24,7 @@ pub fn mark_first_run_done() needs { Platform, std.sys.Env } {
 
 pub fn Bloodroot.load_preferences(mut a: Bloodroot) needs { Platform, std.sys.Env } {
     a.index_saved = load_saved_filters()
+    a.explorer_column_status = load_explorer_column_status()
     if a.capture { return }
     let dir = state_dir() ?? return
     let prefs = std.sys.Fs.read_text(join_rel(dir, "appearance")) ?? return
@@ -36,6 +37,7 @@ pub fn Bloodroot.load_preferences(mut a: Bloodroot) needs { Platform, std.sys.En
             "light" => a.nav.dark = false
             "collapsed" => a.nav.collapsed = true
             "explorer-menu" => a.explorer_menu = true
+            "explorer-column" => a.explorer_column = true
             _ => {}
         }
     }
@@ -48,6 +50,7 @@ pub fn Bloodroot.save_preferences(a: Bloodroot) needs { Platform, std.sys.Env } 
     prefs.push(if a.nav.dark { "\ndark" } else { "\nlight" })
     if a.nav.collapsed { prefs.push("\ncollapsed") }
     if a.explorer_menu { prefs.push("\nexplorer-menu") }
+    if a.explorer_column { prefs.push("\nexplorer-column") }
     std.sys.Fs.make_dir_all(dir) ?? return
     std.sys.write_text(join_rel(dir, "appearance"), prefs) ?? return
 }

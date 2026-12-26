@@ -7,7 +7,7 @@ priv fn is_index_command(name: str) -> bool {
     }
 }
 
-priv fn dispatch(args: Vec<str>) -> u8 needs { UiServices, AdminServices, WinListSys, WinIconSys, WinDiskSys, std.tasks.Tasks, bloodroot_index.WinListSys, bloodroot_index.NtfsSys, bloodroot_index.WinIpcSys, bloodroot_index.WinAdminSys } {
+priv fn dispatch(args: Vec<str>) -> u8 needs { UiServices, AdminServices, WinListSys, WinIconSys, WinDiskSys, WinExplorerSys, std.tasks.Tasks, bloodroot_index.WinListSys, bloodroot_index.NtfsSys, bloodroot_index.WinIpcSys, bloodroot_index.WinAdminSys } {
     let first = args.get_cloned(0) ?? ""
     if first == "index" {
         let rest: Vec<str> = []
@@ -21,6 +21,11 @@ priv fn dispatch(args: Vec<str>) -> u8 needs { UiServices, AdminServices, WinLis
             let rest: Vec<str> = []
             for i in 1..args.len() { rest.push(args[i].clone()) }
             return cmd_duplicates(rest)
+        }
+        "explorer-column" => {
+            let rest: Vec<str> = []
+            for i in 1..args.len() { rest.push(args[i].clone()) }
+            return cmd_explorer_column(rest)
         }
         "--version" => {
             std.sys.Stdio.write_out("bloodroot ${BLOODROOT_VERSION}\n") ?? return 1
@@ -38,7 +43,7 @@ priv fn dispatch(args: Vec<str>) -> u8 needs { UiServices, AdminServices, WinLis
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, ui.WindowHost, WinListSys, WinIconSys, WinConsoleSys, WinDiskSys, bloodroot_index.WinListSys, bloodroot_index.NtfsSys, bloodroot_index.WinIpcSys, bloodroot_index.WinAdminSys } {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, ui.WindowHost, WinListSys, WinIconSys, WinConsoleSys, WinDiskSys, WinExplorerSys, bloodroot_index.WinListSys, bloodroot_index.NtfsSys, bloodroot_index.WinIpcSys, bloodroot_index.WinAdminSys } {
         attach_parent_console()
         let home = normalize_path(std.sys.Env.var("USERPROFILE") ?? std.sys.Env.var("HOME") ?? "")
         let args = std.os.args()

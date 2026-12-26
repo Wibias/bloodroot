@@ -36,7 +36,7 @@ That prints the folder total and its largest items, largest first. Open the nati
 - **Blood map projections.** Sunburst draws tight filled wedges so the WARP renderer never rasterises whole-ring bounding boxes. Blocks 3D replaces Icicle with extruded folder blocks sized by share, and the hierarchical Treemap nests subfolders inside their parent colour with readable headers, inline sizes and a tiny-file remainder block.
 - **CSV export and duplicate finder.** `bloodroot scan PATH --csv [--depth N]` exports every folder and file with kind, logical size, descendant file count and modification time (RFC 4180 quoting). `bloodroot duplicates [PATH] [--min-size 1mb] [--top N] [--json]` groups byte-identical files after size, BLAKE3 fingerprint and full byte comparison.
 - **Saved Index searches.** The Index search workspace has **Save search** and bookmark chips for up to six per-user queries (`%LOCALAPPDATA%\Bloodroot\index-filters`), alongside `modified:` and `age:` filters backed by recorded modification times.
-- **Explorer opt-in.** The gear in the top bar opens Settings. There, **Explorer context menu** adds or removes per-user **Open in Bloodroot** entries for folders, drives and folder backgrounds. Windows 11 has no supported per-folder Explorer column hook (the legacy `IColumnProvider` handler was removed after Vista) and no documented hook to replace Explorer's search box; a custom namespace/search extension would be a separate COM project, so Bloodroot keeps the portable executable and offers Outline for instant folder sizes and Index search for indexed drive search.
+- **Explorer opt-in.** The gear in the top bar opens Settings. There, **Explorer context menu** adds or removes per-user **Open in Bloodroot** entries for folders, drives and folder backgrounds. **Explorer folder sizes** is an off-by-default opt-in that shows recursive folder sizes in Explorer's native **Size** column. It uses a per-user hook DLL embedded in `bloodroot.exe` and injected only into `explorer.exe`, plus a hidden `explorer-column watch` process registered in HKCU Run. On first enable and after Windows updates it downloads Microsoft public symbols (~28 MB) for `windows.storage.dll`, validates the loaded module identity, and keeps folder calculation off Explorer's UI thread with a bounded low-priority worker and cache. Turning it off removes the Run entry and disables the detours in running Explorer processes; the uninstaller does the same. No admin rights, HKLM writes or system-file changes are involved. Some security tools may flag injected modules, and replacing Explorer's search box is still not supported (that is a separate Shell namespace/search protocol project). Details: [docs/EXPLORER_FOLDER_SIZE.md](docs/EXPLORER_FOLDER_SIZE.md).
 - **Blood identity.** Dark near-black surfaces, crimson accents, Cascadia Mono/Consolas typography, a crimson sunburst wordmark in the sidebar, and an embedded app icon that appears in the title bar, taskbar and File Explorer. The executable is a GUI-subsystem program, so starting it opens no extra console window.
 - **Cleanup findings.** Leech-derived project detectors find rebuildable artifacts inside normal project folders: `node_modules`, Rust `target` trees, web build caches, Flutter builds, Java/Gradle/Maven outputs, Python virtual environments and caches, CMake build trees, CocoaPods dependencies and Terraform providers. Package caches include Go, Cargo, npm, pnpm, Gradle, Maven, Bun and Dart, alongside AI model folders, app caches, Claude Code/Codex histories and unpacked Git objects.
 - **Collector and Recycle Bin.** Stage paths in the Collector and move the selection to the Windows Recycle Bin after confirmation. Restoring a mistaken item stays a Windows Recycle Bin operation. Linked worktree folders and their `.git` pointer stay review-only, while rebuildable artifacts inside a worktree (such as `node_modules` or a Rust `target` folder) can be collected like any other finding.
@@ -62,13 +62,14 @@ blood pkg fetch
 blood check src
 blood lint src
 blood test
+pwsh -NoProfile -File scripts/build-explorer-hook.ps1
 blood build bloodroot.main -o dist/bloodroot.exe
 python scripts/postbuild.py dist/bloodroot.exe
 .\scripts\build-installer.ps1                       # uses Inno Setup 6 (ISCC.exe)
 .\dist\bloodroot.exe "$env:USERPROFILE"
 ```
 
-`scripts/postbuild.py` finishes the linked executable: it marks the PE as a Windows GUI program (no console window on launch, CLI output reattaches to a parent terminal) and embeds `packaging/AppIcon.ico` as the executable and window icon. Run `python scripts/make-icon.py packaging` after changing the icon artwork; it writes both `AppIcon.png` and the multi-size `AppIcon.ico`.
+`scripts/postbuild.py` finishes the linked executable: it marks the PE as a Windows GUI program (no console window on launch, CLI output reattaches to a parent terminal), embeds `packaging/AppIcon.ico` as the executable and window icon, and embeds `dist\BloodrootExplorerHook.dll` for the optional Explorer folder-size integration. Run `python scripts/make-icon.py packaging` after changing the icon artwork; it writes both `AppIcon.png` and the multi-size `AppIcon.ico`. `scripts/build-explorer-hook.ps1` needs Clang and the MSVC C++ Build Tools/Windows SDK (MinHook is vendored under `native/explorer_hook/minhook`, BSD-2-Clause).
 
 If Visual Studio is not already initialized in your shell, call its `VsDevCmd.bat -arch=x64` before running Blood. The CI workflow shows the complete environment setup.
 
@@ -83,6 +84,7 @@ bloodroot scan PATH [--json | --csv] [--depth N] [--top N]
 bloodroot findings [PATH] [--json]
 bloodroot worktrees [PATH] [--json] [--online]
 bloodroot duplicates [PATH] [--min-size N] [--top N] [--json]
+bloodroot explorer-column enable|disable|status|watch
 bloodroot index build [DRIVE] [--walk] [--all] [--no-elevate]
 bloodroot index search [DRIVE] QUERY [--limit N] [--dirs|--files] [--json] [--service]
 bloodroot index serve [--all] [--interval MS]
@@ -156,6 +158,7 @@ All index sources live in the main project (namespace `bloodroot_index` under `s
 - The Bloodroot Index MFT/USN path needs NTFS and an elevated process; non-NTFS volumes or unelevated runs use `--walk` (directory lister snapshots). The installed logon task runs elevated; starting `serve` by hand unelevated skips pending drives until Rebuild unless `--all` was passed explicitly. Index entries carry names, size, type, parent references and modification time; `modified:` and `age:` filters use that recorded time. Index format v3 adds the timestamp, existing v2 files still load (with unknown dates) and are upgraded on the next build/update. Regex and glob matching fold ASCII case; non-ASCII bytes match literally.
 - The index service memory-maps saved indexes on demand and stays light even for multi-million-entry drives. The window's interactive scan tree is also memory-mapped from its compact v3 snapshot: only the visible frame and pending findings/surveys are cached, mutations are private copy-on-write, and closing or cancelling never waits for estimates or saves to finish. On NTFS, hard-link deduplication uses a sparse page bitset; other filesystems use an exact hash fallback. The default WARP renderer keeps the empty window near 30 MB active private working set (~42 MB with the full 8.6M-node C: snapshot); hardware D3D12 is available through `BLOODROOT_USE_GPU=1` when lower animation CPU use matters more than memory.
 - Background file-watch events do not currently rewrite the live tree on Windows; use **Rescan** or restart to pick up external changes.
+- **Explorer folder sizes** is opt-in, Windows 11 x64 only, and relies on internal `windows.storage.dll` functions resolved from Microsoft public symbols for the installed build. Windows updates can invalidate the symbol/config pair; the hook validates the module and refuses to install rather than patching unknown code. The PDB download needs Internet access on first enable and after updates; files and folder names never leave the machine. Turning the toggle off leaves the DLL loaded but inert in existing Explorer processes until Explorer restarts; new Explorer processes do not receive it once disabled. Explorer's search box is not replaced.
 - Administrator helper, Full Disk Access prompts and APFS snapshot controls are macOS-only features and are disabled in the Windows build.
 - The Leech animated layered path cutaway and its age/category range filter panel are not merged yet; Bloodroot has its own extruded Blocks 3D overview.
 - The macOS app packaging, APFS tests and AppKit code are not part of this repository; the upstream Petal and Leech projects remain linked below and in [docs/UPSTREAM.md](docs/UPSTREAM.md).
@@ -173,6 +176,7 @@ All index sources live in the main project (namespace `bloodroot_index` under `s
 blood check src
 blood lint src
 blood test
+pwsh -NoProfile -File scripts/build-explorer-hook.ps1
 blood build bloodroot.main -o dist/bloodroot.exe
 python scripts/postbuild.py dist/bloodroot.exe
 ```
