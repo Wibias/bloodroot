@@ -17,8 +17,6 @@ priv fn trash_dots(now: u64) -> str {
     }
 }
 
-// A living crimson ink river: two out-of-phase waves travel along the progress
-// track, bright where items have been released and dim ahead of the wavefront.
 priv fn trash_wave(mut v: ui.View<UiMsg>, key: str, x: f32, y: f32, w: f32, h: f32, now: u64, fraction: f32, p: Palette) {
     v.stack(key, point_box(x, y, w, h)) { mut v =>
         let t = (now % 20_000u64).to_f32() / 1000.0
@@ -70,8 +68,6 @@ priv fn trash_wave(mut v: ui.View<UiMsg>, key: str, x: f32, y: f32, w: f32, h: f
     }
 }
 
-// A rotating ember well: segmented counter-rotating rings, a breathing core and
-// six orbiting droplets that spiral inward and fade as they fall into it.
 priv fn trash_vortex(mut v: ui.View<UiMsg>, key: str, x: f32, y: f32, size: f32, now: u64, fraction: f32, p: Palette) {
     let cx = size * 0.5
     let cy = size * 0.5
@@ -207,7 +203,6 @@ priv fn Bloodroot.collector_item(a: Bloodroot, mut v: ui.View<UiMsg>, ix: u64, p
                 box_at(mut v, "done-halo", width - 50.0 + (26.0 - halo) * 0.5, 19.0 + (26.0 - halo) * 0.5, halo, halo, halo_style)
                 glyph(mut v, "done", width - 49.0, 19.0, 26.0, "checkmark.circle", 20.0, p.safe)
             } else if active {
-                // Rising sparks from the active row.
                 for j in 0..6u64 {
                     let period = 640u64 + j * 95u64
                     let life = ((a.now + j * 137u64) % period).to_f32() / period.to_f32()
@@ -220,7 +215,6 @@ priv fn Bloodroot.collector_item(a: Bloodroot, mut v: ui.View<UiMsg>, ix: u64, p
                     let st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(ink, alpha)), radius: dot * 0.5 })
                     box_at(mut v, "spark-${j}", ex, ey, dot, dot, st)
                 }
-                // Pulsing ember at the row's right edge.
                 let dot = 10.0 + 4.0 * pulse
                 let st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xff596e, 0.22 + 0.16 * pulse)), radius: dot * 0.5 })
                 box_at(mut v, "pulse", width - 62.0 - dot * 0.5 + 13.0, 30.0 - dot * 0.5, dot, dot, st)
