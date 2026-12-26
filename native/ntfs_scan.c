@@ -331,7 +331,6 @@ int32_t bloodroot_ntfs_scan_tree(uint64_t writer, const uint16_t* root, size_t r
     s.dir_nodes = 1u;
     s.dir_parent[0] = UINT32_MAX;
     s.node_sizes[0] = 0u;
-    // Create directories parent-before-child.
     for (size_t i = 0u; i < dir_count; i++) {
         uint32_t ix = ensure_dir_node(&s, i);
         if (ix >= BROOT_SKIP_NODE && s.dirs[i].node_ix != BROOT_SKIP_NODE) { goto cleanup; }
