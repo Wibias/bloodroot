@@ -12,6 +12,7 @@ Bloodroot is a native Windows disk-space explorer written in [Blood](https://git
 - [Quick start](#quick-start)
 - [Workspaces](#workspaces)
 - [Views and map projections](#views-and-map-projections)
+- [Explore scans: MFT and parallel Walk](#explore-scans-mft-and-parallel-walk)
 - [Dashboard](#dashboard)
 - [Cleanup workflow](#cleanup-workflow)
 - [Bloodroot Index](#bloodroot-index)
@@ -30,6 +31,7 @@ Bloodroot is a native Windows disk-space explorer written in [Blood](https://git
 | Built with | Blood 0.0.23, native DirectComposition/D3D12 UI |
 | Install | Per-user Setup EXE or portable `bloodroot.exe` (single file, Index included) |
 | Search | Built-in Bloodroot Index: MFT + USN with elevation, or walk snapshots without |
+| Explore scan | Direct read-only MFT on elevated NTFS drive roots; parallel Walk fallback elsewhere |
 | Cleanup | Findings and Collector, confirmed moves to the Windows Recycle Bin with an animated deletion view |
 | Explorer | Optional per-user context menu and opt-in folder-size column hook |
 | Footprint | About 30 MB active private working set for an empty window on the WARP default |
@@ -88,6 +90,56 @@ The top bar holds history back/forward, breadcrumbs, **Scan details**, **Rescan*
 </details>
 
 Screenshots use a synthetic demo folder, not personal files.
+
+## Explore scans: MFT and parallel Walk
+
+Every **Scan**, **Rescan**, **Open folder…**, `PATH` argument or `scan` command builds one disk-backed snapshot. Reopening the app, switching workspaces or changing projections reuses that snapshot without touching the disk again. Which reader fills it depends on the root and the process:
+
+| Root and process | Reader | Notes |
+| --- | --- | --- |
+| Drive root (`C:`, `C:/`, `D:\`, …) on NTFS in an elevated Bloodroot process | Direct MFT scan | Two read-only passes over `$MFT`; no Win32 directory walk |
+| Subfolder, non-NTFS volume, standard-user process or MFT open failure | Parallel Walk fallback | Prefetches sibling child-directory listings; same tree writer and snapshot |
+| MFT failure after directory nodes were already written | Scan aborts | The partial tree is discarded instead of mixing MFT and Walk data |
+
+Bloodroot never requests elevation for a scan on its own. A normal scan from a standard-user process always uses the parallel Walk fallback; the direct MFT reader only runs when Bloodroot itself is already elevated.
+
+### Direct MFT scan
+
+- **Read-only volume access.** The scanner opens `\\.\<Drive>:` with `GENERIC_READ`, asks NTFS for the `$MFT` data runs and reads 1 MiB windows straight from that stream. Nothing is written to the scanned volume; the snapshot lives under `%LOCALAPPDATA%\Bloodroot` (or in a temporary file for CLI scans).
+- **Two passes.** Pass one collects in-use directory records, sorts them by record number and creates directory nodes parent-before-child. Pass two streams file records into their parent directory nodes, emitting one counted primary name and zero-byte names for extra hard links, then aggregates directory sizes and item counts bottom-up. Children are sorted by size before the writer finishes each directory.
+- **Scope.** Only a drive root is eligible (`mft_root_candidate` accepts `C:`, `C:/`, `D:\` and so on). Subfolders always use the Walk path even when elevated. NTFS metadata records, orphans and directory records outside the root are skipped; hard links are counted once and totals are logical file sizes, not cluster allocation.
+- **Failure handling.** If the MFT cannot be opened or read before any tree nodes were created, the scan transparently falls back to Walk. A failure after nodes were written discards the snapshot instead of combining two different tree sources.
+- **Verification.** The synthetic MFT harness covers nested directories, hard links, orphan filtering, child ordering and totals; the scanner also has a unit test for drive-root detection. A live elevated MFT read needs a UAC-confirmed console, so it is a manual smoke check and is not exercised by CI or by the non-elevated Walk benchmark below.
+
+### Parallel Walk fallback
+
+The Walk reader keeps one tree writer, the live-progress mutex and the hard-link seen set on the scanner thread, so saved snapshots and progress stay deterministic. When a directory has more than one child folder, sibling listings are prefetched through `std.tasks.par_map`; unreadable folders still produce the same error records and the other branches continue.
+
+Measured on `C:\Program Files` (350,337 files, 35,718 folders, 91,411,135,514 bytes, 8 unreadable folders): sequential warm Walk took 3.08–3.59 s, parallel prefetch took 2.26–2.73 s in an earlier comparison, with identical results. The 0.11.1 release build measured 2.07–2.22 s on the same folder in the comparison below.
+
+### Measured comparison with WizTree
+
+Local warm benchmark on one Windows machine (2026-12-26), three measured runs after one warm-up each, process wall time from start to exit with RSS/peak working set sampled every 5 ms. Both tools scanned `C:\Program Files` without elevation:
+
+| Tool | Mode | Median wall time | Peak working set | Reported result |
+| --- | --- | --- | --- | --- |
+| Bloodroot 0.11.1 | `scan "C:\Program Files" --json --depth 1 --top 5` (parallel Walk) | 2.09 s (2.07–2.22 s) | 43.4 MB | 350,337 files, 35,718 folders, 91,411,135,514 bytes, 8 unreadable folders |
+| WizTree 4.35 | non-admin CLI export `/admin=0 /exportfolders=1 /exportfiles=0` | 1.76 s (1.71–1.84 s) | 214.3 MB | 350,357 files, 35,732 folders, 92,246,300,567 bytes |
+
+This is a Walk-vs-API folder comparison, not an MFT-vs-MFT whole-drive race: WizTree's optional MFT folder scan is off by default and its non-admin folder export uses the Windows API path, while Bloodroot's MFT reader only activates for an elevated drive-root scan. Counts differ slightly because the tools treat inaccessible folders, reparse points and protected content differently. In this run WizTree finished about 0.33 s sooner while Bloodroot used roughly one fifth of the peak memory.
+
+<details>
+<summary>How WizTree gets its speed and remaining headroom for Bloodroot</summary>
+
+WizTree's headline speed comes from reading the NTFS `$MFT` directly instead of calling directory enumeration APIs for every folder. Its 4.34 changelog notes faster MFT scanning and decoding; since 4.20 a folder scan can optionally use MFT as well, but that option is off by default. Bloodroot's Explore MFT reader follows the same raw-MFT principle for whole drives.
+
+Current Bloodroot implementation choices leave measurable headroom:
+
+- **One pass instead of two.** The scanner currently reads and parses the whole MFT twice and copies every record into a heap buffer for update-sequence fixup, even when a pass only needs directories or files. Collecting files by parent record during a single pass, using a stack buffer for fixup, skipping unused records before parsing and converting each name once would cut parser work roughly in half.
+- **Parallel parsing.** Raw MFT reads are sequential 1 MiB windows on one thread. Parsing independent record batches in parallel and merging into one ordered tree writer could use more cores, at the cost of more complex aggregation.
+- **Not a simpler replacement:** `FSCTL_ENUM_USN_DATA` enumerates names with smaller records, but it carries no file sizes. It can help name-only Index search, yet Explore needs the MFT record data for byte-accurate sizes.
+
+</details>
 
 ## Dashboard
 
@@ -152,7 +204,7 @@ Index format v3 stores modification dates; v2 files still load with unknown date
 - **Bounded parsing.** Every NTFS record, attribute, data run and USN entry is length-checked. Malformed data fails the call; the directory lister remains the fallback.
 - **Updates and heartbeat.** `update` and the service read the USN journal from the stored position and refresh changed records from the MFT. A stale journal or transient read error triggers an automatic MFT rebuild. The name arena compacts after updates. `watch` repeats on an interval; only access-denied or walk-built indexes stop it.
 - **Cycle guard.** Parent references resolve paths with a 256-step cycle guard.
-- **Sources and tests.** Index sources live in namespace `bloodroot_index` under `src/index_*.blood` with native helpers in `native/`. The test suite (65 tests) covers synthetic MFT parsing, walk indexing, update merge, name compaction, top-level totals, query language, service JSON, saved-filter parsing, duplicate detection, scanner, snapshots, 3D projection and UI helpers.
+- **Sources and tests.** Index sources live in namespace `bloodroot_index` under `src/index_*.blood` with native helpers in `native/`. The test suite (69 tests) covers synthetic MFT parsing, walk indexing, update merge, name compaction, top-level totals, query language, service JSON, saved-filter parsing, duplicate detection, scanner, snapshots, 3D projection and UI helpers. Added coverage includes MFT drive-root detection, native classifier equivalence with the compressed model and Index exclusion boundary matching.
 
 </details>
 
@@ -160,10 +212,11 @@ Index format v3 stores modification dates; v2 files still load with unknown date
 
 Everything on **Settings** (gear icon) is **off by default**, reversible and per-user. Explorer opt-ins write only HKCU and `%LOCALAPPDATA%\Bloodroot`; Bloodroot Index asks once for elevation when you turn it on because its logon task runs with highest privileges.
 
+Explore scanning has no toggle: the drive-root MFT reader and Walk fallback are selected automatically as described under [Explore scans](#explore-scans-mft-and-parallel-walk).
+
 | Setting | What it does | How it is removed |
 | --- | --- | --- |
 | **Explorer context menu** | Adds **Open in Bloodroot** for folders, drives and folder backgrounds. The command points at the current `bloodroot.exe` with its embedded icon. | Turn off in Settings or uninstall; removes only those exact HKCU keys. |
-| **Explore MFT scan** | A drive-root scan (`C:`, `D:`, …) on NTFS in an elevated Bloodroot process reads the MFT directly and builds the same disk-backed tree in two passes. The Walk fallback for subfolders, non-NTFS volumes, standard-user sessions and MFT open failures prefetches sibling directory listings in parallel while the tree writer and live progress stay on the scanner thread. | Read-only; no elevation is requested automatically. |
 | **Explorer folder sizes** | Opt-in Windows 11 x64 hook that fills Explorer's native **Size** column for folders. Embeds a hook DLL (built with vendored MinHook, BSD-2-Clause) in `bloodroot.exe`, downloads the matching Microsoft public PDB once per Windows build from `msdl.microsoft.com`, validates the loaded `windows.storage.dll` before detouring, and calculates sizes asynchronously on a bounded low-priority worker. The first enable can take a few seconds while symbols download; later toggles reuse a matching cached hook config and are fast. | Turn off stops the watcher and disables detours; uninstaller also cleans `ExplorerColumn` and cached symbols. |
 | **Bloodroot Index** | Turns on the built-in background index service: one index per local drive, MFT + USN updates when elevated, read-only walk snapshots otherwise. Off means no background process, no logon task and no automatic start from Index search. | Turn off in Settings; stops the service and removes the `BloodrootIndex` logon task. CLI equivalents: `bloodroot index service install`, `uninstall`, `start` and `stop`. |
 
@@ -261,14 +314,14 @@ python scripts/postbuild.py dist/bloodroot.exe
 .\dist\bloodroot.exe "$env:USERPROFILE"
 ```
 
-`scripts/build-explorer-hook.ps1` compiles the opt-in hook DLL and vendored MinHook into `dist\BloodrootExplorerHook.dll`. `scripts/postbuild.py` converts the PE to a Windows GUI subsystem (CLI output reattaches to a parent terminal), embeds `packaging/AppIcon.ico` as the executable/window icon, and embeds the hook DLL as an RCDATA resource. `python scripts/postbuild.py --check dist/bloodroot.exe` fails unless the GUI subsystem, icon group and hook payload are all present; `scripts/build-installer.ps1` runs that check before packaging. Run `python scripts/make-icon.py packaging` after icon changes; `node scripts/sync-version.mjs` syncs version constants; `python scripts/embed-model.py` repacks `src/classify_model.blood` into the compressed native weights after retraining (CI runs `--check`). Release builds use `--release --opt z --lto full`; a postbuilt 0.11.1 portable EXE is about 2.9 MB.
+`scripts/build-explorer-hook.ps1` compiles the opt-in hook DLL and vendored MinHook into `dist\BloodrootExplorerHook.dll`. `scripts/postbuild.py` converts the PE to a Windows GUI subsystem (CLI output reattaches to a parent terminal), embeds `packaging/AppIcon.ico` as the executable/window icon, and embeds the hook DLL as an RCDATA resource. `python scripts/postbuild.py --check dist/bloodroot.exe` fails unless the GUI subsystem, icon group and hook payload are all present; `scripts/build-installer.ps1` runs that check before packaging. Run `python scripts/make-icon.py packaging` after icon changes; `node scripts/sync-version.mjs <version>` updates the version in `package.json`, `package.blood`, `src/version.blood` and `src/index_ipc_proto.blood`, and `--check` verifies they agree; `python scripts/embed-model.py` repacks `src/classify_model.blood` into the compressed native weights after retraining (CI runs `--check`). Release builds use `--release --opt z --lto full`; a postbuilt 0.11.1 portable EXE is about 2.9 MB.
 
 <details>
 <summary>Icon source, installer and CI</summary>
 
 - **App icon.** `scripts/make-icon.py` draws a crimson blood drop over one connected five-way root system on a deep oxblood rounded tile. The trunk, taproot and primaries share one filled silhouette; the secondaries fork directly off the primaries. It exports `AppIcon.png` and every ICO size from 16 to 256 px. The sidebar brand in `src/view_sidebar.blood` mirrors the mark with vector primitives and a filled root flare.
 - **Installer.** Inno Setup 6.7.3 builds `Bloodroot-Setup-<version>.exe`: per-user install under `%LOCALAPPDATA%\Programs\Bloodroot`, optional Start Menu and desktop shortcuts, uninstaller registered in Windows Settings/Apps, optional launch after setup. The uninstaller runs `bloodroot explorer-column disable`, removes the autostart entry if present, and cleans the opt-in's `ExplorerColumn` directory and cached `Windows.Storage.pdb`.
-- **Release automation.** GitHub Actions builds the hook DLL, `dist/bloodroot.exe` and the Setup EXE, uploads both raw (unarchived) artifacts, and when the version in `package.blood` changes on `main`, creates the matching `v<version>` tag and GitHub Release with the raw `bloodroot.exe` and Setup executable attached. CodeQL analysis and Dependabot updates run alongside CI.
+- **Version and release automation.** The current release line is **0.11.1**. `node scripts/sync-version.mjs 0.11.1` keeps the version constants in sync and `node scripts/sync-version.mjs --check` is part of the release build. Merging a version bump to `main` runs `.github/workflows/release.yml`, which builds the hook DLL, `dist/bloodroot.exe` and the Setup EXE, uploads both raw (unarchived) artifacts, and creates the matching `v<version>` tag and GitHub Release with the raw `bloodroot.exe` and Setup executable attached. Pushing a matching `v<version>` tag runs the same checks; a tag that does not match `package.blood` fails the build. CodeQL analysis and Dependabot updates run alongside CI.
 
 </details>
 
@@ -282,6 +335,7 @@ python scripts/postbuild.py dist/bloodroot.exe
 - **No console windows.** Bloodroot is a GUI-subsystem executable and runs its helpers hidden: the PowerShell-backed folder picker and Recycle Bin actions, Index task setup (`schtasks`) and Index maintenance children never open a visible console or PowerShell window.
 - **Background file-watch events** do not rewrite the live tree on Windows. Use **Rescan** or restart to pick up external changes.
 - **Index limits.** The MFT/USN path needs NTFS and elevation. Starting `serve` by hand unelevated skips pending drives until Rebuild unless `--all` was passed. Walk-built indexes are manual snapshots.
+- **Explore scan limits.** The direct MFT reader is restricted to drive roots on NTFS in an already elevated process and never triggers UAC by itself; standard-user scans and subfolders use the parallel Walk fallback. CI covers the synthetic MFT parser and scan harness plus the Walk path, while a live elevated MFT read remains a manual smoke check. Sizes are logical file sizes and hard links count once.
 - **Not merged or not included.** Leech's animated layered path cutaway and age/category range filter are not merged; Blocks 3D is Bloodroot's own overview. Replacing Explorer's search box is not included. macOS packaging, APFS tests and AppKit code are not part of this repository.
 - **Restored scans and dates.** Files and folders carry last-write time from the same directory listing; Outline and details show `Modified …`, and older saved scans without timestamps show "not recorded" until rescanned.
 

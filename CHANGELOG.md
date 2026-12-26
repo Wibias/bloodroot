@@ -58,6 +58,12 @@
   totals, removing per-feature Base64 decoding. The Blood source stays
   canonical; `scripts/embed-model.py --check` guards the packed data in CI
   and release.
+- **Scan documentation and comparison.** README now documents the direct MFT
+  Explore scan, its failure/fallback rules, the parallel Walk reader,
+  verification limits, the measured WizTree 4.35 comparison and remaining
+  MFT performance headroom, plus the version/tag release workflow. The
+  outdated test count was corrected to 69 and Explore scanning is no longer
+  listed as a Settings toggle.
 
 ### Verified
 
@@ -77,6 +83,11 @@
 - Warm `scan C:\Program Files --json --depth 0 --top 1` produced identical
   results across both builds: 350,337 files, 35,718 folders, 91,411,135,514
   bytes, 8 errors, in about 2.9 s.
+- Local 0.11.1 Walk comparison on `C:\Program Files` (3 runs after warm-up,
+  5 ms RSS sampling): Bloodroot median 2.09 s and 43.4 MB peak working set;
+  WizTree 4.35 non-admin folder export median 1.76 s and 214.3 MB. This is a
+  folder Walk-vs-API comparison; an elevated drive-root MFT-vs-MFT run was
+  not executed in this session.
 - The Index exclusion parser/normalizer has a boundary test (sibling prefix
   `Private2` is not hidden by `Private`, drive-root exclusions work).
 - Cached `explorer-column prepare` measured 1.10 s before the fast path and
