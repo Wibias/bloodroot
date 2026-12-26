@@ -95,6 +95,13 @@ pub struct Bloodroot {
     index_refresh_at: u64 = 0
     index_start_requested: bool = false
     index_rebuild_requested: bool = false
+    dash_ix: Vec<u64> = []
+    dash_names: Vec<str> = []
+    dash_sizes: Vec<u64> = []
+    dash_dir_total: u64 = 0
+    dash_files: u64 = 0
+    dash_bytes: u64 = 0
+    dash_revision: u64 = 0
 }
 
 pub fn Bloodroot.results(a: Bloodroot) -> bool {
@@ -137,7 +144,9 @@ pub fn Bloodroot.begin(mut a: Bloodroot, path: str) needs { Platform, WinDiskSys
     if path.is_empty() {
         a.session.stop()
         a.disks = volumes()
+        a.nav.page = .Dashboard
     } else {
+        if a.disks.is_empty() { a.disks = volumes() }
         a.session.start(path)
         if a.session.root.is_empty() && a.disks.is_empty() { a.disks = volumes() }
     }
@@ -267,6 +276,42 @@ pub fn Bloodroot.snapshots(mut a: Bloodroot) needs { Platform, WinListSys } {
     a.snapshot_summary = "${std.text.join(labels, ", ")} · oldest $date"
 }
 
+// Dashboard cards read cached figures so drawing stays native-call free.
+pub fn Bloodroot.refresh_dashboard(mut a: Bloodroot) needs { WinListSys } {
+    if !a.results() {
+        a.dash_ix.clear()
+        a.dash_names.clear()
+        a.dash_sizes.clear()
+        a.dash_dir_total = 0u64
+        a.dash_files = 0u64
+        a.dash_bytes = 0u64
+        a.dash_revision = 0u64
+        return
+    }
+    let s = a.session
+    if a.dash_revision == s.revision { return }
+    a.dash_revision = s.revision
+    a.dash_files = s.tree.items(0)
+    a.dash_bytes = s.tree.size(0)
+    let dirs: Vec<u64> = []
+    for ix in s.tree.children(0) {
+        let name = s.tree.name(ix)
+        if s.tree.kind(ix) == .Dir && !is_remainder(name) { dirs.push(ix) }
+    }
+    dirs.sort_by { x, y => s.tree.size(y).cmp(s.tree.size(x)) }
+    a.dash_dir_total = dirs.len()
+    a.dash_ix.clear()
+    a.dash_names.clear()
+    a.dash_sizes.clear()
+    let shown = std.num.min(5u64, dirs.len())
+    for k in 0..shown {
+        let ix = dirs[k]
+        a.dash_ix.push(ix)
+        a.dash_names.push(s.tree.name(ix))
+        a.dash_sizes.push(s.tree.size(ix))
+    }
+}
+
 pub fn Bloodroot.tick(mut a: Bloodroot, worker: Worker, client: IndexClient, sh: ui.Window) -> bool needs { UiServices, WinDiskSys, WinListSys } {
     let before = a.now
     a.now = now_ms()
@@ -355,6 +400,7 @@ pub fn Bloodroot.tick(mut a: Bloodroot, worker: Worker, client: IndexClient, sh:
     if a.nav.panel == .Search && a.results() && a.nav.search.advance(a.session) { changed = true }
     a.prepare_view()
     a.refresh_workspace()
+    a.refresh_dashboard()
     if !a.session.root.is_empty() && a.nav.page == .Explore {
         if a.results() && a.nav.layout == .Outline {
             let d = a.preview_diameter()

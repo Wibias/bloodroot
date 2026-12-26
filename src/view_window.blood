@@ -86,6 +86,7 @@ priv fn Bloodroot.keys(a: Bloodroot, mut v: ui.View<UiMsg>) {
     v.key(.Char('r'), cmd, .Rescan)
     v.key(.Char('d'), ui.Mods { cmd: true, shift: true }, .Disks)
     v.key(.Char('s'), ui.Mods { cmd: true, ctrl: true }, .ToggleSidebar)
+    v.key(.Char('1'), cmd, .Page(.Dashboard))
     v.key(.Char('2'), cmd, .Layout(.Orbit))
     v.key(.Char('3'), cmd, .Layout(.Outline))
     let chart = ui.Mods { cmd: true, opt: true }
@@ -172,10 +173,11 @@ pub fn Bloodroot.draw_window(a: Bloodroot, mut v: ui.View<UiMsg>) {
                 a.top_bar(mut v, a.content_width())
                 if a.nav.page == .Index { a.index_page(mut v) }
                 else if a.restoring { a.restoring_page(mut v) }
-                else if a.session.root.is_empty() { a.start_page(mut v) }
+                else if a.session.root.is_empty() { a.dashboard(mut v) }
                 else if !a.results() { a.scanning(mut v) }
                 else {
                     match a.nav.page {
+                        .Dashboard => a.dashboard(mut v)
                         .Explore => a.explorer(mut v)
                         .Findings => a.findings_page(mut v)
                         .Collector => a.collector(mut v)

@@ -21,6 +21,13 @@
   A Windows update that changes the module refuses to hook until symbols are
   re-prepared instead of patching unknown code. Public PDB files are downloaded
   from `msdl.microsoft.com` on first enable and after Windows updates.
+- **Dashboard.** A new landing workspace (`Ctrl+1` and the first sidebar item)
+  summarizes the current or saved scan: root, size, file count and scan state;
+  safe reclaimable space and findings count; Collector items and reclaimable
+  estimate; Index service state, indexed drives and file count; the five largest
+  folders with share bars; drive usage for the first volumes; and quick actions
+  for Explore, Rescan, Findings, Collector, Index search and All disks. Before
+  any scan it offers Open folder, Scan Home Folder and per-disk Scan buttons.
 
 ### Changed
 
@@ -30,9 +37,17 @@
   executable icon, shown in the title bar and taskbar, and drawn in the sidebar
   brand. The trunk, taproot and primaries form one seamless silhouette, and the
   two secondary roots fork directly off the primaries instead of meeting as
-  separate strokes. The README now documents the current UI, map projections, Settings
-  opt-ins, Index search, CLI and Explorer integration, with new Orbit/Sunburst,
-  Blocks 3D, Treemap and Settings screenshots (synthetic demo data).
+  separate strokes. The README is reorganized as a scannable overview with a
+  contents list, at-a-glance table, quick start, workspace/projection tables
+  and collapsible reference sections for detailed limits and Explorer notes.
+  Fresh Dashboard, Orbit/Sunburst, Blocks 3D, Treemap and Settings screenshots
+  use synthetic demo data.
+- **Sorted Locations.** The sidebar no longer depends on raw scan order. When
+  scanning a folder outside Home, the scan root is followed by its folders sorted
+  A-Z (case-insensitive). When scanning Home or a drive above it, common folders
+  (Desktop, Documents, Downloads, Music, Pictures, Videos, Projects, Work,
+  Library, Movies) are listed first and sorted, then other non-hidden folders
+  sorted A-Z. Up to six locations are shown.
 
 ### Verified
 
@@ -49,6 +64,9 @@
   from 16 to 256 px, the rebuilt executable embedded the updated icon and hook
   DLL, and the sidebar mark plus the refreshed Orbit, Blocks 3D, Treemap and
   Settings captures were inspected from the current build.
+- Dashboard verification: the saved-scan launch, no-scan start state, Review
+  findings and Explore actions were exercised on the rebuilt window; Locations
+  showed root, Archives, Documents, Downloads, Media, Projects in sorted order.
 
 ## 0.8.0 - 2026-12-26
 
