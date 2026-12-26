@@ -3,6 +3,7 @@
 
 #include <windows.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <stdint.h>
 #include <stdlib.h>
 
@@ -14,6 +15,32 @@ int32_t bloodroot_admin_elevated(void) {
     BOOL ok = GetTokenInformation(token, TokenElevation, &elevation, (DWORD)sizeof(elevation), &len);
     CloseHandle(token);
     return (ok && elevation.TokenIsElevated != 0u) ? 1 : 0;
+}
+
+static wchar_t* bloodroot_wide(const uint16_t* text, size_t len);
+
+// Move one file or folder to the Windows Recycle Bin without spawning a
+// PowerShell process. Returns 0 on success, otherwise a shell error code.
+int32_t bloodroot_recycle_path(const uint16_t* path, size_t path_len) {
+    wchar_t* wpath = bloodroot_wide(path, path_len);
+    if (!wpath) return -1;
+    for (wchar_t* p = wpath; *p; ++p) { if (*p == L'/') *p = L'\\'; }
+    size_t n = 0u;
+    while (wpath[n]) n++;
+    wchar_t* from = (wchar_t*)malloc((n + 2u) * sizeof(wchar_t));
+    if (!from) { free(wpath); return -1; }
+    memcpy(from, wpath, (n + 1u) * sizeof(wchar_t));
+    from[n + 1u] = 0;
+    SHFILEOPSTRUCTW op;
+    memset(&op, 0, sizeof(op));
+    op.wFunc = FO_DELETE;
+    op.pFrom = from;
+    op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT;
+    int rc = SHFileOperationW(&op);
+    int32_t out = (rc == 0 && !op.fAnyOperationsAborted) ? 0 : (rc != 0 ? rc : -2);
+    free(from);
+    free(wpath);
+    return out;
 }
 
 static wchar_t* bloodroot_wide(const uint16_t* text, size_t len) {

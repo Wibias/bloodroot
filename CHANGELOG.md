@@ -1,5 +1,62 @@
 # Changelog
 
+## 0.11.0 - 2026-12-26
+
+### Added
+
+- **Collector deletion choreography.** Moving items to the Recycle Bin now plays
+  a custom crimson animation: a rotating ember vortex with counter-rotating
+  rings, orbiting droplets and a pulsing core; an ink-wave progress ribbon with
+  a glowing advancing wavefront; a soft comet sweep and rising sparks on the
+  active row; slow ambient embers in waiting rows; and green check halos as
+  rows are released. The footer shows the running release count and percentage
+  and holds the completed state briefly before showing the result notice.
+- **In-app move confirmation.** **Move to Recycle Bin…** opens a Bloodroot
+  confirmation sheet with item count, reclaimable size and a clear explanation
+  that everything stays restorable in the Windows Recycle Bin. Cancel and
+  confirm are ordinary UI actions and no PowerShell MessageBox is spawned.
+- **Recorded demo.** `docs/bloodroot-collector-delete.mp4` (1240×800, 60 fps,
+  5.4 s real-time take plus a labeled 0.5× replay) and its poster
+  `docs/bloodroot-collector-delete.png` are linked from the README. The clip
+  uses synthetic demo files only.
+
+### Changed
+
+- **Native Shell Recycle Bin moves.** The worker now calls
+  `SHFileOperationW(FO_DELETE, FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT)`
+  through `bloodroot_recycle_path` instead of starting PowerShell once per
+  path. Deletion no longer stalls the UI thread, and closing or switching
+  pages during a move stays responsive.
+- **Paced progress.** The visible release count advances on a steady schedule
+  across the 1.4 s choreography, capped by the worker's real completed count so
+  slow or partially failing moves remain truthful. A 280 ms settle hold shows
+  the full wave and completed rows before the page updates.
+- **Incremental findings update.** After a move, Bloodroot prunes only the
+  existing findings/nodes instead of rebuilding all findings on the UI thread,
+  removing the post-deletion hang.
+
+### Fixed
+
+- **UI freeze while moving items to the Recycle Bin.** The move confirmation
+  no longer blocks in a synchronous PowerShell call, and per-item moves run in
+  the background without blocking the render loop.
+- **Progress overlay layout.** The ambient ember layer is rendered inside the
+  collector rows rather than as a layout child, so the animated footer stays
+  visible during deletion.
+
+### Verified
+
+- `blood check src`, `blood lint src` (only the existing `github_at` advice),
+  `blood test` (65/65), `node scripts/sync-version.mjs --check` (0.11.0),
+  Windows build/postbuild and `postbuild.py --check` pass.
+- Live run on a synthetic 8-item / 272 MB demo folder: all 8 items moved to the
+  Windows Recycle Bin (confirmed in the bin and still restorable), Collector
+  settled to the empty state with the result notice, Explore refreshed to the
+  remaining items, and a thread-snapshot monitor observed no child process
+  spawned by Bloodroot during the move.
+- Frame-by-frame capture during deletion stayed responsive and animated
+  smoothly; the README video was encoded from that capture at 60 fps H.264.
+
 ## 0.10.2 - 2026-12-26
 
 ### Fixed

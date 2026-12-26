@@ -18,7 +18,7 @@ pub enum UiMsg {
     Review(u64, Option<Safety>, Option<u64>), Filter(Option<Safety>), CollectorScroll(f32),
     Query(str), Choose(u64), SearchStep(bool), Shortcut(u64)
     , IndexQuery(str), IndexReveal(u64), IndexCopy(u64), IndexStart, IndexRebuild,
-    CancelScan, ScanView, Visit(u64), DismissClosePrompt, ConfirmCloseAfterCurrent, ToggleExplorer,
+    CancelScan, ScanView, Visit(u64), DismissClosePrompt, ConfirmCloseAfterCurrent, ConfirmTrash, DismissTrashPrompt, ToggleExplorer,
     IndexSaveFilter, IndexApplyFilter(u64), IndexRemoveFilter(u64), ToggleExplorerColumn, ToggleIndex
 }
 
@@ -40,6 +40,7 @@ pub struct Bloodroot {
     capture: bool = false
     close_prompt: bool = false
     close_confirmed: bool = false
+    trash_confirm: bool = false
     session: Session = Session {}
     chart: Chart = Chart {}
     nav: Explorer = Explorer {}
@@ -133,6 +134,7 @@ pub fn Bloodroot.reset_hover(mut a: Bloodroot) {
 pub fn Bloodroot.begin(mut a: Bloodroot, path: str) needs { Platform, WinDiskSys, WinListSys } {
     if a.session.trashing || a.session.deleting_snapshots { return }
     a.pending_scan = .None
+    a.trash_confirm = false
     a.reset_hover()
     a.scroll = 0.0
     a.nav.reset()
@@ -447,6 +449,7 @@ pub fn Bloodroot.tick(mut a: Bloodroot, worker: Worker, client: IndexClient, sh:
     // and the view cache must contain them before this frame is painted.
     a.prepare_view()
     a.refresh_workspace()
+    if a.session.trashing { changed = true }
     if a.hover != old_hover || a.legend != old_legend || a.tip != old_tip { changed = true }
     changed
 }

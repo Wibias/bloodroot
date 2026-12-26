@@ -107,6 +107,7 @@ pub shareable extern service WinIpcSys {
     fn spawn_hidden(exe: [u16], params: [u16]) -> i32 = "bloodroot_ipc_spawn_hidden";
     fn run_hidden(exe: [u16], params: [u16]) -> i32 = "bloodroot_ipc_run_hidden";
     fn run_hidden_out(exe: [u16], params: [u16], mut out: [u8]) -> i32 = "bloodroot_ipc_run_hidden_out";
+    fn recycle(path: [u16]) -> i32 = "bloodroot_recycle_path";
     fn exe_path(mut out: [u8]) -> i32 = "bloodroot_ipc_exe_path";
 }
 
@@ -162,6 +163,12 @@ pub fn ipc_run_hidden_out(exe: str, params: str, mut out: [u8]) -> i32 needs { W
     let exe_units: [u16] = wide_exe.view_of()
     let param_units: [u16] = wide_params.view_of()
     WinIpcSys.run_hidden_out(exe_units, param_units, mut out)
+}
+
+pub fn ipc_recycle(path: str) -> i32 needs { WinIpcSys } {
+    let wide = std.utf16.utf8_to_utf16(normalize_path(path))
+    let units: [u16] = wide.view_of()
+    WinIpcSys.recycle(units)
 }
 
 pub fn drive_type(path: str) -> i32 needs { WinAdminSys } {

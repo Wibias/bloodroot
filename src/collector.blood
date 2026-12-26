@@ -1,5 +1,41 @@
 namespace bloodroot
 
+// Keep the deletion choreography visible even when the Shell finishes very fast.
+pub const TRASH_ANIM_MS: u64 = 1400u64
+// Hold the completed rows and full progress wave briefly before the page settles.
+priv const TRASH_SETTLE_MS: u64 = 280u64
+
+// Rows are released on a steady schedule across the choreography, capped by
+// the worker's verified count so the UI never claims a move that has not
+// happened yet. A slow Recycle Bin operation therefore stays truthful.
+pub fn Session.trash_shown_done(s: Session, now: u64) -> u64 {
+    let total = s.trash_total
+    if !s.trashing || total == 0u64 || s.trash_started == 0u64 { return 0u64 }
+    let actual = std.num.min(s.trash_done, total)
+    let elapsed = now.saturating_sub(s.trash_started)
+    let pace_ms = TRASH_ANIM_MS.saturating_sub(TRASH_SETTLE_MS)
+    let paced = if elapsed >= pace_ms { total } else { elapsed * total / pace_ms }
+    std.num.min(actual, paced)
+}
+
+test "trash choreography releases rows evenly and never outruns the worker" {
+    let s = Session {}
+    s.trashing = true
+    s.trash_total = 8u64
+    s.trash_started = 1000u64
+    s.trash_done = 2u64
+    assert s.trash_shown_done(1000u64) == 0u64
+    assert s.trash_shown_done(1120u64) == 0u64
+    assert s.trash_shown_done(1280u64) == 2u64
+    assert s.trash_shown_done(1840u64) == 2u64
+    s.trash_done = 8u64
+    assert s.trash_shown_done(1840u64) == 6u64
+    assert s.trash_shown_done(2120u64) == 8u64
+    assert s.trash_shown_done(2600u64) == 8u64
+    s.trashing = false
+    assert s.trash_shown_done(2600u64) == 0u64
+}
+
 pub fn Session.can_collect(s: Session, ix: u64) -> bool needs { WinListSys } {
     if s.scanning || s.trashing || ix == 0 || !s.tree.is_attached(ix) { return false }
     if s.root_in_bundle || s.tree.kind(ix) == .Other || is_inside_bundle(s.tree, ix) { return false }
@@ -180,7 +216,15 @@ pub fn Session.trash_paths(s: Session) -> Option<Vec<str>> needs { Platform, Win
     .Some(paths)
 }
 
-pub fn Session.trash_collector(mut s: Session) needs { Platform, DialogServices, WinListSys } {
+pub fn Session.trash_collector_ready(s: Session) -> bool needs { Platform, WinListSys } {
+    if s.trashing || s.collector.is_empty() || s.admin_reading || s.deleting_snapshots || s.refreshing { return false }
+    for ix in s.collector {
+        if !s.can_collect(ix) || s.trash_path(ix).is_none() { return false }
+    }
+    true
+}
+
+pub fn Session.trash_collector(mut s: Session) needs { Platform, WinListSys } {
     if s.trashing || s.collector.is_empty() || s.admin_reading || s.deleting_snapshots { return }
     if s.refreshing { s.notice = "The folder is changing. Review the selection again."; return }
     for ix in s.collector {
@@ -189,62 +233,83 @@ pub fn Session.trash_collector(mut s: Session) needs { Platform, DialogServices,
             return
         }
     }
-    let what = if s.collector.len() == 1 { "“${s.tree.name(s.collector[0])}”" }
-        else { "${format_count(s.collector.len())} items" }
-    let amount = if s.collector_frees is .Some(n) { format_size(n) }
-        else { "up to ${format_size(s.collected_size())} (still checking shared blocks)" }
-    let detail = "Emptying the Recycle Bin will free $amount. You can restore items from the Recycle Bin before then."
-    if confirm_action("Move $what to the Recycle Bin?", detail, "Move to Recycle Bin") {
-        s.trashing = true
-        s.trash_due = true
-        s.trash_done = 0u64
-        s.trash_total = s.collector.len()
-    }
+    s.trashing = true
+    s.trash_due = true
+    s.trash_done = 0u64
+    s.trash_total = s.collector.len()
+    s.trash_started = 0u64
+    s.trash_pending = false
+    s.trash_error = ""
 }
 
-priv fn trash_remaining(path: str, finder_error: str) -> str needs { Platform, DialogServices } {
-    match still_there(path) {
-        .Ok(false) => ""
-        .Ok(true) => {
-            if !trash_via_manager(path) { return "Windows couldn’t move $path to the Recycle Bin. $finder_error" }
-            match still_there(path) {
-                .Ok(false) => ""
-                .Ok(true) => "Windows reported success, but $path is still present."
-                .Err(error) => error.clone()
+// The full finding scan walks the whole tree; after a move, prune the known
+// findings incrementally on the UI thread instead of freezing for seconds.
+priv fn Session.prune_findings_after_trash(mut s: Session) needs { Platform, WinListSys } {
+    let next: Vec<Finding> = []
+    for f in s.findings {
+        let nodes: Vec<u64> = []
+        let size = 0u64
+        for node in f.nodes {
+            if s.tree.is_attached(node) {
+                nodes.push(node)
+                size += s.tree.size(node)
             }
         }
-        .Err(error) => error.clone()
+        if nodes.is_empty() { continue }
+        let trash = f.fix is .Trash
+        if trash && size < MIN_SIZE && f.safety != .ManageInApp { continue }
+        let path: Option<str> = if f.path.is_some() { .Some(s.tree.path_of(nodes[0])) } else { .None }
+        next.push(Finding {
+            title: f.title.clone(), blurb: f.blurb.clone(), safety: f.safety, size, allocated: size,
+            path, nodes, pending: false, fix: f.fix
+        })
     }
+    next.sort_by { a, b => b.size.cmp(a.size) }
+    s.findings = move next
+    s.labels = Labels.new(s.findings)
 }
 
-pub fn Session.trash_result(mut s: Session, finder_error: str) needs { Platform, DialogServices, WinListSys } {
+pub fn Session.trash_result(mut s: Session, finder_error: str) needs { Platform, WinListSys } {
     let failed: Vec<u64> = []
     let removed: Vec<u64> = []
     let reason = ""
     for ix in s.collector {
-        // A zero exit from the shell helper is not proof that the path moved:
-        // verify every item, including successful-looking ones, before hiding
-        // it from the tree, Findings and Collector.
-        let error = if s.trash_path(ix) is .Some(path) { trash_remaining(path, finder_error) }
-            else { "The folder changed. Rescan before trying again." }
-        if !error.is_empty() {
+        // The worker used the native Shell move. Verify the path on disk,
+        // but never retry a slow move on the UI thread.
+        let gone = if s.trash_path(ix) is .Some(path) {
+            match still_there(path) {
+                .Ok(false) => true,
+                .Ok(true) => false,
+                .Err(_) => false,
+            }
+        } else { false }
+        if !gone {
             failed.push(ix)
-            reason = move error
+            if reason.is_empty() {
+                reason = if !finder_error.is_empty() { finder_error.clone() }
+                    else { "Windows couldn’t move all items to the Recycle Bin." }
+            }
             continue
         }
         if s.tree.is_ancestor_or_self(ix, s.focus) { s.focus = s.tree.parent(ix) ?? 0 }
         removed.push(ix)
     }
-    s.tree.remove_all(removed)
     let moved = removed.len()
+    if moved > 0 {
+        s.tree.remove_all(removed)
+        s.prune_findings_after_trash()
+    }
     s.collector = move failed
     s.trashing = false
     s.trash_done = 0u64
     s.trash_total = 0u64
+    s.trash_started = 0u64
+    s.trash_pending = false
+    s.trash_error = ""
     s.selection_changed()
-    s.rebuild_findings()
     s.revision += 1
     s.notice = if !reason.is_empty() { "Couldn’t move to the Recycle Bin: $reason" }
         else if moved == 1 { "Moved 1 item to the Recycle Bin." }
+        else if moved == 0 { "Nothing was moved." }
         else { "Moved $moved items to the Recycle Bin." }
 }
