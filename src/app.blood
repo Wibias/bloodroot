@@ -18,7 +18,8 @@ pub enum UiMsg {
     Review(u64, Option<Safety>, Option<u64>), Filter(Option<Safety>), CollectorScroll(f32),
     Query(str), Choose(u64), SearchStep(bool), Shortcut(u64)
     , IndexQuery(str), IndexReveal(u64), IndexCopy(u64), IndexStart, IndexRebuild,
-    CancelScan, ScanView, Visit(u64), DismissClosePrompt, ConfirmCloseAfterCurrent, ToggleExplorer
+    CancelScan, ScanView, Visit(u64), DismissClosePrompt, ConfirmCloseAfterCurrent, ToggleExplorer,
+    IndexSaveFilter, IndexApplyFilter(u64), IndexRemoveFilter(u64)
 }
 
 @derive(Copy, Eq)
@@ -67,6 +68,7 @@ pub struct Bloodroot {
     notice_until: u64 = 0
     restoring: bool = false
     explorer_menu: bool = false
+    index_saved: Vec<str> = []
     width: f32 = 1240.0
     height: f32 = 800.0
     messages: Vec<UiMsg> = []

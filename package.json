@@ -1,6 +1,6 @@
 {
   "name": "bloodroot",
-  "version": "0.7.2",
+  "version": "0.8.0",
   "private": true,
   "description": "A native Windows disk-space explorer written in Blood."
 }

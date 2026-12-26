@@ -6,7 +6,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define BROOT_MFT_HEADER 40u
+#define BROOT_MFT_HEADER 48u
 #define BROOT_USN_HEADER 32u
 #define BROOT_MAX_RUNS 4096u
 #define BROOT_MAX_NAME 1024u
@@ -21,6 +21,7 @@ typedef struct {
     uint32_t attrs;
     uint16_t name_len;
     uint16_t pad2;
+    uint64_t modified;  // last-write time as local Unix seconds, 0 when unknown
 } BloodrootMftEntry;
 
 typedef struct {

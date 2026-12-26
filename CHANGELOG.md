@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.8.0 - 2026-12-26
+
+### Added
+
+- **Index dates and age filters.** Index entries now carry the file modification
+  time on both the NTFS MFT and directory-walk paths. Queries accept
+  `modified:2025-01-01` (whole day), `modified:>=2025-01-01`,
+  `modified:<2025-01-01`, and relative `age:>30d` (s/m/h/d/w units). Saved
+  indexes use format v3; existing v2 indexes still load with unknown dates and
+  are rewritten as v3 on the next build/update.
+- **Saved Index searches.** The Index search workspace has a **Save search**
+  button and a row of bookmark chips. Up to six queries are stored per user in
+  `%LOCALAPPDATA%\Bloodroot\index-filters`; click a chip to apply it or its `×`
+  to remove it.
+- **Duplicate finder CLI.** `bloodroot duplicates [PATH] [--min-size N]
+  [--top N] [--json]` groups byte-identical files by size, BLAKE3 fingerprint
+  and full byte comparison, reporting wasted bytes per group. Empty files are
+  skipped.
+- **Full CSV export.** `bloodroot scan PATH --csv [--depth N]` writes one row
+  per folder and file with path, kind, logical size, descendant file count and
+  modification time. CSV fields containing commas, quotes or newlines are
+  escaped per RFC 4180; default depth is the full scanned tree.
+
+### Verified
+
+- `blood check src`, `blood lint src` (only the existing `github_at` advice),
+  `blood test` (63/63), version sync, Windows build/postbuild and the live CLI
+  smoke tests for CSV export, duplicate detection and Index date/age queries
+  pass. The remaining Windows Explorer limitations are documented below: there
+  is no supported per-folder Explorer column hook or Explorer search-box
+  replacement on Windows 11 without shipping a separate shell namespace/search
+  extension.
+
 ## 0.7.2 - 2026-12-26
 
 ### Changed

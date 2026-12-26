@@ -212,6 +212,40 @@ pub fn Bloodroot.action(mut a: Bloodroot, sh: ui.Window, msg: UiMsg) needs { UiS
         }
         .IndexStart => { a.index_start_requested = true; a.index_error = "" }
         .IndexRebuild => { a.index_rebuild_requested = true; a.index_error = "" }
+        .IndexSaveFilter => {
+            let query = a.index_query.trim()
+            if query.is_empty() {
+                a.notice = "Type a query before saving it."
+            } else if a.index_saved.contains(query) {
+                a.notice = "That search is already saved."
+            } else {
+                let next: Vec<str> = [query.clone()]
+                for saved in a.index_saved {
+                    if next.len() < SAVED_FILTER_LIMIT && !next.contains(saved) { next.push(saved.clone()) }
+                }
+                a.index_saved = move next
+                save_saved_filters(a.index_saved)
+                a.notice = "Saved search."
+            }
+        }
+        .IndexApplyFilter(i) => {
+            if i < a.index_saved.len() {
+                a.index_query = a.index_saved[i].clone()
+                a.index_dirty = true
+                a.index_query_at = a.now
+            }
+        }
+        .IndexRemoveFilter(i) => {
+            if i < a.index_saved.len() {
+                let next: Vec<str> = []
+                for j in 0..a.index_saved.len() {
+                    if j != i { next.push(a.index_saved[j].clone()) }
+                }
+                a.index_saved = move next
+                save_saved_filters(a.index_saved)
+                a.notice = "Removed saved search."
+            }
+        }
         .ToggleExplorer => {
             let next = !a.explorer_menu
             if set_explorer_menu(next) {

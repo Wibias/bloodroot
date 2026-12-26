@@ -8,6 +8,21 @@
 #include <stdlib.h>
 #include <string.h>
 
+static uint64_t ntfs_local_unix_time(uint64_t filetime) {
+    if (filetime == 0u) return 0u;
+    FILETIME utc;
+    utc.dwLowDateTime = (DWORD)(filetime & 0xFFFFFFFFu);
+    utc.dwHighDateTime = (DWORD)(filetime >> 32u);
+    FILETIME local;
+    if (!FileTimeToLocalFileTime(&utc, &local)) return 0u;
+    ULARGE_INTEGER ticks;
+    ticks.LowPart = local.dwLowDateTime;
+    ticks.HighPart = local.dwHighDateTime;
+    const uint64_t epoch = 116444736000000000ULL;
+    if (ticks.QuadPart <= epoch) return 0u;
+    return (uint64_t)((ticks.QuadPart - epoch) / 10000000ULL);
+}
+
 static int64_t rdi(const uint8_t* p, unsigned bytes) {
     uint64_t v = 0;
     for (unsigned i = 0; i < bytes; i++) v |= (uint64_t)p[i] << (8u * i);
@@ -148,6 +163,7 @@ int64_t bloodroot_ntfs_parse_record(const uint8_t* raw, size_t raw_len, uint32_t
     uint64_t parents[64];
     uint64_t fnsizes[64];
     uint32_t fattrs[64];
+    uint64_t fnmodified[64];
     int nnames = 0;
     size_t off = first;
     while (off + 4u <= used) {
@@ -169,6 +185,7 @@ int64_t bloodroot_ntfs_parse_record(const uint8_t* raw, size_t raw_len, uint32_t
                     parents[nnames] = ntfs_rd64(v);
                     fnsizes[nnames] = ntfs_rd64(v + 0x30);
                     fattrs[nnames] = ntfs_rd32(v + 0x38);
+                    fnmodified[nnames] = ntfs_local_unix_time(ntfs_rd64(v + 0x10));
                     nnames++;
                 }
             }
@@ -183,6 +200,7 @@ int64_t bloodroot_ntfs_parse_record(const uint8_t* raw, size_t raw_len, uint32_t
             uint8_t tn = ns[0]; ns[0] = ns[i]; ns[i] = tn;
             uint64_t t64 = parents[0]; parents[0] = parents[i]; parents[i] = t64;
             t64 = fnsizes[0]; fnsizes[0] = fnsizes[i]; fnsizes[i] = t64;
+            t64 = fnmodified[0]; fnmodified[0] = fnmodified[i]; fnmodified[i] = t64;
             uint32_t t32 = fattrs[0]; fattrs[0] = fattrs[i]; fattrs[i] = t32;
         }
     }
@@ -222,6 +240,7 @@ int64_t bloodroot_ntfs_parse_record(const uint8_t* raw, size_t raw_len, uint32_t
         hdr.size = is_dir ? 0u : (data_found ? data_size : fnsizes[i]);
         hdr.attrs = fattrs[i];
         hdr.name_len = (uint16_t)n;
+        hdr.modified = fnmodified[i];
         memcpy(out + written, &hdr, BROOT_MFT_HEADER);
         memcpy(out + written + BROOT_MFT_HEADER, utf8, (size_t)n);
         written += (int64_t)(BROOT_MFT_HEADER + (size_t)n);

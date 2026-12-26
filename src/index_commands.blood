@@ -83,7 +83,7 @@ pub fn cmd_build(o: IndexArgs) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Cl
     code
 }
 
-pub fn cmd_search(o: IndexArgs) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, WinIpcSys } {
+pub fn cmd_search(o: IndexArgs) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, WinIpcSys } {
     if o.query.trim().is_empty() {
         std.sys.Stdio.eprintln("bloodroot index: search needs a query")
         return 2u8
@@ -119,6 +119,7 @@ pub fn cmd_search(o: IndexArgs) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
             out.push(std.json.encode(h.path))
             out.push(",\"size_bytes\":${h.size},\"kind\":\"${if h.is_dir { "folder" } else { "file" }}\",\"drive\":")
             out.push(std.json.encode(h.drive))
+            out.push(",\"modified_unix\":${h.modified}")
             out.push("}")
         }
         out.push("]\n")
@@ -126,7 +127,9 @@ pub fn cmd_search(o: IndexArgs) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
         for h in hits {
             out.push(h.path)
             if h.is_dir { out.push("/") }
-            out.push("   ${format_size(h.size)}\n")
+            out.push("   ${format_size(h.size)}")
+            if h.modified != 0u64 { out.push("   ${bloodroot.format_modified(h.modified)}") }
+            out.push("\n")
         }
         if hits.is_empty() { out.push("no matches\n") }
         if outcome.limited { out.push("showing the first ${hits.len()} matches; narrow the query for more\n") }

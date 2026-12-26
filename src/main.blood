@@ -17,6 +17,11 @@ priv fn dispatch(args: Vec<str>) -> u8 needs { UiServices, AdminServices, WinLis
     if is_index_command(first) { return bloodroot_index.index_cli(args) }
     match first {
         "scan" | "findings" | "worktrees" | "--help" | "-h" | "help" => return cli(args)
+        "duplicates" => {
+            let rest: Vec<str> = []
+            for i in 1..args.len() { rest.push(args[i].clone()) }
+            return cmd_duplicates(rest)
+        }
         "--version" => {
             std.sys.Stdio.write_out("bloodroot ${BLOODROOT_VERSION}\n") ?? return 1
             return 0

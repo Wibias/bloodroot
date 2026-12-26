@@ -1,0 +1,28 @@
+namespace bloodroot
+
+priv fn csv_field(text: str) -> str {
+    if text.contains(",") || text.contains("\"") || text.contains("\n") || text.contains("\r") {
+        return "\"${text.replace("\"", "\"\"")}\""
+    }
+    text.clone()
+}
+
+/// Full-tree CSV export for `bloodroot scan PATH --csv`. Columns match the
+/// WizTree-style spreadsheet use: one row per folder or file, logical bytes,
+/// descendant file count and the recorded modification time.
+pub fn scan_csv(tree: Tree) -> str needs { WinListSys } {
+    let out = "path,kind,size_bytes,files,modified_unix,modified\n"
+    let root = tree.root_path
+    let root_mod = tree.meta(0).modified
+    out.push("${csv_field(root)},folder,${tree.size(0)},${tree.items(0)},${root_mod},${if root_mod == 0u64 { "" } else { format_modified(root_mod) }}\n")
+    let stack: Vec<u64> = []
+    for child in tree.children(0) { stack.push(child) }
+    while (try stack.pop()).ok() is .Some(ix) {
+        let path = tree.path_of(ix)
+        let kind = match tree.kind(ix) { .Dir => "folder", .File => "file", .Other => "slice" }
+        let modified = tree.meta(ix).modified
+        out.push("${csv_field(path)},${kind},${tree.size(ix)},${tree.items(ix)},${modified},${if modified == 0u64 { "" } else { format_modified(modified) }}\n")
+        for child in tree.children(ix) { stack.push(child) }
+    }
+    out
+}

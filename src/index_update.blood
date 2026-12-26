@@ -71,7 +71,7 @@ pub fn compact_names(mut idx: NtfsIndex) {
         arena.push_bytes(old[start..start + e.name_len.to_u64()])
         let updated = IndexEntry {
             file_ref: e.file_ref, parent_ref: e.parent_ref, size: e.size, attrs: e.attrs,
-            name_off: off, name_len: e.name_len, kind: e.kind, link: e.link,
+            name_off: off, name_len: e.name_len, kind: e.kind, link: e.link, modified: e.modified,
         }
         entries.push(updated)
     }
@@ -127,6 +127,7 @@ pub fn update_index(mut idx: NtfsIndex) -> Result<u64, u32> needs { NtfsSys } {
                         attrs: std.bytes.load_u32_le(rbuf, rat + 32u64),
                         name_off, name_len: rname_len.to_u16(),
                         kind: rbuf[rat + 4u64], link: rbuf[rat + 5u64],
+                        modified: std.bytes.load_u64_le(rbuf, rat + 40u64),
                     })
                     rat += INDEX_MFT_HEADER + rname_len
                 }

@@ -23,6 +23,7 @@ pub fn mark_first_run_done() needs { Platform, std.sys.Env } {
 }
 
 pub fn Bloodroot.load_preferences(mut a: Bloodroot) needs { Platform, std.sys.Env } {
+    a.index_saved = load_saved_filters()
     if a.capture { return }
     let dir = state_dir() ?? return
     let prefs = std.sys.Fs.read_text(join_rel(dir, "appearance")) ?? return

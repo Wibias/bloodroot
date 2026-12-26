@@ -1,0 +1,44 @@
+namespace bloodroot
+
+pub const SAVED_FILTER_LIMIT: u64 = 6u64
+
+pub fn parse_saved_filters(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.split("\n") {
+        let clean = line.trim()
+        if clean.is_empty() || out.contains(clean) || out.len() >= SAVED_FILTER_LIMIT { continue }
+        out.push(clean.clone())
+    }
+    out
+}
+
+pub fn serialize_saved_filters(filters: Vec<str>) -> str {
+    let out = ""
+    for f in filters {
+        let clean = f.trim().replace("\r", " ").replace("\n", " ")
+        if clean.is_empty() || out.contains(clean) { continue }
+        if !out.is_empty() { out.push("\n") }
+        out.push(clean)
+    }
+    out
+}
+
+pub fn load_saved_filters() -> Vec<str> needs { Platform, std.sys.Env } {
+    let dir = state_dir() ?? return []
+    let text = std.sys.Fs.read_text(join_rel(dir, "index-filters")) ?? return []
+    parse_saved_filters(text)
+}
+
+pub fn save_saved_filters(filters: Vec<str>) needs { Platform, std.sys.Env } {
+    let dir = state_dir() ?? return
+    std.sys.Fs.make_dir_all(dir) ?? return
+    std.sys.write_text(join_rel(dir, "index-filters"), serialize_saved_filters(filters)) ?? return
+}
+
+test "saved filters ignore blanks and duplicates" {
+    let parsed = parse_saved_filters(" ext:rs \n\n ext:rs \nsize:>1gb\n")
+    assert parsed.len() == 2u64
+    assert parsed[0] == "ext:rs" && parsed[1] == "size:>1gb"
+    assert serialize_saved_filters(parsed) == "ext:rs\nsize:>1gb"
+    assert serialize_saved_filters(["a\nb", " a\nb "]) == "a b"
+}

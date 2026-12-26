@@ -16,6 +16,7 @@ pub struct ServiceHit {
     pub size: u64
     pub dir: bool
     pub drive: str
+    pub modified: u64
 }
 
 @derive(std.Json)
@@ -57,4 +58,4 @@ priv fn empty_response(ok: bool, error: str, elevated: bool) -> ServiceResponse 
     }
 }
 
-pub const SERVICE_VERSION: str = "0.7.2"
+pub const SERVICE_VERSION: str = "0.8.0"

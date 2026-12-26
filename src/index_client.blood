@@ -22,6 +22,7 @@ pub struct IndexHit {
     pub size: u64
     pub dir: bool
     pub drive: str
+    pub modified: u64
 }
 
 @derive(std.Json)

@@ -11,6 +11,7 @@ pub struct SearchMeta {
     pub size: u64,
     pub is_dir: bool,
     pub drive: str,
+    pub modified: u64 = 0u64,
 }
 
 priv const QN_LEAF: u8 = 1u8
@@ -25,6 +26,8 @@ priv const QF_TYPE: u8 = 3u8
 priv const QF_DRIVE: u8 = 4u8
 priv const QF_SIZE: u8 = 5u8
 priv const QF_CONTENT: u8 = 6u8
+priv const QF_MTIME: u8 = 7u8
+priv const QF_AGE: u8 = 8u8
 
 priv const QM_PLAIN: u8 = 0u8
 priv const QM_GLOB: u8 = 1u8
@@ -32,6 +35,8 @@ priv const QM_REGEX: u8 = 2u8
 priv const QM_TYPE: u8 = 3u8
 priv const QM_DRIVE: u8 = 4u8
 priv const QM_SIZE: u8 = 5u8
+priv const QM_DATE: u8 = 6u8
+priv const QM_AGE: u8 = 7u8
 
 priv const QOP_EQ: u8 = 0u8
 priv const QOP_GT: u8 = 1u8
@@ -155,6 +160,7 @@ pub struct Query {
     root: u64 = 0u64,
     has_path: bool = false,
     has_content: bool = false,
+    now: u64 = 0u64,
 }
 
 // ----- shared byte helpers -----
@@ -941,6 +947,8 @@ priv fn q_field_prefix(p: QParser) -> i32 {
     else if name == "drive" { 4i32 }
     else if name == "size" { 5i32 }
     else if name == "content" { 6i32 }
+    else if name == "modified" || name == "mtime" || name == "date" { 7i32 }
+    else if name == "age" { 8i32 }
     else { -1i32 }
 }
 
@@ -1132,6 +1140,92 @@ priv fn parse_size_spec(text: str) -> Option<SizeSpec> {
     .Some(SizeSpec { op, value: bytes })
 }
 
+priv fn civil_to_days(year: i64, month: i64, day: i64) -> i64 {
+    let y = if month <= 2i64 { year - 1i64 } else { year }
+    let era = if y >= 0i64 { y / 400i64 } else { (y - 399i64) / 400i64 }
+    let yoe = y - era * 400i64
+    let mp = if month > 2i64 { month - 3i64 } else { month + 9i64 }
+    let doy = (153i64 * mp + 2i64) / 5i64 + day - 1i64
+    let doe = yoe * 365i64 + yoe / 4i64 - yoe / 100i64 + doy
+    era * 146097i64 + doe - 719468i64
+}
+
+priv fn days_in_month(year: i64, month: i64) -> i64 {
+    if month == 2i64 {
+        let leap = (year % 4i64 == 0i64 && year % 100i64 != 0i64) || year % 400i64 == 0i64
+        return if leap { 29i64 } else { 28i64 }
+    }
+    if month == 4i64 || month == 6i64 || month == 9i64 || month == 11i64 { 30i64 } else { 31i64 }
+}
+
+priv fn parse_date_seconds(text: str) -> Option<u64> {
+    if text.len != 10u64 || text.byte(4u64) != '-' || text.byte(7u64) != '-' { return .None }
+    let year = parse_dec_u64(text, 0u64, 4u64) ?? return .None
+    let month = parse_dec_u64(text, 5u64, 7u64) ?? return .None
+    let day = parse_dec_u64(text, 8u64, 10u64) ?? return .None
+    if year < 1970u64 || year > 9999u64 || month < 1u64 || month > 12u64 || day < 1u64 { return .None }
+    let yi = year.to_i64()
+    let mi = month.to_i64()
+    let di = day.to_i64()
+    if di > days_in_month(yi, mi) { return .None }
+    let days = civil_to_days(yi, mi, di)
+    if days < 0i64 { return .None }
+    .Some(days.to_u64() * 86400u64)
+}
+
+priv fn parse_modified_spec(text: str) -> Option<SizeSpec> {
+    let n = text.len
+    if n < 10u64 { return .None }
+    let c0 = text.byte(0u64)
+    let op: u8 = 0u8
+    let at: u64 = 0u64
+    if c0 == '>' {
+        if n > 1u64 && text.byte(1u64) == '=' { op = QOP_GE; at = 2u64 } else { op = QOP_GT; at = 1u64 }
+    } else if c0 == '<' {
+        if n > 1u64 && text.byte(1u64) == '=' { op = QOP_LE; at = 2u64 } else { op = QOP_LT; at = 1u64 }
+    } else if c0 == '=' {
+        op = QOP_EQ
+        if n > 1u64 && text.byte(1u64) == '=' { at = 2u64 } else { at = 1u64 }
+    }
+    let seconds = parse_date_seconds(text[at..n]) ?? return .None
+    .Some(SizeSpec { op, value: seconds })
+}
+
+priv fn parse_age_spec(text: str) -> Option<SizeSpec> {
+    let n = text.len
+    if n < 3u64 { return .None }
+    let c0 = text.byte(0u64)
+    let op: u8 = 0u8
+    let at: u64 = 0u64
+    if c0 == '>' {
+        if n > 1u64 && text.byte(1u64) == '=' { op = QOP_GE; at = 2u64 } else { op = QOP_GT; at = 1u64 }
+    } else if c0 == '<' {
+        if n > 1u64 && text.byte(1u64) == '=' { op = QOP_LE; at = 2u64 } else { op = QOP_LT; at = 1u64 }
+    } else if c0 == '=' {
+        op = QOP_EQ
+        if n > 1u64 && text.byte(1u64) == '=' { at = 2u64 } else { at = 1u64 }
+    } else {
+        return .None
+    }
+    let start = at
+    while at < n {
+        let c = text.byte(at)
+        if c < '0' || c > '9' { break }
+        at += 1u64
+    }
+    if at == start || at >= n { return .None }
+    let value = parse_dec_u64(text, start, at) ?? return .None
+    let unit = std.text.lower(text[at..n])
+    let factor: u64 = if unit == "s" { 1u64 }
+        else if unit == "m" { 60u64 }
+        else if unit == "h" { 3600u64 }
+        else if unit == "d" { 86400u64 }
+        else if unit == "w" { 604800u64 }
+        else { return .None }
+    let seconds = value.checked_mul(factor) ?? return .None
+    .Some(SizeSpec { op, value: seconds })
+}
+
 priv fn q_finish_field(mut p: QParser, field: u8, val: str, quoted: bool) -> u64 {
     if field == QF_NAME || field == QF_PATH || field == QF_EXT {
         let leaf = q_leaf(field, QM_PLAIN)
@@ -1175,6 +1269,32 @@ priv fn q_finish_field(mut p: QParser, field: u8, val: str, quoted: bool) -> u64
             }
         }
         let leaf = q_leaf(QF_SIZE, QM_SIZE)
+        leaf.op = spec.op
+        leaf.size = spec.value
+        return q_add_leaf(mut p, leaf)
+    }
+    if field == QF_MTIME {
+        let spec = match parse_modified_spec(val) {
+            .Some(s) => s,
+            .None => {
+                q_fail(mut p, "malformed modified filter (expected modified:>=2024-01-31)")
+                return 0u64
+            }
+        }
+        let leaf = q_leaf(QF_MTIME, QM_DATE)
+        leaf.op = spec.op
+        leaf.size = spec.value
+        return q_add_leaf(mut p, leaf)
+    }
+    if field == QF_AGE {
+        let spec = match parse_age_spec(val) {
+            .Some(s) => s,
+            .None => {
+                q_fail(mut p, "malformed age filter (expected age:>30d)")
+                return 0u64
+            }
+        }
+        let leaf = q_leaf(QF_AGE, QM_AGE)
         leaf.op = spec.op
         leaf.size = spec.value
         return q_add_leaf(mut p, leaf)
@@ -1372,7 +1492,7 @@ priv fn q_parse_or(mut p: QParser) -> u64 {
     left
 }
 
-pub fn compile_query(input: str) -> Result<Query, str> {
+pub fn compile_query_at(input: str, now_secs: u64) -> Result<Query, str> {
     let p = QParser { src: input.clone() }
     qp_skip_ws(mut p)
     if p.failed { return .Err(p.error.clone()) }
@@ -1392,6 +1512,7 @@ pub fn compile_query(input: str) -> Result<Query, str> {
         root,
         has_path: p.uses_path,
         has_content: p.uses_content,
+        now: now_secs,
     }
     .Ok(move q)
 }
@@ -1468,6 +1589,22 @@ priv fn eval_leaf(q: Query, leaf: QLeaf, m: SearchMeta, content: [u8], has_conte
         if size_matches(leaf.op, m.size, leaf.size) { return TV_TRUE }
         return TV_FALSE
     }
+    if leaf.field == QF_MTIME {
+        if m.modified == 0u64 { return TV_FALSE }
+        if leaf.op == QOP_EQ {
+            let end = leaf.size.saturating_add(86400u64)
+            if m.modified >= leaf.size && m.modified < end { return TV_TRUE }
+            return TV_FALSE
+        }
+        if size_matches(leaf.op, m.modified, leaf.size) { return TV_TRUE }
+        return TV_FALSE
+    }
+    if leaf.field == QF_AGE {
+        if m.modified == 0u64 || q.now == 0u64 { return TV_FALSE }
+        let age = q.now.saturating_sub(m.modified)
+        if size_matches(leaf.op, age, leaf.size) { return TV_TRUE }
+        return TV_FALSE
+    }
     if leaf.field == QF_CONTENT {
         if m.is_dir { return TV_FALSE }
         if !has_content { return TV_UNKNOWN }
@@ -1526,6 +1663,7 @@ priv fn query_meta_fast_node(q: Query, ix: u64) -> bool {
         if leaf.field == QF_PATH || leaf.field == QF_CONTENT { return false }
         if leaf.field == QF_NAME || leaf.field == QF_EXT { return leaf.mode == QM_PLAIN }
         return leaf.field == QF_TYPE || leaf.field == QF_DRIVE || leaf.field == QF_SIZE
+            || leaf.field == QF_MTIME || leaf.field == QF_AGE
     }
     if n.kind == QN_NOT { return query_meta_fast_node(q, n.left) }
     if n.kind == QN_AND || n.kind == QN_OR {
@@ -1544,7 +1682,7 @@ pub fn Query.meta_fast(q: Query) -> bool {
     query_meta_fast_node(q, q.root)
 }
 
-priv fn eval_meta_leaf(q: Query, leaf: QLeaf, name: [u8], is_dir: bool, size: u64, drive: [u8]) -> u8 {
+priv fn eval_meta_leaf(q: Query, leaf: QLeaf, name: [u8], is_dir: bool, size: u64, drive: [u8], modified: u64) -> u8 {
     if leaf.field == QF_NAME {
         if bytes_contains_folded(name, q.texts[leaf.text]) { return TV_TRUE }
         return TV_FALSE
@@ -1578,28 +1716,44 @@ priv fn eval_meta_leaf(q: Query, leaf: QLeaf, name: [u8], is_dir: bool, size: u6
         if size_matches(leaf.op, size, leaf.size) { return TV_TRUE }
         return TV_FALSE
     }
+    if leaf.field == QF_MTIME {
+        if modified == 0u64 { return TV_FALSE }
+        if leaf.op == QOP_EQ {
+            let end = leaf.size.saturating_add(86400u64)
+            if modified >= leaf.size && modified < end { return TV_TRUE }
+            return TV_FALSE
+        }
+        if size_matches(leaf.op, modified, leaf.size) { return TV_TRUE }
+        return TV_FALSE
+    }
+    if leaf.field == QF_AGE {
+        if modified == 0u64 || q.now == 0u64 { return TV_FALSE }
+        let age = q.now.saturating_sub(modified)
+        if size_matches(leaf.op, age, leaf.size) { return TV_TRUE }
+        return TV_FALSE
+    }
     TV_FALSE
 }
 
-priv fn eval_meta_node(q: Query, ix: u64, name: [u8], is_dir: bool, size: u64, drive: [u8]) -> u8 {
+priv fn eval_meta_node(q: Query, ix: u64, name: [u8], is_dir: bool, size: u64, drive: [u8], modified: u64) -> u8 {
     if ix >= q.nodes.len() { return TV_FALSE }
     let n = q.nodes[ix]
-    if n.kind == QN_LEAF { return eval_meta_leaf(q, q.leaves[n.leaf], name, is_dir, size, drive) }
-    if n.kind == QN_NOT { return tv_not(eval_meta_node(q, n.left, name, is_dir, size, drive)) }
+    if n.kind == QN_LEAF { return eval_meta_leaf(q, q.leaves[n.leaf], name, is_dir, size, drive, modified) }
+    if n.kind == QN_NOT { return tv_not(eval_meta_node(q, n.left, name, is_dir, size, drive, modified)) }
     if n.kind == QN_AND {
-        let l = eval_meta_node(q, n.left, name, is_dir, size, drive)
+        let l = eval_meta_node(q, n.left, name, is_dir, size, drive, modified)
         if l == TV_FALSE { return TV_FALSE }
-        return tv_and(l, eval_meta_node(q, n.right, name, is_dir, size, drive))
+        return tv_and(l, eval_meta_node(q, n.right, name, is_dir, size, drive, modified))
     }
     if n.kind == QN_OR {
-        let l = eval_meta_node(q, n.left, name, is_dir, size, drive)
+        let l = eval_meta_node(q, n.left, name, is_dir, size, drive, modified)
         if l == TV_TRUE { return TV_TRUE }
-        return tv_or(l, eval_meta_node(q, n.right, name, is_dir, size, drive))
+        return tv_or(l, eval_meta_node(q, n.right, name, is_dir, size, drive, modified))
     }
     TV_FALSE
 }
 
-pub fn Query.matches_meta_mapped(q: Query, name: [u8], is_dir: bool, size: u64, drive: [u8]) -> bool {
-    eval_meta_node(q, q.root, name, is_dir, size, drive) == TV_TRUE
+pub fn Query.matches_meta_mapped(q: Query, name: [u8], is_dir: bool, size: u64, drive: [u8], modified: u64) -> bool {
+    eval_meta_node(q, q.root, name, is_dir, size, drive, modified) == TV_TRUE
 }
 
