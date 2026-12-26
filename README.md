@@ -2,97 +2,193 @@
 
 **See where every byte takes root.**
 
-Bloodroot is a native Windows disk-space explorer written in [Blood](https://github.com/anomalyco/blood). It combines the live proportional map and cleanup workflow of [Petal](https://github.com/henrydennis/petal) with project-focused cleanup findings and read-only Git worktree review from [Leech](https://github.com/cyriltovena/leech).
+Bloodroot is a native Windows disk-space explorer written in [Blood](https://github.com/anomalyco/blood). It combines the live proportional map and cleanup workflow of [Petal](https://github.com/henrydennis/petal) with project-focused cleanup findings and read-only Git worktree review from [Leech](https://github.com/cyriltovena/leech). Current release line: **0.10.0**.
 
-![Bloodroot running on Windows](docs/bloodroot-windows.png)
+![Bloodroot Dashboard](docs/bloodroot-dashboard.png)
 
-Bloodroot reads file metadata while scanning. Nothing is deleted automatically: select what you want, review the estimate, and use the Recycle Bin confirmation.
+## Contents
 
-## Install
+- [At a glance](#at-a-glance)
+- [Quick start](#quick-start)
+- [Workspaces](#workspaces)
+- [Views and map projections](#views-and-map-projections)
+- [Dashboard](#dashboard)
+- [Cleanup workflow](#cleanup-workflow)
+- [Bloodroot Index](#bloodroot-index)
+- [Settings, Index and Explorer integration](#settings-and-explorer-integration)
+- [Command line](#command-line)
+- [Keyboard shortcuts](#keyboard-shortcuts)
+- [Build and development](#build-and-development)
+- [Limits and safety](#limits-and-safety)
+- [Credits and license](#credits-and-license)
 
-Download `Bloodroot-Setup-<version>.exe` from the GitHub Releases page and run it. The installer is built with Inno Setup 6.7.3, installs per user under `%LOCALAPPDATA%\Programs\Bloodroot`, adds Start Menu shortcuts (optional desktop shortcut), registers an uninstaller in Windows Settings/Apps, and can launch Bloodroot when finished. The raw `bloodroot.exe` stays attached to the release for portable use; both contain the app and the index service in one file.
+## At a glance
 
-## Simple overview
+| | |
+| --- | --- |
+| Platform | Windows 10 or 11, x86-64 |
+| Built with | Blood 0.0.23, native DirectComposition/D3D12 UI |
+| Install | Per-user Setup EXE or portable `bloodroot.exe` (single file, Index included) |
+| Search | Built-in Bloodroot Index: MFT + USN with elevation, or walk snapshots without |
+| Cleanup | Findings and Collector, confirmed moves to the Windows Recycle Bin |
+| Explorer | Optional per-user context menu and opt-in folder-size column hook |
+| Footprint | About 30 MB active private working set for an empty window on the WARP default |
+| Version | 0.10.0 |
 
-**NATIVE NO-BLOAT UI. Small. Only needed when someone asks for it.**
+## Quick start
 
-Bloodroot answers one question: where did the space go, and what is safe to clear? It is a single native Windows executable written in Blood, with no web view, bundled runtime or telemetry. For a quick text overview, skip the window:
+1. **Install** `Bloodroot-Setup-<version>.exe` from [GitHub Releases](https://github.com/Wibias/bloodroot/releases), or run the portable `bloodroot.exe`.
+2. **Open Bloodroot.** The **Dashboard** appears. A saved scan loads without scanning the disk again.
+3. **Scan** a disk from the Dashboard, choose **Scan Home Folder**, press **Ctrl+O**, or run `bloodroot.exe PATH`.
+4. **Explore** the map in Orbit or switch to Outline for a dense table. Click a folder to drill in.
+5. **Review** cleanup ideas in **Findings**, add what you want to **Collector**, then move it to the Recycle Bin after confirming.
+6. **Search** every indexed drive from **Index search** (Ctrl+Shift+F) after turning on **Bloodroot Index** once in **Settings**. It stays off and never starts itself until you opt in.
 
-```powershell
-.\dist\bloodroot.exe scan "$env:USERPROFILE\Downloads"
-```
+A fresh disk walk starts only on **Scan**, **Rescan** (Ctrl+R), **Open folder…**, or a `PATH` argument. Simply reopening the app or switching pages never rescans.
 
-That prints the folder total and its largest items, largest first. Open the native window by running `bloodroot PATH` or choosing a folder in the app; add `--json` to `scan`, `findings` or `worktrees` for scripts.
+## Workspaces
 
-## What works on Windows
+| Workspace | Open with | What it does |
+| --- | --- | --- |
+| **Dashboard** | Ctrl+1 or sidebar | Overview of the current scan, cleanup totals, Index state, largest folders and drive usage. Also the start screen before the first scan. |
+| **Explore** | Ctrl+2 (Orbit), Ctrl+3 (Outline) | Live proportional map plus folder tree, or a dense Outline table with inspector. |
+| **Findings** | Sidebar | Cleanup suggestions grouped by project artifact or cache, filtered as All, Safe or Review. |
+| **Collector** | Sidebar | Review staged paths and their reclaimable estimate, then move them to the Recycle Bin. |
+| **Index search** | Ctrl+Shift+F or sidebar | Instant filename, path, size, date and content search across indexed drives. |
+| **Settings** | Gear icon | Opt-in **Bloodroot Index**, Explorer context menu and Explorer folder sizes. |
 
-- **Native Windows interface.** Built with Blood's `ui` package (DirectComposition/D3D12), with Orbit and Outline layouts, sunburst/Blocks 3D/treemap projections, sidebar navigation, search and scan details. Orbit pairs the map with an expandable folder tree; Outline shows the table with an inspector preview.
-- **Lightweight renderer.** Bloodroot defaults to `ui`'s WARP CPU rasterizer to keep memory low and avoid large D3D12 driver allocations (about 30 MB active private working set for an empty window on the development machine). Set `BLOODROOT_USE_GPU=1` (or `BLOOD_UI_FORCE_WARP=0`) to opt into hardware D3D12: that moves rendering work off the CPU during animations but keeps roughly 75–80 MB of GPU driver state alive. The WARP path is slower during continuous hover/animation on very large windows.
-- **Blood visual language.** A near-black dark theme with crimson accents and monospace typography is the default; a warm paper light theme stays one click away in the toolbar. Surfaces, tinted badges, underline tabs and red ink markers follow Blood's site and `ui.kit` design language.
-- **Live recursive scan.** Open a folder from the command line, choose **Open folder…**, or start from your home folder. The map fills in as the worker scans. Hard-linked files share one copy of their bytes and are counted once by file id. The same listing speeds up cleanup estimates.
-- **Background scanning.** Switching to Index search, Home, All disks or another location keeps the running scan alive; a requested location is queued until the current scan finishes, and the top bar shows a live `Scanning NN%` shortcut back to the progress view. Only **Cancel** stops a scan. Closing the window cancels the scan, background estimates and pending index reads immediately.
-- **Modification dates.** Files and folders carry their last-write time from the same directory listing. The Outline shows a `Modified` column when the table is wide enough, and the inspector and Item details panel show `Modified …` for the selected item. Older saved scans without timestamps show "not recorded" until the next manual scan.
-- **Saved scans.** A finished scan is streamed into a compact disk-backed snapshot at `%LOCALAPPDATA%\Bloodroot\last-scan.bin` and memory-mapped when the app reopens, so launching Bloodroot shows the last result immediately without keeping a multi-million-node tree in the heap. The snapshot and findings load on a background task while the window shows a responsive restore page. A fresh walk of the disk only starts when you ask for one: **Scan**, **Rescan** (Ctrl+R), **Open folder** or a `PATH` argument on the command line. Older v1/v2 saved scans are converted once on load; edits such as moving collected items to the Recycle Bin use a private copy-on-write mapping and never rewrite the saved scan.
-- **Blood map projections.** Sunburst draws tight filled wedges so the WARP renderer never rasterises whole-ring bounding boxes. Blocks 3D replaces Icicle with extruded folder blocks sized by share, and the hierarchical Treemap nests subfolders inside their parent colour with readable headers, inline sizes and a tiny-file remainder block.
-- **CSV export and duplicate finder.** `bloodroot scan PATH --csv [--depth N]` exports every folder and file with kind, logical size, descendant file count and modification time (RFC 4180 quoting). `bloodroot duplicates [PATH] [--min-size 1mb] [--top N] [--json]` groups byte-identical files after size, BLAKE3 fingerprint and full byte comparison.
-- **Saved Index searches.** The Index search workspace has **Save search** and bookmark chips for up to six per-user queries (`%LOCALAPPDATA%\Bloodroot\index-filters`), alongside `modified:` and `age:` filters backed by recorded modification times.
-- **Explorer opt-in.** The gear in the top bar opens Settings. There, **Explorer context menu** adds or removes per-user **Open in Bloodroot** entries for folders, drives and folder backgrounds. **Explorer folder sizes** is an off-by-default opt-in that shows recursive folder sizes in Explorer's native **Size** column. It uses a per-user hook DLL embedded in `bloodroot.exe` and injected only into `explorer.exe`, plus a hidden `explorer-column watch` process registered in HKCU Run. On first enable and after Windows updates it downloads Microsoft public symbols (~28 MB) for `windows.storage.dll`, validates the loaded module identity, and keeps folder calculation off Explorer's UI thread with a bounded low-priority worker and cache. Turning it off removes the Run entry and disables the detours in running Explorer processes; the uninstaller does the same. No admin rights, HKLM writes or system-file changes are involved. Some security tools may flag injected modules, and replacing Explorer's search box is still not supported (that is a separate Shell namespace/search protocol project). Details: [docs/EXPLORER_FOLDER_SIZE.md](docs/EXPLORER_FOLDER_SIZE.md).
-- **Blood identity.** Dark near-black surfaces, crimson accents, Cascadia Mono/Consolas typography, a crimson sunburst wordmark in the sidebar, and an embedded app icon that appears in the title bar, taskbar and File Explorer. The executable is a GUI-subsystem program, so starting it opens no extra console window.
-- **Cleanup findings.** Leech-derived project detectors find rebuildable artifacts inside normal project folders: `node_modules`, Rust `target` trees, web build caches, Flutter builds, Java/Gradle/Maven outputs, Python virtual environments and caches, CMake build trees, CocoaPods dependencies and Terraform providers. Package caches include Go, Cargo, npm, pnpm, Gradle, Maven, Bun and Dart, alongside AI model folders, app caches, Claude Code/Codex histories and unpacked Git objects.
-- **Collector and Recycle Bin.** Stage paths in the Collector and move the selection to the Windows Recycle Bin after confirmation. Restoring a mistaken item stays a Windows Recycle Bin operation. Linked worktree folders and their `.git` pointer stay review-only, while rebuildable artifacts inside a worktree (such as `node_modules` or a Rust `target` folder) can be collected like any other finding.
-- **Read-only Git worktree review.** Inspect linked worktrees without fetching, pushing or deleting anything. Local Git checks run with hooks, fsmonitor and optional locks disabled, ignore user and system Git config, and read attributes from the empty tree so a repository's `.gitattributes` filters cannot run. Run Git checks only on repositories you trust. `--online` optionally asks GitHub for branch and pull-request state through an authenticated `gh`.
-- **Local CLI and JSON.** `scan`, `findings`, `worktrees` and `search` work without opening a window.
-- **Bloodroot Index (built into the same executable).** `bloodroot.exe index ...` provides the index CLI, the background service and the Index search workspace, so there is only one executable to download or build. The service keeps an in-memory index per local drive over an owner-only local pipe and refreshes MFT-built indexes from the USN journal. The **Index search** workspace in Bloodroot (sidebar or Ctrl+Shift+F) searches every indexed drive live without spawning a process per query, with drive status, Rebuild, Reveal and Copy actions. The service can be installed as an elevated logon task with `bloodroot index service install`; manual starts auto-elevate for MFT builds or fall back to directory-walk snapshots. Queries support operators, globs, bounded regex, size/path/ext/type/drive filters and bounded content search. The index sources live in `src/index_*.blood` and its native helpers in `native/` next to the app scanner.
-- **Lightweight service and clear findings.** The background service memory-maps saved `.bri` files on demand instead of loading parsed indexes into its heap, and runs builds/USN updates as short-lived child processes. Grouped findings in the window show their largest five locations with sizes and the combined remainder, and each location row can be opened directly.
+The sidebar keeps the Bloodroot drop-and-roots mark above **Workspace** and **Locations**. Locations are ordered deliberately: the current scan root comes first, followed by its folders A–Z; when scanning Home, common folders (Desktop, Documents, Downloads, Music, Pictures, Videos, Projects, Work) come first, each group sorted A–Z. Switching pages or starting a new scan never interrupts a running scan. While a scan is active, the top bar shows **Scanning NN%** to return to progress.
 
-## Requirements
+The top bar holds history back/forward, breadcrumbs, **Scan details**, **Rescan**, **Search this scan**, **Settings** and the dark/light theme switch. Dark is the default Bloodroot look: near-black panels, crimson accents and Cascadia Mono/Consolas typography; a warm paper light theme is one click away.
 
-- Windows 10 or 11, x86-64
-- Blood 0.0.23
-- LLVM/Clang 16 or newer (use the regular LLVM build with `clang.exe` and `lld-link`, not a MinGW-only clang)
-- Visual Studio 2022 C++ Build Tools and the Windows SDK
+## Views and map projections
 
-## Build and run
+**Orbit** is the main Explore layout: the proportional map sits beside the expandable folder tree and the selection bar. The heading offers **Orbit** and **Outline**, and **Color by** switches between folder hierarchy, file kind and cleanup safety. All three projections share the same 12-ink folder palette, including while a scan is still running: sibling folders rotate hues and deeper levels lighten slightly instead of collapsing into one flat wash.
 
-Open an **x64 Native Tools / Developer PowerShell for VS 2022** so the MSVC include and library variables are set, then:
+**Outline** replaces the map with a dense table showing Name, Share and Size, plus a **Modified** date column when the window has room. Sorting, row expansion and the folder inspector remain available.
 
-```powershell
-$env:BLOOD_CC = 'C:\Program Files\LLVM\bin\clang.exe'
-blood pkg fetch
-blood check src
-blood lint src
-blood test
-pwsh -NoProfile -File scripts/build-explorer-hook.ps1
-blood build bloodroot.main -o dist/bloodroot.exe
-python scripts/postbuild.py dist/bloodroot.exe
-.\scripts\build-installer.ps1                       # uses Inno Setup 6 (ISCC.exe)
-.\dist\bloodroot.exe "$env:USERPROFILE"
-```
+| Projection | Shortcut | Strength |
+| --- | --- | --- |
+| **Sunburst** | Ctrl+Alt+1 | Nested rings show the folder hierarchy at a glance. Filled wedges keep WARP rendering light and idle interaction CPU near zero. |
+| **Blocks 3D** | Ctrl+Alt+2 | Extruded blocks sized by share, with shaded top, front and side faces. Replaces the old Icicle rows. |
+| **Treemap** | Ctrl+Alt+3 | Folder tiles nest up to six levels inside their parents. Each child folder rotates to its own hue from the same 12-ink palette as Sunburst, darker header strips carry names and sizes, and only the tiny file tail folds into a remainder. |
 
-`scripts/postbuild.py` finishes the linked executable: it marks the PE as a Windows GUI program (no console window on launch, CLI output reattaches to a parent terminal), embeds `packaging/AppIcon.ico` as the executable and window icon, and embeds `dist\BloodrootExplorerHook.dll` for the optional Explorer folder-size integration. Run `python scripts/make-icon.py packaging` after changing the icon artwork; it writes both `AppIcon.png` and the multi-size `AppIcon.ico`. `scripts/build-explorer-hook.ps1` needs Clang and the MSVC C++ Build Tools/Windows SDK (MinHook is vendored under `native/explorer_hook/minhook`, BSD-2-Clause).
+![Orbit with Sunburst and the folder tree](docs/bloodroot-windows.png)
 
-If Visual Studio is not already initialized in your shell, call its `VsDevCmd.bat -arch=x64` before running Blood. The CI workflow shows the complete environment setup.
+<details>
+<summary>More screenshots: Blocks 3D, Treemap and Settings</summary>
 
-GitHub Actions builds and publishes the single executable plus installer: the **Build and release** workflow verifies and installs Inno Setup 6.7.3, builds `dist/bloodroot.exe` and `dist/Bloodroot-Setup-<version>.exe`, uploads both as unarchived artifacts (`bloodroot-windows-x64`, `bloodroot-setup-windows-x64`), and, when the version in `package.blood` changes on `main`, creates the matching `v<version>` tag and a GitHub Release with the raw `bloodroot.exe` and the Setup executable attached directly for download. CodeQL analysis and Dependabot version updates run alongside it.
+![Blocks 3D projection](docs/bloodroot-blocks3d.png)
+
+![Hierarchical Treemap projection](docs/bloodroot-treemap.png)
+
+![Bloodroot Settings](docs/bloodroot-settings.png)
+
+</details>
+
+Screenshots use a synthetic demo folder, not personal files.
+
+## Dashboard
+
+The **Dashboard** is the landing page for a saved scan and the starting point when no scan exists. Cards are read from the current scan without triggering a new one:
+
+- **Current scan** shows the root, file count, total size, scan elapsed/saved state and gives one-click **Explore** and **Rescan**.
+- **Findings** shows safe reclaimable space and the number of findings, with a direct link to review them.
+- **Collector** shows staged items and the reclaimable estimate once calculated, with a link to review before moving anything.
+- **Index** reports whether the Index service is running, how many drives/files are indexed and whether it runs elevated with live USN updates.
+- **Largest folders** ranks the top-level folders by size with share bars; click one to open it in Explore.
+- **Storage** shows drive usage for the first drives and links to **All disks** for the full list.
+
+Without a saved scan, the Dashboard offers **Open folder…**, **Scan Home Folder** and a **Scan** button on each disk card, while still showing Index status.
+
+## Cleanup workflow
+
+- **Findings.** Detectors cover rebuildable project artifacts such as `node_modules`, Rust `target` trees, web build caches, Flutter outputs, Java/Gradle/Maven outputs, Python virtual environments and caches, CMake build trees, CocoaPods dependencies and Terraform providers. Package caches for Go, Cargo, npm, pnpm, Gradle, Maven, Bun and Dart are included, alongside AI model folders, app caches, Claude Code/Codex histories and unpacked Git objects.
+- **Grouped detail.** A grouped finding lists up to five largest locations plus a remainder; each location opens directly in Explore. Collectable rows have an add/remove Collector toggle in both the list and the detail pane. Command-style findings copy a command instead of deleting anything.
+- **Collector.** Stage paths from Explore, Findings or by dragging onto Collector. Review the total and per-item sizes, remove individual items, then use **Move to Recycle Bin…** with confirmation. If items share bytes with other files, the estimate says so.
+- **Progress and closing.** Moving shows the current item and a progress meter. Closing while a move runs asks whether to keep moving or finish the current item and stop.
+- **Recycle Bin verification.** After the shell helper reports success, every moved path is checked on disk again. Items still present stay visible with an error instead of disappearing silently. Successful moves can be undone in the app's staging history before the Recycle Bin is emptied.
+- **Linked worktrees.** Review-only: `.git` pointer worktrees stay out of collection, while rebuildable artifacts inside them such as `node_modules` or Rust `target` can be collected.
+
+## Bloodroot Index
+
+The Index is built into the same `bloodroot.exe`. It is an Everything-style instant file search that keeps one index per local drive and updates MFT indexes from the USN journal.
+
+| Area | Details |
+| --- | --- |
+| **Service** | **Off by default.** Turn it on once in **Settings** (one Windows elevation prompt): this runs the same setup as `bloodroot index service install`, registers the per-user `BloodrootIndex` logon task with highest privileges and starts it now. Turning it off stops the service and removes the logon task. The window never starts the service silently from Index search. CLI `service start` / `stop` / `status` / `uninstall` remain available. The local pipe is `\.\pipe\BloodrootIndex.v1` (owner-only, remote clients rejected). |
+| **Window** | **Index search** sends debounced queries, shows drive state (MFT + USN or walk snapshot), **Reveal**, **Copy path**, **Save search** and up to six saved-search chips stored in `%LOCALAPPDATA%\Bloodroot\index-filters`. While Index is off or offline the page points to **Settings** instead of starting a background process. |
+| **Drive modes** | The MFT/USN path needs NTFS and elevation. `index build --walk` works without elevation but produces a manual snapshot that cannot be USN-updated. `build`, `update` and `watch` request UAC when needed; a cancelled prompt or non-NTFS drive falls back clearly. |
+| **Multi-drive search** | One `.bri` file per drive in `%LOCALAPPDATA%\Bloodroot\index\<drive>.bri`. Omitting `DRIVE` searches all saved indexes and merges hits; the service searches all loaded drives in memory. |
+| **Verification** | `index verify C:` compares top-level folder totals with a real directory scan and reports `MISMATCH`/`MISSING` (exit 1). `index info` and `index status` show counts, source, journal tracking and per-drive state. |
+
+### Query language
+
+Implicit AND between terms, `OR` / `|`, parentheses, `-` or `!` negation, quoted values, globs (`*`, `?`), and bounded regex `/pattern/flags`.
+
+| Filter | Example | Meaning |
+| --- | --- | --- |
+| `name:` `path:` | `name:report` `path:projects` | Match filename or full path |
+| `ext:` `type:` `drive:` | `ext:rs` `type:file` `drive:C` | Extension, file/dir type, drive |
+| `size:` | `size:>10mb` | `>`, `>=`, `<`, `<=`, `=` with b/kb/mb/gb/tb |
+| `modified:` | `modified:>=2025-01-01` | Calendar day, local time |
+| `age:` | `age:>30d` | Relative: `s`, `m`, `h`, `d`, `w` |
+| `content:` | `content:todo` or `content:/regex/` | Read-only content search: max 2 MiB per file and 64 MiB per query; skips directories; reports files read |
+
+Index format v3 stores modification dates; v2 files still load with unknown dates and are rewritten on the next build/update. Index entries record names, size, type, parent references and modification time. Hard links are recorded by every non-DOS `$FILE_NAME`: each path is searchable without double-counting bytes.
+
+<details>
+<summary>Index safety, bounded parsing and tests</summary>
+
+- **Read-only.** Volumes open with `GENERIC_READ`; nothing is written to the scanned disk. Index files are written atomically.
+- **Bounded parsing.** Every NTFS record, attribute, data run and USN entry is length-checked. Malformed data fails the call; the directory lister remains the fallback.
+- **Updates and heartbeat.** `update` and the service read the USN journal from the stored position and refresh changed records from the MFT. A stale journal or transient read error triggers an automatic MFT rebuild. The name arena compacts after updates. `watch` repeats on an interval; only access-denied or walk-built indexes stop it.
+- **Cycle guard.** Parent references resolve paths with a 256-step cycle guard.
+- **Sources and tests.** Index sources live in namespace `bloodroot_index` under `src/index_*.blood` with native helpers in `native/`. The test suite (64 tests) covers synthetic MFT parsing, walk indexing, update merge, name compaction, top-level totals, query language, service JSON, saved-filter parsing, duplicate detection, scanner, snapshots, 3D projection and UI helpers.
+
+</details>
+
+## Settings, Index and Explorer integration
+
+Everything on **Settings** (gear icon) is **off by default**, reversible and per-user. Explorer opt-ins write only HKCU and `%LOCALAPPDATA%\Bloodroot`; Bloodroot Index asks once for elevation when you turn it on because its logon task runs with highest privileges.
+
+| Setting | What it does | How it is removed |
+| --- | --- | --- |
+| **Explorer context menu** | Adds **Open in Bloodroot** for folders, drives and folder backgrounds. The command points at the current `bloodroot.exe` with its embedded icon. | Turn off in Settings or uninstall; removes only those exact HKCU keys. |
+| **Explorer folder sizes** | Opt-in Windows 11 x64 hook that fills Explorer's native **Size** column for folders. Embeds a hook DLL (built with vendored MinHook, BSD-2-Clause) in `bloodroot.exe`, downloads the matching Microsoft public PDB once per Windows build from `msdl.microsoft.com`, validates the loaded `windows.storage.dll` before detouring, and calculates sizes asynchronously on a bounded low-priority worker. | Turn off stops the watcher and disables detours; uninstaller also cleans `ExplorerColumn` and cached symbols. |
+| **Bloodroot Index** | Turns on the built-in background index service: one index per local drive, MFT + USN updates when elevated, read-only walk snapshots otherwise. Off means no background process, no logon task and no automatic start from Index search. | Turn off in Settings; stops the service and removes the `BloodrootIndex` logon task. CLI equivalents: `bloodroot index service install`, `uninstall`, `start` and `stop`. |
+
+<details>
+<summary>Explorer folder-size details and limits</summary>
+
+- **No UI-thread walks.** Cache misses return empty immediately and queue the folder. One worker computes recursive logical size with bounded queue, cache and depth, skipping reparse points and network paths, then asks Explorer to refresh the item and folder.
+- **Lifecycle.** A hidden `bloodroot.exe explorer-column watch` process registered under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` injects only into `explorer.exe` and re-injects after Explorer restarts. A per-session mutex keeps one watcher. Turning the switch off removes the Run entry, stops the watcher and disables detours in running Explorer processes; the DLL stays loaded but inert until Explorer restarts. New Explorer processes receive nothing.
+- **Network and privacy.** Only symbol address data is downloaded. File names and sizes never leave the machine. Internet access is required on first enable and after Windows updates for the public PDB (about 28 MB, cached in `%LOCALAPPDATA%\Bloodroot\symbols`).
+- **Limits.** Windows has no supported global folder-size column API, so this injects a module into `explorer.exe`; some security tools may warn about injected modules. The Size column was verified in Details view; custom sorting modes and other views were not part of the live check. Replacing Explorer's search box is not included and would need a separate Shell namespace/search protocol project.
+- **CLI.** `bloodroot explorer-column enable|disable|status|watch|prepare`. Full details: [docs/EXPLORER_FOLDER_SIZE.md](docs/EXPLORER_FOLDER_SIZE.md).
+
+</details>
 
 ## Command line
 
 ```text
-bloodroot                     open the app
+bloodroot                     open the app (Dashboard)
 bloodroot PATH                open the app and scan PATH
 bloodroot scan PATH [--json | --csv] [--depth N] [--top N]
 bloodroot findings [PATH] [--json]
 bloodroot worktrees [PATH] [--json] [--online]
 bloodroot duplicates [PATH] [--min-size N] [--top N] [--json]
-bloodroot explorer-column enable|disable|status|watch
+bloodroot explorer-column enable|disable|status|watch|prepare
 bloodroot index build [DRIVE] [--walk] [--all] [--no-elevate]
 bloodroot index search [DRIVE] QUERY [--limit N] [--dirs|--files] [--json] [--service]
+bloodroot index update [DRIVE]
+bloodroot index watch [DRIVE] [--interval MS]
+bloodroot index info [DRIVE]
+bloodroot index verify [DRIVE]
 bloodroot index serve [--all] [--interval MS]
 bloodroot index status
 bloodroot index service install|uninstall|start|stop|status
 ```
-
-Examples:
 
 ```powershell
 .\dist\bloodroot.exe scan "$env:USERPROFILE\Downloads" --json
@@ -103,92 +199,95 @@ Examples:
 .\dist\bloodroot.exe index search "ext:rs size:>1mb" --service --json
 ```
 
-`scan` reports folder totals using logical file sizes on Windows. `findings` lists known cleanup opportunities and estimates what deleting the paths would free. `worktrees` reports each linked worktree's branch, local state, cached remote state, optional GitHub PR state and a conservative keep/review verdict.
+`scan` reports folder totals from logical file sizes. `findings` lists known cleanup opportunities and estimates what deleting them would free; `findings` defaults to a 50 MB minimum. `worktrees` reports branch, local state, cached remote state, optional GitHub PR state and a conservative keep/review verdict. `duplicates` groups byte-identical files after size, BLAKE3 fingerprint and full byte comparison (empty files skipped). `scan --csv` exports every folder and file with kind, logical size, descendant file count and modification time (RFC 4180 quoting, full depth by default).
 
-Bloodroot is a GUI-subsystem executable so the window opens without a console. In Windows PowerShell, pipe CLI output when capturing it (`... --json | Set-Content out.json` or `... --json | Out-String`), because PowerShell does not wait for GUI programs when using `>` redirection; `cmd /c` redirection waits as usual.
+Bloodroot is a GUI-subsystem executable so the window opens without a console. In Windows PowerShell, pipe CLI output when capturing it (`... --json | Set-Content out.json` or `... --json | Out-String`) because PowerShell does not wait for GUI programs when using `>` redirection. `cmd /c` redirection waits as usual.
 
-JSON documents use `schema_version: 1` and `bloodroot_version`. The `worktrees` action is `worktree_list`; its commands only list worktrees and its `frees_bytes` is always null.
+<details>
+<summary>Keyboard shortcuts</summary>
 
-## Bloodroot Index (built into bloodroot.exe)
+| Shortcut | Action |
+| --- | --- |
+| Ctrl+1 | Dashboard |
+| Ctrl+2 | Orbit layout |
+| Ctrl+3 | Outline layout |
+| Ctrl+Alt+1 | Sunburst projection |
+| Ctrl+Alt+2 | Blocks 3D projection |
+| Ctrl+Alt+3 | Treemap projection |
+| Ctrl+Shift+F | Index search workspace |
+| Ctrl+F or / | Search this scan |
+| Ctrl+O | Open folder |
+| Ctrl+R | Rescan current folder |
+| Ctrl+Shift+D | All disks |
+| Ctrl+Shift+S | Toggle sidebar |
+| Ctrl+[ / Ctrl+] | Back / Forward |
+| Ctrl+I or Space | Show item details |
+| Ctrl+Up | Enclosing folder |
+| Up / Down | Move selection |
+| Left / Right | Collapse / expand folder |
+| Home / End | First / last item |
+| Enter | Open selected folder or file details |
+| Esc / Backspace | Close panel or go up |
+| Ctrl+Z | Undo Collector staging change |
 
-`bloodroot.exe index` is the built-in index CLI, background service and window search backend that gives Bloodroot Everything-style instant file search without walking every folder. The legacy top-level spellings (`bloodroot build`, `bloodroot search`, `bloodroot serve`, ...) keep working; `bloodroot index ...` is the documented form:
+</details>
 
-```powershell
-# one-time autostart setup (UAC prompt; runs elevated at logon)
-.\dist\bloodroot.exe index service install
-# or run the service by hand (UAC prompt for MFT; walk fallback if cancelled)
-.\dist\bloodroot.exe index serve --all
-# build one drive explicitly (read-only MFT, fastest)
-.\dist\bloodroot.exe index build C:
-# without elevation: snapshot from the directory lister (slower)
-.\dist\bloodroot.exe index build C: --walk
-.\dist\bloodroot.exe index search report --limit 20
-.\dist\bloodroot.exe index search "ext:rs size:>1mb content:todo" --service
-.\dist\bloodroot.exe index update C:
-.\dist\bloodroot.exe index watch C: --interval 2000
-.\dist\bloodroot.exe index info
-.\dist\bloodroot.exe index verify C:
-.\dist\bloodroot.exe index status
-```
+## Build and development
 
-### Does it work, and how?
+Requirements: Windows 10/11 x64, [Blood 0.0.23](https://github.com/anomalyco/blood), LLVM/Clang 16+ (regular LLVM tools, not MinGW-only), Visual Studio 2022 C++ Build Tools with Windows SDK, Python 3 + Pillow for icon/postbuild scripts, and Inno Setup 6 only for the installer.
 
-- **Background service and autostart.** `serve` keeps one index per local fixed/removable drive in memory and answers queries over `\\.\pipe\BloodrootIndex.v1` with the owner-only default security descriptor and `PIPE_REJECT_REMOTE_CLIENTS`. `service install` registers `BloodrootIndex` as a per-user logon task with highest privileges and starts it; `service uninstall` removes it; `service start|stop|status` manage/check it. Without the task, the Bloodroot window starts the service once on demand and reuses it for every search.
-- **Window integration.** **Index search** in the sidebar (Ctrl+Shift+F) sends debounced queries to the service and shows hits with Reveal in Explorer and Copy path. The strip under the field shows each drive as ready (MFT + USN or walk snapshot), indexing, updating or pending; **Rebuild index** asks the service to rebuild every drive.
-- **Multi-drive search.** One saved `.bri` per drive. `search QUERY` without a drive loads all saved indexes, merges and sorts hits, and includes the drive; `search C: QUERY` stays single-drive. The service searches all loaded drives in memory.
-- **Query language.** Implicit AND between terms, `OR` / `|`, parentheses, `-` or `!` negation, quoted values, globs (`*`, `?`), and bounded regex `/pattern/flags`. Fields: `name:`, `path:`, `ext:`, `type:file|dir`, `drive:C`, `size:>10mb` (`> >= < <= =`, b/kb/mb/gb/tb), `modified:2025-01-01` / `modified:>=2025-01-01` / `modified:<2025-01-01` (calendar days, local time), `age:>30d` (`s`/`m`/`h`/`d`/`w`, relative to now), and `content:term` or `content:/regex/`. Content search reads at most 2 MiB per file and 64 MiB per query, skips directories for positive content terms, and reports how many files it read. Regex patterns are limited to 256 bytes and 100,000 matching steps.
-- **Does it work?** Yes. `--walk` needs no special rights and works on any drive; the MFT/USN path needs NTFS and elevation. `build`, `update` and `watch` request UAC elevation when needed; cancelling the prompt or choosing a non-NTFS drive falls back to a directory-walk snapshot for `build` and reports a clear hint for `update`/`watch`. `serve` uses MFT + USN updates when elevated and walk snapshots otherwise. An installed logon task starts `serve` elevated without a per-logon prompt.
-- **MFT vs walk.** An MFT-built index records the USN journal position and is updated incrementally every interval (loaded by `serve` at startup). A walk index is a snapshot: it answers search/status/verify but cannot be USN-updated; rebuild it with **Rebuild index** in the window, `build C: --walk`/`build --all`, or restart `serve` with an explicit drive/`--all`.
-- **How do I check it?** `verify C:` compares top-level folder totals with a real directory scan and prints `MISMATCH`/`MISSING` (exit code 1). `info` shows counts, source, journal tracking and stored path; `status` shows the running service, elevation and per-drive state.
-- **Where are the details?** The index sources live in `src/index_*.blood` with native helpers in `native/` next to the app scanner.
-
-All index sources live in the main project (namespace `bloodroot_index` under `src/index_*.blood`); the app and the service are compiled into the one `bloodroot.exe` with `blood build bloodroot.main`. The service is re-launched from the same executable with `bloodroot.exe index serve` (hidden and unelevated when the window starts it).
-
-- **Read-only by construction.** The volume is opened with `GENERIC_READ` only; nothing is written to the disk. The index lives in `%LOCALAPPDATA%\Bloodroot\index\<drive>.bri` and is written atomically.
-- **Bounded parsing.** Every NTFS record, attribute, data run and USN entry is length-checked before it is read; malformed data fails the call and the directory lister remains the fallback.
-- **Updates and heartbeat.** `update` and the service read the USN journal from the stored position and refresh changed records from the MFT; a stale journal or a transient read error triggers an automatic MFT rebuild instead of stopping, and the name arena is compacted after updates. `watch` repeats that on an interval; only access-denied or walk-built indexes stop it.
-- **Hard links are recorded by name.** Every non-DOS `$FILE_NAME` of a record is indexed: the primary name counts its bytes once (files, folders, bytes stats) and extra names stay searchable link entries carrying the real size, so any hard-link path finds the file without double-counting space.
-- **Verification.** `bloodroot index verify C:` compares the index totals of every top-level folder with a real directory scan and reports any file-count or byte mismatch or missing path.
-- **Index layout.** Entries are sorted by MFT record number, names live in a UTF-8 arena, and path resolution follows parent references with a 256-step cycle guard. A walk-built index reports its source as "directory walk (fallback)" and cannot be USN-updated.
-- **Tests.** `src/index_tests.blood` covers the MFT record parser on synthetic records (name, parent, size, kind, modification time, hard-link names, garbage), directory-walk indexing, the update merge (rename, delete, hard links), name compaction and top-level totals. `src/index_query_tests.blood` covers the full query language including `modified:`/`age:` and `src/index_service_tests.blood` covers filters, content reading, regex, size/path/type/negation, multi-drive merging and drive detection; the service file also tests JSON request handling. The app keeps its own scanner, bulk-listing, disk-backed snapshot, 3D projection, saved-filter and duplicate-finder tests under `src/`. All 63 tests run with one `blood test`.
-
-## Windows details and current limits
-
-- Windows sizes are **logical file sizes**, not NTFS cluster allocation or deduplicated clone accounting. Deletion estimates count the files under the selected paths and are approximate.
-- The Bloodroot Index MFT/USN path needs NTFS and an elevated process; non-NTFS volumes or unelevated runs use `--walk` (directory lister snapshots). The installed logon task runs elevated; starting `serve` by hand unelevated skips pending drives until Rebuild unless `--all` was passed explicitly. Index entries carry names, size, type, parent references and modification time; `modified:` and `age:` filters use that recorded time. Index format v3 adds the timestamp, existing v2 files still load (with unknown dates) and are upgraded on the next build/update. Regex and glob matching fold ASCII case; non-ASCII bytes match literally.
-- The index service memory-maps saved indexes on demand and stays light even for multi-million-entry drives. The window's interactive scan tree is also memory-mapped from its compact v3 snapshot: only the visible frame and pending findings/surveys are cached, mutations are private copy-on-write, and closing or cancelling never waits for estimates or saves to finish. On NTFS, hard-link deduplication uses a sparse page bitset; other filesystems use an exact hash fallback. The default WARP renderer keeps the empty window near 30 MB active private working set (~42 MB with the full 8.6M-node C: snapshot); hardware D3D12 is available through `BLOODROOT_USE_GPU=1` when lower animation CPU use matters more than memory.
-- Background file-watch events do not currently rewrite the live tree on Windows; use **Rescan** or restart to pick up external changes.
-- **Explorer folder sizes** is opt-in, Windows 11 x64 only, and relies on internal `windows.storage.dll` functions resolved from Microsoft public symbols for the installed build. Windows updates can invalidate the symbol/config pair; the hook validates the module and refuses to install rather than patching unknown code. The PDB download needs Internet access on first enable and after updates; files and folder names never leave the machine. Turning the toggle off leaves the DLL loaded but inert in existing Explorer processes until Explorer restarts; new Explorer processes do not receive it once disabled. Explorer's search box is not replaced.
-- Administrator helper, Full Disk Access prompts and APFS snapshot controls are macOS-only features and are disabled in the Windows build.
-- The Leech animated layered path cutaway and its age/category range filter panel are not merged yet; Bloodroot has its own extruded Blocks 3D overview.
-- The macOS app packaging, APFS tests and AppKit code are not part of this repository; the upstream Petal and Leech projects remain linked below and in [docs/UPSTREAM.md](docs/UPSTREAM.md).
-
-## Safety
-
-- Cleanup suggestions are heuristics based on paths and manifests. Check every path before moving it.
-- **Manage in app** and command-only findings are never offered for the Recycle Bin.
-- Linked worktrees are review-only. Bloodroot does not run `git worktree remove`, fetch, push, or execute repository hooks during review.
-- `--online` sends only the repository slug and commit hash to GitHub through `gh`; the default is offline.
-
-## Development
+Open an x64 Native Tools / Developer PowerShell for VS 2022, then:
 
 ```powershell
+$env:BLOOD_CC = 'C:\Program Files\LLVM\bin\clang.exe'
+blood pkg fetch
 blood check src
 blood lint src
 blood test
 pwsh -NoProfile -File scripts/build-explorer-hook.ps1
 blood build bloodroot.main -o dist/bloodroot.exe
 python scripts/postbuild.py dist/bloodroot.exe
+.\scripts\build-installer.ps1                 # Inno Setup 6 (ISCC.exe)
+.\dist\bloodroot.exe "$env:USERPROFILE"
 ```
 
-Upstream provenance and the feature transfer map are in [docs/UPSTREAM.md](docs/UPSTREAM.md).
+`scripts/build-explorer-hook.ps1` compiles the opt-in hook DLL and vendored MinHook into `dist\BloodrootExplorerHook.dll`. `scripts/postbuild.py` converts the PE to a Windows GUI subsystem (CLI output reattaches to a parent terminal), embeds `packaging/AppIcon.ico` as the executable/window icon, and embeds the hook DLL as an RCDATA resource. Run `python scripts/make-icon.py packaging` after icon changes; `node scripts/sync-version.mjs` syncs version constants.
+
+<details>
+<summary>Icon source, installer and CI</summary>
+
+- **App icon.** `scripts/make-icon.py` draws a crimson blood drop over one connected five-way root system on a deep oxblood rounded tile. The trunk, taproot and primaries share one filled silhouette; the secondaries fork directly off the primaries. It exports `AppIcon.png` and every ICO size from 16 to 256 px. The sidebar brand in `src/view_sidebar.blood` mirrors the mark with vector primitives and a filled root flare.
+- **Installer.** Inno Setup 6.7.3 builds `Bloodroot-Setup-<version>.exe`: per-user install under `%LOCALAPPDATA%\Programs\Bloodroot`, optional Start Menu and desktop shortcuts, uninstaller registered in Windows Settings/Apps, optional launch after setup. The uninstaller runs `bloodroot explorer-column disable`, removes the autostart entry if present, and cleans the opt-in's `ExplorerColumn` directory and cached `Windows.Storage.pdb`.
+- **Release automation.** GitHub Actions builds the hook DLL, `dist/bloodroot.exe` and the Setup EXE, uploads both raw (unarchived) artifacts, and when the version in `package.blood` changes on `main`, creates the matching `v<version>` tag and GitHub Release with the raw `bloodroot.exe` and Setup executable attached. CodeQL analysis and Dependabot updates run alongside CI.
+
+</details>
+
+## Limits and safety
+
+### Windows details and current limits
+
+- **Logical sizes.** Sizes are logical file sizes, not NTFS cluster allocation or deduplicated clone accounting. Deletion estimates are approximate. Hard-linked files share one copy of their bytes and are counted once by file id.
+- **Saved scans.** A finished scan is written to a compact disk-backed snapshot at `%LOCALAPPDATA%\Bloodroot\last-scan.bin` and memory-mapped on reopen. Older v1/v2 snapshots convert once on load. Moves to the Recycle Bin use private copy-on-write mappings and never rewrite the saved snapshot.
+- **Renderer memory.** Bloodroot defaults to the WARP CPU rasterizer to keep memory low: about 30 MB active private working set for an empty window, about 42 MB with an 8.6M-node C: snapshot. `BLOODROOT_USE_GPU=1` (or `BLOOD_UI_FORCE_WARP=0`) selects hardware D3D12: animations move off the CPU but about 75–80 MB of GPU driver state stays alive.
+- **Background file-watch events** do not rewrite the live tree on Windows. Use **Rescan** or restart to pick up external changes.
+- **Index limits.** The MFT/USN path needs NTFS and elevation. Starting `serve` by hand unelevated skips pending drives until Rebuild unless `--all` was passed. Walk-built indexes are manual snapshots.
+- **Not merged or not included.** Leech's animated layered path cutaway and age/category range filter are not merged; Blocks 3D is Bloodroot's own overview. Replacing Explorer's search box is not included. macOS packaging, APFS tests and AppKit code are not part of this repository.
+- **Restored scans and dates.** Files and folders carry last-write time from the same directory listing; Outline and details show `Modified …`, and older saved scans without timestamps show "not recorded" until rescanned.
+
+### Safety
+
+- **Nothing is deleted automatically.** Findings are heuristics based on paths and manifests; check every path before moving it. Manage-in-app and command-only findings are never offered for the Recycle Bin.
+- **Collector is explicit.** Staged items are only removed after you confirm the Recycle Bin move; each moved path is verified on disk afterwards.
+- **Read-only worktree review.** Linked worktrees are review-only. Bloodroot does not run `git worktree remove`, fetch, push or execute repository hooks during review; local Git checks disable hooks, fsmonitor and optional locks, ignore user/system config, and read attributes from the empty tree. `--online` sends only the repository slug and commit hash to GitHub through an authenticated `gh`; the default is offline.
+- **Scan and export commands are read-only.** `scan`, `scan --csv`, `duplicates`, `findings`, `worktrees` and Index commands write nothing to the scanned disk or source files.
+- **Explorer opt-ins are per-user and reversible.** Folder sizes inject a validated, asynchronous module only into `explorer.exe` on Windows 11 x64; it downloads only Microsoft public symbols and never uploads file names or sizes. Some security products may flag injected modules; leave the hook off if that is not acceptable.
 
 ## Credits and license
 
-Bloodroot is MIT licensed. It is built on:
+Bloodroot is MIT licensed. Copyright notices of both upstream projects are preserved in [LICENSE](LICENSE).
 
 - **Petal** by Henry Dennis — https://github.com/henrydennis/petal
 - **Leech** by Cyril Tovena — https://github.com/cyriltovena/leech
+- **MinHook** by Tsuda Kageyu and contributors — BSD-2-Clause, vendored under `native/explorer_hook/minhook/`
 
-Both upstream projects are MIT licensed; their copyright notices are preserved in [LICENSE](LICENSE).
-
+Upstream provenance and the feature transfer map are in [docs/UPSTREAM.md](docs/UPSTREAM.md).

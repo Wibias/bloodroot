@@ -152,6 +152,7 @@ pub fn cmd_service(o: IndexArgs) -> u8 needs { std.sys.Stdio, std.sys.Process, s
     }
     if action == "uninstall" {
         let _ = run_schtasks(["End", "/TN", SERVICE_TASK])
+        stop_pipe_service()
         let (ok, msg) = run_schtasks(["Delete", "/F", "/TN", SERVICE_TASK])
         if !ok {
             std.sys.Stdio.eprintln("bloodroot index: couldn't remove the logon task: ${msg}")

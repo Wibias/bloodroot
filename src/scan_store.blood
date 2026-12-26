@@ -215,7 +215,7 @@ pub fn Session.restore(mut s: Session, move saved: SavedScan, move findings: Vec
     s.revision += 1
 }
 
-pub fn Bloodroot.resume_saved(mut a: Bloodroot, move saved: SavedScan, move findings: Vec<Finding>, now: u64) needs { Platform, WinListSys } {
+pub fn Bloodroot.resume_saved(mut a: Bloodroot, move saved: SavedScan, move findings: Vec<Finding>, now: u64) needs { Platform, WinDiskSys, WinListSys } {
     a.reset_hover()
     a.scroll = 0.0
     a.nav.reset()
@@ -227,9 +227,11 @@ pub fn Bloodroot.resume_saved(mut a: Bloodroot, move saved: SavedScan, move find
     a.session.admin_done = true
     a.notice = ""
     a.session.restore(move saved, move findings)
+    if a.disks.is_empty() { a.disks = volumes() }
     a.snapshots()
     a.refresh_places()
     a.sync_selection()
+    a.nav.page = .Dashboard
     if a.nav.layout == .Orbit { a.orbit_disclosure() }
     a.now = now
 }

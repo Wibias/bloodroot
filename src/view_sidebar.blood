@@ -38,21 +38,41 @@ pub fn Bloodroot.refresh_places(mut a: Bloodroot) needs { WinListSys } {
     if !a.results() { return }
     let home = a.find_path(a.home)
     let t = a.session.tree
-    if home != .Some(0) { a.places.push(0) }
-    let parent = home ?? 0
-    let children = t.children(parent)
-    let preferred = ["Library", "Downloads", "Projects", "Movies", "Documents", "Desktop", "Music", "Pictures", "Work"]
-    if home.is_some() {
-        for name in preferred {
-            for ix in children {
-                if t.name(ix) == name && t.kind(ix) == .Dir { a.places.push(ix); break }
-            }
-            if a.places.len() >= 5 { return }
+    if home is .None {
+        // Scanning a folder outside Home: the scan root, then its folders A-Z.
+        a.places.push(0)
+        let dirs: Vec<u64> = []
+        for ix in t.children(0) {
+            let name = t.name(ix)
+            if t.kind(ix) == .Dir && !name.starts_with(".") && !is_remainder(name) { dirs.push(ix) }
         }
+        dirs.sort_by { x, y => std.text.lower(t.name(x)).cmp(std.text.lower(t.name(y))) }
+        for ix in dirs {
+            if a.places.len() >= 6 { break }
+            a.places.push(ix)
+        }
+        return
     }
-    for ix in children {
-        if a.places.len() >= 5 { break }
-        if t.kind(ix) == .Dir && !t.name(ix).starts_with(".") && !a.places.contains(ix) { a.places.push(ix) }
+    // Scanning Home (or a drive above it): common folders first, both groups A-Z.
+    let parent = home ?? 0
+    let preferred = ["Desktop", "Documents", "Downloads", "Music", "Pictures", "Videos", "Projects", "Work", "Library", "Movies"]
+    let common: Vec<u64> = []
+    let others: Vec<u64> = []
+    for ix in t.children(parent) {
+        let name = t.name(ix)
+        if t.kind(ix) != .Dir || name.starts_with(".") || name.starts_with("$") { continue }
+        let known = for candidate in preferred { if candidate == name { break true } } else { false }
+        if known { common.push(ix) } else { others.push(ix) }
+    }
+    common.sort_by { x, y => std.text.lower(t.name(x)).cmp(std.text.lower(t.name(y))) }
+    others.sort_by { x, y => std.text.lower(t.name(x)).cmp(std.text.lower(t.name(y))) }
+    for ix in common {
+        if a.places.len() >= 6 { break }
+        a.places.push(ix)
+    }
+    for ix in others {
+        if a.places.len() >= 6 { break }
+        a.places.push(ix)
     }
 }
 
@@ -82,10 +102,10 @@ pub fn Bloodroot.volume_index(a: Bloodroot) -> u64 {
 
 priv const NAV_TOP: f32 = 90.0
 priv const NAV_ROW: f32 = 38.0
-priv const PLACES_TOP: f32 = 287.0
+priv const PLACES_TOP: f32 = 326.0
 
 pub fn Bloodroot.over_collector(a: Bloodroot, x: f32, y: f32) -> bool {
-    x >= 10.0 && x < a.sidebar_width() - 10.0 && y >= NAV_TOP + 2.0 * NAV_ROW && y < NAV_TOP + 3.0 * NAV_ROW
+    x >= 10.0 && x < a.sidebar_width() - 10.0 && y >= NAV_TOP + 3.0 * NAV_ROW && y < NAV_TOP + 4.0 * NAV_ROW
 }
 
 priv fn nav_item(mut v: ui.View<UiMsg>, key: str, y: f32, w: f32, name: str, icon: str,
@@ -100,7 +120,14 @@ priv fn nav_item(mut v: ui.View<UiMsg>, key: str, y: f32, w: f32, name: str, ico
                 v.describe(if selected || current { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, name)
                 if selected { mark(mut v, 0.0, 8.0, 3.0, NAV_ROW - 16.0, p.accent, 1.5) }
             }
-            glyph(mut v, "icon", 9.0, 8.0, 22.0, icon, 15.0, if current || selected { p.accent } else if action == .Idle { p.muted } else { p.dim })
+            let icon_ink = if current || selected { p.accent } else if action == .Idle { p.muted } else { p.dim }
+            if icon == "dash.grid" {
+                // Four small tiles read more clearly than a generic glyph at 15 px.
+                box_at(mut v, "tile-a", 11.5, 11.0, 6.0, 6.0, fill(mut v, icon_ink, 1.5))
+                box_at(mut v, "tile-b", 19.5, 11.0, 6.0, 6.0, fill(mut v, icon_ink, 1.5))
+                box_at(mut v, "tile-c", 11.5, 19.0, 6.0, 6.0, fill(mut v, icon_ink, 1.5))
+                box_at(mut v, "tile-d", 19.5, 19.0, 6.0, 6.0, fill(mut v, icon_ink, 1.5))
+            } else { glyph(mut v, "icon", 9.0, 8.0, 22.0, icon, 15.0, icon_ink) }
             let badge: f32 = if count > 0 { 39.0 } else { 15.0 }
             caption(mut v, "name", 40.0, 0.0, width - 40.0 - badge, NAV_ROW, name, 14.0, selected || current, ink, .Left)
             if count > 0 {
@@ -129,21 +156,47 @@ pub fn Bloodroot.sidebar(a: Bloodroot, mut v: ui.View<UiMsg>) {
     let drop = if a.grab is .Some(g) { g.dragging && a.over_collector(g.x, g.y) } else { false }
     v.stack("sidebar", ui.Box { w: .Fixed(w), h: .Fill, style: fill(mut v, p.side, 0.0) }) { mut v =>
         mark(mut v, w - 1.0, 0.0, 1.0, h, p.line, 0.0)
-        // Brand mark: the crimson sunburst from the app icon, so the window
-        // reads as Bloodroot before any scan exists.
+        // Brand mark: the same crimson blood drop and connected root system as
+        // the app icon, so the window reads as Bloodroot before any scan.
         v.stack("brand", point_box(18.0, 14.0, 26.0, 26.0)) { mut v =>
-            v.stack("logo", ui.Box.fixed(26.0, 26.0)) { mut v =>
-                v.canvas_static("rings", ui.Size { w: 26.0, h: 26.0 }) { mut c =>
-                    let mid = ui.canvas.Pt.new(13.0, 13.0)
-                    for i in 0..12 {
-                        let f = i.to_f32() / 12.0
-                        let gap = 0.026
-                        c.arc(mid, 10.2, f * motion.TAU - 1.5707963 + gap, (f + 1.0) * motion.TAU - 1.5707963 - gap,
-                            ui.canvas.StrokeStyle { width: 4.0, ink: ui_rgb(branch_color(i)) })
-                    }
-                }
-                mark(mut v, 10.0, 10.0, 6.0, 6.0, p.accent, 3.0)
+            box_at(mut v, "tile", 0.0, 0.0, 26.0, 26.0, fill(mut v, 0x3b1020, 6.0))
+            v.canvas_static("roots", ui.Size { w: 26.0, h: 26.0 }) { mut c =>
+                let root_ink = ui.Color.from_rgb(0xf45163, 1.0)
+                let trunk_st = ui.canvas.StrokeStyle { width: 2.9, ink: root_ink }
+                let branch_st = ui.canvas.StrokeStyle { width: 2.0, ink: root_ink }
+                let fine_st = ui.canvas.StrokeStyle { width: 1.55, ink: root_ink }
+                // One filled flare joins trunk, crown and all five roots into a
+                // single silhouette instead of separate strokes meeting at a hub.
+                c.tri_solid(ui.canvas.Pt.new(13.0, 15.2), ui.canvas.Pt.new(11.2, 12.6),
+                    ui.canvas.Pt.new(14.8, 12.6), root_ink, 0)
+                c.tri_solid(ui.canvas.Pt.new(13.0, 15.2), ui.canvas.Pt.new(14.8, 12.6),
+                    ui.canvas.Pt.new(17.1, 16.6), root_ink, 0)
+                c.tri_solid(ui.canvas.Pt.new(13.0, 15.2), ui.canvas.Pt.new(17.1, 16.6),
+                    ui.canvas.Pt.new(13.0, 18.4), root_ink, 0)
+                c.tri_solid(ui.canvas.Pt.new(13.0, 15.2), ui.canvas.Pt.new(13.0, 18.4),
+                    ui.canvas.Pt.new(8.9, 16.6), root_ink, 0)
+                c.tri_solid(ui.canvas.Pt.new(13.0, 15.2), ui.canvas.Pt.new(8.9, 16.6),
+                    ui.canvas.Pt.new(11.2, 12.6), root_ink, 0)
+                // Trunk into taproot; the drop covers the trunk top.
+                c.cubic_bezier(ui.canvas.Pt.new(13.0, 11.0), ui.canvas.Pt.new(13.0, 12.1),
+                    ui.canvas.Pt.new(13.0, 13.3), ui.canvas.Pt.new(13.0, 14.6), trunk_st)
+                c.cubic_bezier(ui.canvas.Pt.new(13.0, 14.3), ui.canvas.Pt.new(13.25, 16.9),
+                    ui.canvas.Pt.new(12.75, 19.6), ui.canvas.Pt.new(13.0, 22.7), fine_st)
+                // Primary laterals sweep out from the crown.
+                c.cubic_bezier(ui.canvas.Pt.new(12.6, 14.0), ui.canvas.Pt.new(11.2, 15.1),
+                    ui.canvas.Pt.new(9.0, 16.0), ui.canvas.Pt.new(5.0, 18.9), branch_st)
+                c.cubic_bezier(ui.canvas.Pt.new(13.4, 14.0), ui.canvas.Pt.new(14.8, 15.1),
+                    ui.canvas.Pt.new(17.0, 16.0), ui.canvas.Pt.new(21.0, 18.9), branch_st)
+                // Secondaries fork off the primaries, so every root is connected.
+                c.cubic_bezier(ui.canvas.Pt.new(11.15, 15.55), ui.canvas.Pt.new(10.6, 17.4),
+                    ui.canvas.Pt.new(9.2, 19.4), ui.canvas.Pt.new(7.55, 22.2), fine_st)
+                c.cubic_bezier(ui.canvas.Pt.new(14.85, 15.55), ui.canvas.Pt.new(15.4, 17.4),
+                    ui.canvas.Pt.new(16.8, 19.4), ui.canvas.Pt.new(18.45, 22.2), fine_st)
+                c.tri_solid(ui.canvas.Pt.new(13.0, 3.2), ui.canvas.Pt.new(10.35, 9.1),
+                    ui.canvas.Pt.new(15.65, 9.1), ui_rgb(0xffb09f), 0)
             }
+            box_at(mut v, "seed", 10.1, 6.2, 5.8, 5.8, fill(mut v, 0xf25563, 2.9))
+            box_at(mut v, "shine", 11.3, 7.1, 1.2, 2.1, fill(mut v, 0xffd6c8, 0.6))
         }
         caption(mut v, "brand-name", 50.0, 12.0, w - 100.0, 30.0, "Bloodroot", 16.5, true, p.text, .Left)
         if !a.disks.is_empty() {
@@ -163,13 +216,16 @@ pub fn Bloodroot.sidebar(a: Bloodroot, mut v: ui.View<UiMsg>) {
         }
         icon_button(mut v, "toggle", w - 46.0, 13.0, "sidebar.left", .ToggleSidebar, p, p.side, p.dim, .Sidebar)
         caption(mut v, "workspace", 24.0, NAV_TOP - 26.0, w - 40.0, 22.0, "WORKSPACE", 11.0, true, p.dim, .Left)
-        nav_item(mut v, "explore", NAV_TOP, w, "Explore", "safari", if ready { .Page(.Explore) } else if s.scanning { .ScanView } else if active { .Idle } else { .Open },
+        let dashboard_action: UiMsg = if s.scanning && !ready { .ScanView } else { .Page(.Dashboard) }
+        nav_item(mut v, "dashboard", NAV_TOP, w, "Dashboard", "dash.grid", dashboard_action,
+            page == .Dashboard && !(s.scanning && !ready), false, 0, p)
+        nav_item(mut v, "explore", NAV_TOP + NAV_ROW, w, "Explore", "safari", if ready { .Page(.Explore) } else if s.scanning { .ScanView } else if active { .Idle } else { .Open },
             active && page == .Explore, false, 0, p)
-        nav_item(mut v, "findings", NAV_TOP + NAV_ROW, w, "Findings", "sparkles", if ready { .Page(.Findings) } else { .Idle },
+        nav_item(mut v, "findings", NAV_TOP + 2.0 * NAV_ROW, w, "Findings", "sparkles", if ready { .Page(.Findings) } else { .Idle },
             page == .Findings, false, s.findings.len(), p)
-        nav_item(mut v, "collector", NAV_TOP + 2.0 * NAV_ROW, w, "Collector", "tray", if ready { .Page(.Collector) } else { .Idle },
+        nav_item(mut v, "collector", NAV_TOP + 3.0 * NAV_ROW, w, "Collector", "tray", if ready { .Page(.Collector) } else { .Idle },
             page == .Collector || drop, false, s.collector.len(), p)
-        nav_item(mut v, "index", NAV_TOP + 3.0 * NAV_ROW, w, "Index search", "magnifyingglass", .Page(.Index),
+        nav_item(mut v, "index", NAV_TOP + 4.0 * NAV_ROW, w, "Index search", "magnifyingglass", .Page(.Index),
             page == .Index, false, 0, p)
         caption(mut v, "locations", 24.0, PLACES_TOP - 26.0, w - 40.0, 22.0, "LOCATIONS", 11.0, true, p.dim, .Left)
         nav_item(mut v, "disks", PLACES_TOP, w, "All disks", "externaldrive", .Disks, !active, false, 0, p)

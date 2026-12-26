@@ -61,7 +61,11 @@ Not transferred in this initial slice:
 
 ## Asset and benchmark note
 
-The app icon is a Bloodroot-specific crimson sunburst (`packaging/AppIcon.png`).
-`docs/bloodroot-windows.png` is a Windows capture of the current port. Upstream
-screenshots, videos and scanner benchmarks remain available in the linked Petal
-repository.
+The app icon is a Bloodroot-specific crimson blood drop feeding a connected
+five-way root system on a deep oxblood tile (`packaging/AppIcon.png`). The sidebar brand mark
+in `src/view_sidebar.blood` draws the same motif with vector primitives.
+`docs/bloodroot-dashboard.png`, `docs/bloodroot-windows.png`,
+`docs/bloodroot-blocks3d.png`, `docs/bloodroot-treemap.png` and
+`docs/bloodroot-settings.png` are Windows captures of the current port using
+synthetic demo data. Upstream screenshots, videos and scanner benchmarks remain
+available in the linked Petal repository.

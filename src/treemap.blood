@@ -112,9 +112,9 @@ pub fn layout_blocks3d(sectors: Vec<Sector>, area: Frame) -> Vec<Frame> {
     tops
 }
 
-priv const MAP_MAX_TILES: u64 = 640u64
-priv const MAP_MAX_DEPTH: u64 = 4u64
-priv const MAP_MAX_CHILDREN: u64 = 42u64
+priv const MAP_MAX_TILES: u64 = 900u64
+priv const MAP_MAX_DEPTH: u64 = 6u64
+priv const MAP_MAX_CHILDREN: u64 = 48u64
 priv const MAP_MIN_AREA: f32 = 28.0
 
 priv fn shrink_frame(f: Frame, inset: f32) -> Frame {
@@ -124,8 +124,8 @@ priv fn shrink_frame(f: Frame, inset: f32) -> Frame {
 priv fn map_header_height(depth: u64, rect: Frame) -> f32 {
     let w = rect.x1 - rect.x0
     let h = rect.y1 - rect.y0
-    if depth == 0u64 && w >= 108.0 && h >= 62.0 { return 30.0 }
-    if w >= 54.0 && h >= 34.0 { return 17.0 }
+    if depth == 0u64 && w >= 116.0 && h >= 66.0 { return 30.0 }
+    if w >= 58.0 && h >= 36.0 { return 18.0 }
     0.0
 }
 
@@ -167,7 +167,10 @@ priv fn place_treemap(t: Tree, parent: u64, area: Frame, depth: u64, parent_tone
         if can_show {
             picked.push(kid)
             picked_size.push(sz)
-            picked_tone.push(if depth == 0u64 { (pos % 12u64).to_u8() } else { parent_tone })
+            // Reuse the Sunburst hue rotation: every child gets a distinct ink
+            // inside its parent instead of inheriting one flat parent colour.
+            picked_tone.push(if depth == 0u64 { (pos % 12u64).to_u8() }
+                else { child_tone(parent_tone.to_u64(), pos).to_u8() })
         } else {
             if rest_count == 0u64 { rest_first = kid }
             rest_size += sz
@@ -192,14 +195,15 @@ priv fn place_treemap(t: Tree, parent: u64, area: Frame, depth: u64, parent_tone
     let placed = squarify_shares(weights, sum, area)
     for j in 0..count {
         let raw = placed[j]
-        let rect = shrink_frame(raw, if depth == 0u64 { 0.7 } else { 0.85 })
+        let rect = shrink_frame(raw, if depth == 0u64 { 0.8 } else { 1.0 })
         if rect.x1 - rect.x0 < 1.0 || rect.y1 - rect.y0 < 1.0 { continue }
         let is_rest = rest_count > 0u64 && j == picked.len()
         let hit: ChartHit = if is_rest { .Small { parent, count: rest_count, size: rest_size } } else { .Node(picked[j]) }
         let kind: Kind = if is_rest { .File } else { t.kind(picked[j]) }
         let first = if is_rest { if rest_first != 0u64 { rest_first } else { parent } } else { picked[j] }
         let tone = if is_rest {
-            if depth == 0u64 { (picked.len() % 12u64).to_u8() } else { parent_tone }
+            if depth == 0u64 { (picked.len() % 12u64).to_u8() }
+            else { child_tone(parent_tone.to_u64(), picked.len()).to_u8() }
         } else { picked_tone[j] }
         let folder_children = !is_rest && kind == .Dir && t.child_count(picked[j]) > 0u64
         let header = if folder_children && depth + 1u64 < MAP_MAX_DEPTH { map_header_height(depth, rect) } else { 0.0 }
@@ -209,8 +213,8 @@ priv fn place_treemap(t: Tree, parent: u64, area: Frame, depth: u64, parent_tone
             frame: rect,
         })
         if folder_children && header > 0.0 && out.len() < MAP_MAX_TILES {
-            let inner = Frame { x0: rect.x0 + 2.0, x1: rect.x1 - 2.0, y0: rect.y0 + header + 1.0, y1: rect.y1 - 2.0 }
-            if inner.x1 - inner.x0 >= 10.0 && inner.y1 - inner.y0 >= 10.0 {
+            let inner = Frame { x0: rect.x0 + 2.5, x1: rect.x1 - 2.5, y0: rect.y0 + header + 1.5, y1: rect.y1 - 2.5 }
+            if inner.x1 - inner.x0 >= 11.0 && inner.y1 - inner.y0 >= 11.0 {
                 place_treemap(t, picked[j], inner, depth + 1u64, tone, mut out)
             }
         }
@@ -252,4 +256,11 @@ test "3d block heights stay inside the reserved headroom" {
     assert block_lift(0.0) == 12.0
     assert block_lift(1.0) == BLOCK_MAX_LIFT
     assert block_lift(0.25) > block_lift(0.04)
+}
+
+test "treemap children rotate through the palette from the parent tone" {
+    assert child_tone(0u64, 0u64) == 1u64
+    assert child_tone(0u64, 1u64) == 6u64
+    assert child_tone(3u64, 2u64) < 12u64
+    assert child_tone(3u64, 0u64) != child_tone(3u64, 1u64)
 }

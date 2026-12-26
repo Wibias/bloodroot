@@ -1,5 +1,72 @@
 # Changelog
 
+## 0.10.0 - 2026-12-26
+
+### Added
+
+- **Dashboard.** A new landing workspace (`Ctrl+1` and the first sidebar item)
+  summarizes the current or saved scan: root, size, file count and scan state;
+  safe reclaimable space and findings count; Collector items and reclaimable
+  estimate; Index service state, indexed drives and file count; the five largest
+  folders with share bars; drive usage for the first volumes; and quick actions
+  for Explore, Rescan, Findings, Collector, Index search and All disks. Before
+  any scan it offers Open folder, Scan Home Folder and per-disk Scan buttons.
+- **Opt-in Bloodroot Index switch.** Settings now has a **Bloodroot Index**
+  card with a Turn on / Turn off control and live status. Index is off by
+  default: Bloodroot no longer starts the service silently from the Index
+  search page or on demand. Turning it on runs the per-user logon-task install
+  (one Windows elevation prompt) and starts the service; turning it off stops
+  the service and removes the logon task. The Index page, its empty states and
+  the Dashboard card now point to Settings while Index is off or offline.
+
+### Changed
+
+- **Refreshed identity and README.** A crimson blood drop feeding a connected
+  root system on a deep oxblood tile replaces the sunburst app icon in
+  `packaging/AppIcon.png` and `AppIcon.ico`. The same mark is embedded in the
+  executable icon, shown in the title bar and taskbar, and drawn in the sidebar
+  brand. The trunk, taproot and primaries form one seamless silhouette, and the
+  two secondary roots fork directly off the primaries instead of meeting as
+  separate strokes. The README is reorganized as a scannable overview with a
+  contents list, at-a-glance table, quick start, workspace/projection tables
+  and collapsible reference sections for detailed limits and Explorer notes.
+  Fresh Dashboard, Orbit/Sunburst, Blocks 3D, Treemap and Settings screenshots
+  use synthetic demo data.
+- **Sorted Locations.** The sidebar no longer depends on raw scan order. When
+  scanning a folder outside Home, the scan root is followed by its folders sorted
+  A-Z (case-insensitive). When scanning Home or a drive above it, common folders
+  (Desktop, Documents, Downloads, Music, Pictures, Videos, Projects, Work,
+  Library, Movies) are listed first and sorted, then other non-hidden folders
+  sorted A-Z. Up to six locations are shown.
+- **Treemap and color consistency.** Treemap now uses the same 12-ink palette
+  rotation as Sunburst and Blocks 3D at every nesting level instead of giving
+  all children the parent's hue. Deeper nesting is exposed (up to six levels),
+  header strips are darker, tiles have slightly more breathing room and
+  rounded corners, and narrow labels use a smaller type size. This also fixes
+  the flat single-color wash during scans. Chart layout now runs before the
+  view cache is prepared, removing the stale "0 bytes"/blank labels on the
+  first Treemap frame after switching projections.
+
+### Verified
+
+- `blood check src`, `blood lint src` (only the existing `github_at` advice),
+  `blood test` (64/64), `node scripts/sync-version.mjs --check` (0.10.0),
+  Windows build/postbuild and the hook build pass; `dist/bloodroot.exe
+  --version` reports `bloodroot 0.10.0`.
+- Rendered verification: the refreshed icon was inspected at 1024 px and at ICO
+  sizes from 16 to 256 px; the rebuilt executable embedded the icon and hook
+  DLL; the sidebar mark and refreshed Dashboard, Orbit/Sunburst, Blocks 3D,
+  Treemap and Settings captures were inspected on the current build.
+- Dashboard verification: saved-scan launch lands on the Dashboard; the
+  no-scan start state, Review findings and Explore actions work; Locations show
+  root, Archives, Documents, Downloads, Media, Projects in sorted order.
+- Index/UI verification: Settings shows the Bloodroot Index card with Turn on,
+  off-by-default status and elevation note; Index search and the Dashboard card
+  expose the Settings path while Index is off or offline. The Windows UAC
+  prompt itself remains a user confirmation and was not automated.
+- Treemap verification: nested child hues, darker headers, deeper folder/file
+  labels and immediate labels after switching projections were inspected.
+
 ## 0.9.0 - 2026-12-26
 
 ### Added
