@@ -46,6 +46,12 @@
   the flat single-color wash during scans. Chart layout now runs before the
   view cache is prepared, removing the stale "0 bytes"/blank labels on the
   first Treemap frame after switching projections.
+- **No console or PowerShell flashes.** GUI helpers now run hidden: the
+  PowerShell-backed folder picker, Recycle Bin actions and Explorer menu setup
+  write a temporary UTF-8 script and use the new `CREATE_NO_WINDOW` captured
+  runner, while `schtasks` task setup and Index maintenance children use a
+  hidden waiting runner. Starting Bloodroot spawns no console helper, and
+  enabling/disabling Bloodroot Index no longer flashes a console window.
 
 ### Verified
 
@@ -66,6 +72,9 @@
   prompt itself remains a user confirmation and was not automated.
 - Treemap verification: nested child hues, darker headers, deeper folder/file
   labels and immediate labels after switching projections were inspected.
+- Process verification: the hidden `schtasks` runner returned the expected
+  service status, the folder-picker PowerShell helper ran hidden without a
+  visible console window, and starting the app spawned no child processes.
 
 ## 0.9.0 - 2026-12-26
 

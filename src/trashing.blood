@@ -1,6 +1,6 @@
 namespace bloodroot
 
-pub bundle DialogServices = { std.sys.Process }
+pub bundle DialogServices = { std.sys.Process, bloodroot_index.WinIpcSys }
 
 // PowerShell treats U+2018..U+201B as single-quote delimiters alongside '.
 // Doubling each one keeps untrusted text inside the single-quoted literal.
@@ -18,16 +18,16 @@ priv fn recycle_script(path: str) -> str {
     "Add-Type -AssemblyName Microsoft.VisualBasic; if ([System.IO.Directory]::Exists($p)) { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($p, 'OnlyErrorDialogs', 'SendToRecycleBin') } elseif ([System.IO.File]::Exists($p)) { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($p, 'OnlyErrorDialogs', 'SendToRecycleBin') } else { exit 3 }"
 }
 
-pub fn confirm_action(title: str, detail: str, _action: str) -> bool needs { Platform, std.sys.Process } {
+pub fn confirm_action(title: str, detail: str, _action: str) -> bool needs { Platform, bloodroot_index.WinIpcSys } {
     let script = "Add-Type -AssemblyName System.Windows.Forms; if ([System.Windows.Forms.MessageBox]::Show(${ps_literal(detail)}, ${ps_literal(title)}, 'YesNo', 'Warning', 'Button2') -eq 'Yes') { exit 0 } else { exit 1 }"
     powershell_run(script).0
 }
 
-pub fn trash_via_manager(path: str) -> bool needs { Platform, std.sys.Process } {
+pub fn trash_via_manager(path: str) -> bool needs { Platform, bloodroot_index.WinIpcSys } {
     powershell_run(recycle_script(path)).0
 }
 
-pub fn trash_one(path: str) -> str needs { Platform, std.sys.Process } {
+pub fn trash_one(path: str) -> str needs { Platform, bloodroot_index.WinIpcSys } {
     let (ok, message) = powershell_run(recycle_script(path))
     if ok { return "" }
     let clean = message.trim()

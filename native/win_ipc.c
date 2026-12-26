@@ -174,6 +174,116 @@ int32_t bloodroot_ipc_spawn_hidden(const uint16_t* exe, size_t exe_len, const ui
     return ok ? 0 : -(int32_t)(err ? err : 1u);
 }
 
+// Run a console helper fully hidden and wait for its exit code. Used for
+// schtasks and index maintenance children so the GUI never flashes a console.
+int32_t bloodroot_ipc_run_hidden(const uint16_t* exe, size_t exe_len, const uint16_t* params, size_t params_len) {
+    wchar_t* wexe = bloodroot_wide(exe, exe_len);
+    if (!wexe) return -1;
+    size_t cap = exe_len + params_len + 8u;
+    wchar_t* cmd = (wchar_t*)malloc((cap + 1u) * sizeof(wchar_t));
+    if (!cmd) { free(wexe); return -1; }
+    size_t at = 0u;
+    cmd[at++] = L'"';
+    for (size_t i = 0u; i < exe_len; i++) cmd[at++] = wexe[i];
+    cmd[at++] = L'"';
+    if (params_len > 0u) {
+        cmd[at++] = L' ';
+        for (size_t i = 0u; i < params_len; i++) cmd[at++] = (wchar_t)params[i];
+    }
+    cmd[at] = 0;
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    memset(&si, 0, sizeof(si));
+    memset(&pi, 0, sizeof(pi));
+    si.cb = (DWORD)sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+    BOOL ok = CreateProcessW(NULL, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi);
+    DWORD err = ok ? 0u : GetLastError();
+    if (!ok) {
+        free(cmd);
+        free(wexe);
+        return -(int32_t)(err ? err : 1u);
+    }
+    CloseHandle(pi.hThread);
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = 1u;
+    if (!GetExitCodeProcess(pi.hProcess, &code)) code = (DWORD)-1;
+    CloseHandle(pi.hProcess);
+    free(cmd);
+    free(wexe);
+    return (int32_t)code;
+}
+
+// Same hidden runner, with combined stdout/stderr captured into out. The
+// buffer is zero terminated; out is always drained to avoid pipe deadlocks.
+int32_t bloodroot_ipc_run_hidden_out(const uint16_t* exe, size_t exe_len, const uint16_t* params, size_t params_len, uint8_t* out, size_t cap) {
+    wchar_t* wexe = bloodroot_wide(exe, exe_len);
+    if (!wexe) return -1;
+    size_t cmdcap = exe_len + params_len + 8u;
+    wchar_t* cmd = (wchar_t*)malloc((cmdcap + 1u) * sizeof(wchar_t));
+    if (!cmd) { free(wexe); return -1; }
+    size_t at = 0u;
+    cmd[at++] = L'"';
+    for (size_t i = 0u; i < exe_len; i++) cmd[at++] = wexe[i];
+    cmd[at++] = L'"';
+    if (params_len > 0u) {
+        cmd[at++] = L' ';
+        for (size_t i = 0u; i < params_len; i++) cmd[at++] = (wchar_t)params[i];
+    }
+    cmd[at] = 0;
+    SECURITY_ATTRIBUTES sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.nLength = (DWORD)sizeof(sa);
+    sa.bInheritHandle = TRUE;
+    HANDLE rd = NULL, wr = NULL;
+    if (!CreatePipe(&rd, &wr, &sa, 0)) {
+        DWORD err = GetLastError();
+        free(cmd); free(wexe);
+        return -(int32_t)(err ? err : 1u);
+    }
+    SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    memset(&si, 0, sizeof(si));
+    memset(&pi, 0, sizeof(pi));
+    si.cb = (DWORD)sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW | STARTF_USESTDHANDLES;
+    si.wShowWindow = SW_HIDE;
+    si.hStdInput = NULL;
+    si.hStdOutput = wr;
+    si.hStdError = wr;
+    BOOL ok = CreateProcessW(NULL, cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi);
+    DWORD err = ok ? 0u : GetLastError();
+    CloseHandle(wr);
+    if (!ok) {
+        CloseHandle(rd);
+        free(cmd); free(wexe);
+        return -(int32_t)(err ? err : 1u);
+    }
+    size_t total = 0u;
+    char chunk[1024];
+    DWORD got = 0u;
+    while (ReadFile(rd, chunk, (DWORD)sizeof(chunk), &got, NULL) && got > 0u) {
+        if (out && cap > 1u && total < cap - 1u) {
+            size_t room = cap - 1u - total;
+            size_t copy = got < room ? got : room;
+            memcpy(out + total, chunk, copy);
+            total += copy;
+        }
+    }
+    CloseHandle(rd);
+    if (out && cap > 0u) out[total < cap ? total : cap - 1u] = 0u;
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = 1u;
+    if (!GetExitCodeProcess(pi.hProcess, &code)) code = (DWORD)-1;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    free(cmd);
+    free(wexe);
+    return (int32_t)code;
+}
+
 // Writes the full UTF-8 path of this executable into out.
 int32_t bloodroot_ipc_exe_path(uint8_t* out, size_t cap) {
     wchar_t path[32768];

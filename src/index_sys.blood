@@ -105,6 +105,8 @@ pub shareable extern service WinIpcSys {
     fn disconnect(handle: i64) -> i32 = "bloodroot_ipc_disconnect";
     fn close(handle: i64) -> i32 = "bloodroot_ipc_close";
     fn spawn_hidden(exe: [u16], params: [u16]) -> i32 = "bloodroot_ipc_spawn_hidden";
+    fn run_hidden(exe: [u16], params: [u16]) -> i32 = "bloodroot_ipc_run_hidden";
+    fn run_hidden_out(exe: [u16], params: [u16], mut out: [u8]) -> i32 = "bloodroot_ipc_run_hidden_out";
     fn exe_path(mut out: [u8]) -> i32 = "bloodroot_ipc_exe_path";
 }
 
@@ -140,6 +142,26 @@ pub fn ipc_runas(exe: str, params: str) -> i32 needs { WinAdminSys } {
     let exe_units: [u16] = wide_exe.view_of()
     let param_units: [u16] = wide_params.view_of()
     WinAdminSys.runas(exe_units, param_units)
+}
+
+// Run a helper with CREATE_NO_WINDOW and wait for its exit code. `exe` and
+// `params` are already quoted for CreateProcessW where needed.
+pub fn ipc_run_hidden(exe: str, params: str) -> i32 needs { WinIpcSys } {
+    let native_exe = exe.replace("/", "\\")
+    let wide_exe = std.utf16.utf8_to_utf16(native_exe)
+    let wide_params = std.utf16.utf8_to_utf16(params)
+    let exe_units: [u16] = wide_exe.view_of()
+    let param_units: [u16] = wide_params.view_of()
+    WinIpcSys.run_hidden(exe_units, param_units)
+}
+
+pub fn ipc_run_hidden_out(exe: str, params: str, mut out: [u8]) -> i32 needs { WinIpcSys } {
+    let native_exe = exe.replace("/", "\\")
+    let wide_exe = std.utf16.utf8_to_utf16(native_exe)
+    let wide_params = std.utf16.utf8_to_utf16(params)
+    let exe_units: [u16] = wide_exe.view_of()
+    let param_units: [u16] = wide_params.view_of()
+    WinIpcSys.run_hidden_out(exe_units, param_units, mut out)
 }
 
 pub fn drive_type(path: str) -> i32 needs { WinAdminSys } {

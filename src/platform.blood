@@ -65,17 +65,23 @@ pub fn powershell_exe() -> str {
     "C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
 }
 
-pub fn powershell_run(script: str) -> (bool, str) needs { Platform, std.sys.Process } {
-    let cmd = std.sys.command(powershell_exe())
-    std.sys.timeout(mut cmd, 60_000_000_000)
-    for arg in ["-NoProfile", "-NonInteractive", "-STA", "-Command", script.clone()] {
-        std.sys.arg(mut cmd, arg)
-    }
-    try {
-        let out = std.sys.Process.run_status(cmd)?
-        let ok = out.status is .Code { code: 0 }
-        if ok { (true, out.stdout.trim()) }
-        else if !out.stderr.trim().is_empty() { (false, out.stderr.trim()) }
-        else { (false, "PowerShell did not report a reason.") }
-    } catch { std.sys.IoError { .. } => (false, "PowerShell did not start.") }
+pub fn powershell_run(script: str) -> (bool, str) needs { Platform, bloodroot_index.WinIpcSys } {
+    // Write the script as UTF-8 with BOM (Windows PowerShell 5.1 needs the BOM
+    // for non-ASCII paths) and run it through the hidden, captured runner so no
+    // PowerShell console window ever flashes on screen.
+    let dir = join_rel(home_path(), "AppData/Local/Temp")
+    std.sys.Fs.make_dir_all(dir) ?? return (false, "PowerShell temp directory unavailable.")
+    let path = join_rel(dir, "ps-${std.sys.Clock.now()}.ps1")
+    std.sys.write_text(path, "\u{FEFF}${script}") ?? return (false, "PowerShell script could not be written.")
+    let params = "-NoProfile -NonInteractive -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File \"${path.replace("\"", "\\\"")}\""
+    let buf: Vec<u8> = Vec.filled(65_536u64, 0u8)
+    let dst: [u8] = buf.slice_mut(0u64, 65_536u64)
+    let code = bloodroot_index.ipc_run_hidden_out(powershell_exe(), params, mut dst)
+    let len = 0u64
+    while len < 65_535u64 && dst[len] != 0u8 { len += 1u64 }
+    let text = std.text.from_utf8_lossy(dst[0..len])
+    let _ = try { std.sys.Fs.remove(path)?; true } catch { std.sys.IoError { .. } => false }
+    if code == 0 { (true, text.trim()) }
+    else if !text.trim().is_empty() { (false, text.trim()) }
+    else { (false, "PowerShell did not report a reason.") }
 }
