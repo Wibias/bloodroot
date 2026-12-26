@@ -129,21 +129,32 @@ pub fn Bloodroot.sidebar(a: Bloodroot, mut v: ui.View<UiMsg>) {
     let drop = if a.grab is .Some(g) { g.dragging && a.over_collector(g.x, g.y) } else { false }
     v.stack("sidebar", ui.Box { w: .Fixed(w), h: .Fill, style: fill(mut v, p.side, 0.0) }) { mut v =>
         mark(mut v, w - 1.0, 0.0, 1.0, h, p.line, 0.0)
-        // Brand mark: the crimson sunburst from the app icon, so the window
-        // reads as Bloodroot before any scan exists.
+        // Brand mark: the same crimson blood drop and root system as the
+        // refreshed app icon, so the window reads as Bloodroot before any scan.
         v.stack("brand", point_box(18.0, 14.0, 26.0, 26.0)) { mut v =>
-            v.stack("logo", ui.Box.fixed(26.0, 26.0)) { mut v =>
-                v.canvas_static("rings", ui.Size { w: 26.0, h: 26.0 }) { mut c =>
-                    let mid = ui.canvas.Pt.new(13.0, 13.0)
-                    for i in 0..12 {
-                        let f = i.to_f32() / 12.0
-                        let gap = 0.026
-                        c.arc(mid, 10.2, f * motion.TAU - 1.5707963 + gap, (f + 1.0) * motion.TAU - 1.5707963 - gap,
-                            ui.canvas.StrokeStyle { width: 4.0, ink: ui_rgb(branch_color(i)) })
-                    }
-                }
-                mark(mut v, 10.0, 10.0, 6.0, 6.0, p.accent, 3.0)
+            box_at(mut v, "tile", 0.0, 0.0, 26.0, 26.0, fill(mut v, 0x3b1020, 6.0))
+            v.canvas_static("roots", ui.Size { w: 26.0, h: 26.0 }) { mut c =>
+                let root_ink = ui.Color.from_rgb(0xef5564, 1.0)
+                let root_soft = ui.Color.from_rgb(0xc52b49, 1.0)
+                let thick = ui.canvas.StrokeStyle { width: 1.9, ink: root_ink }
+                let thin = ui.canvas.StrokeStyle { width: 1.35, ink: root_soft }
+                c.cubic_bezier(ui.canvas.Pt.new(13.0, 10.6), ui.canvas.Pt.new(13.0, 12.4),
+                    ui.canvas.Pt.new(13.0, 14.6), ui.canvas.Pt.new(13.0, 17.8), thick)
+                c.cubic_bezier(ui.canvas.Pt.new(13.0, 17.4), ui.canvas.Pt.new(13.15, 19.0),
+                    ui.canvas.Pt.new(12.85, 20.7), ui.canvas.Pt.new(13.0, 22.4), thin)
+                c.cubic_bezier(ui.canvas.Pt.new(12.7, 14.1), ui.canvas.Pt.new(11.1, 15.3),
+                    ui.canvas.Pt.new(8.8, 16.1), ui.canvas.Pt.new(6.0, 17.9), thin)
+                c.cubic_bezier(ui.canvas.Pt.new(13.3, 14.1), ui.canvas.Pt.new(14.9, 15.3),
+                    ui.canvas.Pt.new(17.2, 16.1), ui.canvas.Pt.new(20.0, 17.9), thin)
+                c.cubic_bezier(ui.canvas.Pt.new(12.85, 16.7), ui.canvas.Pt.new(11.8, 18.5),
+                    ui.canvas.Pt.new(10.1, 19.5), ui.canvas.Pt.new(8.2, 22.0), thin)
+                c.cubic_bezier(ui.canvas.Pt.new(13.15, 16.7), ui.canvas.Pt.new(14.2, 18.5),
+                    ui.canvas.Pt.new(15.9, 19.5), ui.canvas.Pt.new(17.8, 22.0), thin)
+                c.tri_solid(ui.canvas.Pt.new(13.0, 3.2), ui.canvas.Pt.new(10.35, 9.1),
+                    ui.canvas.Pt.new(15.65, 9.1), ui_rgb(0xff9184), 0)
             }
+            box_at(mut v, "seed", 10.1, 6.2, 5.8, 5.8, fill(mut v, 0xff9184, 2.9))
+            box_at(mut v, "shine", 11.3, 7.1, 1.2, 2.1, fill(mut v, 0xffd6c8, 0.6))
         }
         caption(mut v, "brand-name", 50.0, 12.0, w - 100.0, 30.0, "Bloodroot", 16.5, true, p.text, .Left)
         if !a.disks.is_empty() {

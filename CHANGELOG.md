@@ -22,6 +22,16 @@
   re-prepared instead of patching unknown code. Public PDB files are downloaded
   from `msdl.microsoft.com` on first enable and after Windows updates.
 
+### Changed
+
+- **Refreshed identity and README.** A crimson blood drop feeding a root system
+  on a deep oxblood tile replaces the sunburst app icon in
+  `packaging/AppIcon.png` and `AppIcon.ico`. The same mark is embedded in the
+  executable icon, shown in the title bar and taskbar, and drawn in the sidebar
+  brand. The README now documents the current UI, map projections, Settings
+  opt-ins, Index search, CLI and Explorer integration, with new Orbit/Sunburst,
+  Blocks 3D, Treemap and Settings screenshots (synthetic demo data).
+
 ### Verified
 
 - `blood check src`, `blood lint src` (only the existing `github_at` advice),
@@ -33,6 +43,10 @@
   after disabling and F5 the folder cells returned to blank and the HKCU Run
   entry and watcher were removed. Re-enabling in the same Explorer process
   restored the sizes.
+- Rendered verification: the new icon was inspected at 1024 px and at ICO sizes
+  from 16 to 256 px, the rebuilt executable embedded the updated icon and hook
+  DLL, and the sidebar mark plus the refreshed Orbit, Blocks 3D, Treemap and
+  Settings captures were inspected from the current build.
 
 ## 0.8.0 - 2026-12-26
 
