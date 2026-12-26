@@ -24,11 +24,13 @@
 
 ### Changed
 
-- **Refreshed identity and README.** A crimson blood drop feeding a root system
-  on a deep oxblood tile replaces the sunburst app icon in
+- **Refreshed identity and README.** A crimson blood drop feeding a connected
+  root system on a deep oxblood tile replaces the sunburst app icon in
   `packaging/AppIcon.png` and `AppIcon.ico`. The same mark is embedded in the
   executable icon, shown in the title bar and taskbar, and drawn in the sidebar
-  brand. The README now documents the current UI, map projections, Settings
+  brand. The trunk, taproot and primaries form one seamless silhouette, and the
+  two secondary roots fork directly off the primaries instead of meeting as
+  separate strokes. The README now documents the current UI, map projections, Settings
   opt-ins, Index search, CLI and Explorer integration, with new Orbit/Sunburst,
   Blocks 3D, Treemap and Settings screenshots (synthetic demo data).
 

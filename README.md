@@ -44,7 +44,7 @@ Both switches are off by default and write only per-user state. See [Explorer in
 
 - **Native Windows interface.** Built with Blood's `ui` package (DirectComposition/D3D12), with Orbit and Outline layouts, Sunburst/Blocks 3D/Treemap projections, sidebar navigation, scan search, Findings, Collector, Index search, Settings and scan details.
 - **Lightweight renderer.** Bloodroot defaults to `ui`'s WARP CPU rasterizer to keep memory low and avoid large D3D12 driver allocations (about 30 MB active private working set for an empty window on the development machine). Set `BLOODROOT_USE_GPU=1` (or `BLOOD_UI_FORCE_WARP=0`) for hardware D3D12: rendering moves off the CPU during animations but keeps roughly 75–80 MB of GPU driver state alive. The restored 8.6M-node C: snapshot uses about 42 MB active private working set with the default WARP path.
-- **Blood visual language and refreshed identity.** Near-black dark surfaces, crimson accents, Cascadia Mono/Consolas typography, red ink markers and a warm paper light theme. The new app icon is a crimson blood drop feeding a root system on a deep oxblood tile. The same mark is embedded in the executable, shown in the title bar/taskbar, and drawn in the sidebar. `python scripts/make-icon.py packaging` reproduces `AppIcon.png` and `AppIcon.ico`.
+- **Blood visual language and refreshed identity.** Near-black dark surfaces, crimson accents, Cascadia Mono/Consolas typography, red ink markers and a warm paper light theme. The new app icon is a crimson blood drop feeding a connected five-way root system on a deep oxblood tile. The same mark is embedded in the executable, shown in the title bar/taskbar, and drawn in the sidebar. `python scripts/make-icon.py packaging` reproduces `AppIcon.png` and `AppIcon.ico`.
 - **Live recursive scan.** Open a folder from the command line, choose **Open folder…**, or start from your home folder. The map fills in as the worker scans. Hard-linked files share one copy of their bytes and are counted once by file id. The same bulk listing speeds up cleanup estimates.
 - **Background scanning.** Switching to Index search, Home, All disks or another location keeps the running scan alive. A requested location is queued until the current scan finishes, and the top bar shows a live **Scanning NN%** shortcut back to the progress view. Only **Cancel** stops a scan. Closing cancels the scan, background estimates and pending index reads immediately.
 - **Modification dates.** Files and folders carry their last-write time from the same directory listing. The Outline shows a **Modified** column when the table is wide enough, and inspector/Item details panels show `Modified …`. Older saved scans without timestamps show "not recorded" until the next manual scan.
@@ -93,7 +93,7 @@ python scripts/postbuild.py dist/bloodroot.exe
 .\dist\bloodroot.exe "$env:USERPROFILE"
 ```
 
-`scripts/build-explorer-hook.ps1` compiles the opt-in hook DLL and vendored MinHook (BSD-2-Clause) into `dist\BloodrootExplorerHook.dll`. `scripts/postbuild.py` finishes the linked executable: it marks the PE as a Windows GUI program (no console window on launch, CLI output reattaches to a parent terminal), embeds `packaging/AppIcon.ico` as the executable/window icon, and embeds `dist\BloodrootExplorerHook.dll` as the RCDATA resource used by the opt-in. Run `python scripts/make-icon.py packaging` after changing the icon artwork. The source icon is drawn programmatically from the blood drop and root paths.
+`scripts/build-explorer-hook.ps1` compiles the opt-in hook DLL and vendored MinHook (BSD-2-Clause) into `dist\BloodrootExplorerHook.dll`. `scripts/postbuild.py` finishes the linked executable: it marks the PE as a Windows GUI program (no console window on launch, CLI output reattaches to a parent terminal), embeds `packaging/AppIcon.ico` as the executable/window icon, and embeds `dist\BloodrootExplorerHook.dll` as the RCDATA resource used by the opt-in. Run `python scripts/make-icon.py packaging` after changing the icon artwork. The source icon is drawn programmatically from a blood drop and one connected root silhouette.
 
 If Visual Studio is not already initialized in your shell, call its `VsDevCmd.bat -arch=x64` before running Blood. The CI workflow shows the complete environment setup.
 
@@ -268,7 +268,7 @@ node scripts/sync-version.mjs               # sync package.blood/version/service
 .\scripts\build-installer.ps1               # Inno Setup 6
 ```
 
-The app icon source lives in `scripts/make-icon.py`. It draws a crimson blood drop over a five-way root system on a deep oxblood rounded tile, then exports every ICO size from 16 to 256 pixels. The sidebar brand in `src/view_sidebar.blood` mirrors that mark with vector primitives.
+The app icon source lives in `scripts/make-icon.py`. It draws a crimson blood drop over one connected five-way root system on a deep oxblood rounded tile, then exports every ICO size from 16 to 256 pixels. The trunk, taproot and primaries share one filled silhouette, and the secondaries fork directly off the primaries. The sidebar brand in `src/view_sidebar.blood` mirrors that mark with vector primitives and a filled root flare.
 
 Upstream provenance and the feature transfer map are in [docs/UPSTREAM.md](docs/UPSTREAM.md).
 

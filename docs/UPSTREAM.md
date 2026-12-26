@@ -61,8 +61,8 @@ Not transferred in this initial slice:
 
 ## Asset and benchmark note
 
-The app icon is a Bloodroot-specific crimson blood drop feeding a five-way root
-system on a deep oxblood tile (`packaging/AppIcon.png`). The sidebar brand mark
+The app icon is a Bloodroot-specific crimson blood drop feeding a connected
+five-way root system on a deep oxblood tile (`packaging/AppIcon.png`). The sidebar brand mark
 in `src/view_sidebar.blood` draws the same motif with vector primitives.
 `docs/bloodroot-windows.png`, `docs/bloodroot-blocks3d.png`,
 `docs/bloodroot-treemap.png` and `docs/bloodroot-settings.png` are Windows
