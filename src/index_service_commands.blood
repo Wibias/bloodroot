@@ -2,19 +2,17 @@ namespace bloodroot_index
 
 const SERVICE_TASK: str = "BloodrootIndex"
 
-priv fn run_schtasks(args: Vec<str>) -> (bool, str) needs { std.sys.Process } {
-    let cmd = std.sys.command("schtasks.exe")
-    std.sys.timeout(mut cmd, 30_000_000_000)
-    for arg in args { std.sys.arg(mut cmd, arg) }
-    try {
-        let out = std.sys.Process.run_status(cmd)?
-        let ok = out.status is .Code { code: 0 }
-        if ok { (true, out.stdout.trim().clone()) }
-        else {
-            let err = out.stderr.trim()
-            if !err.is_empty() { (false, err.clone()) } else { (false, out.stdout.trim().clone()) }
-        }
-    } catch { std.sys.IoError { .. } => (false, "schtasks did not start") }
+priv fn run_schtasks(args: Vec<str>) -> (bool, str) needs { WinIpcSys } {
+    // Hidden child: schtasks is a console program and would otherwise flash a
+    // console window when the Settings switch or logon setup runs elevated.
+    let params = ""
+    for arg in args {
+        if !params.is_empty() { params.push(" ") }
+        params.push("\"${arg.replace("\"", "\\\"")}\"")
+    }
+    let code = ipc_run_hidden("C:/Windows/System32/schtasks.exe", params)
+    if code == 0 { (true, "") }
+    else { (false, "schtasks failed (exit ${code})") }
 }
 
 pub fn cmd_status(_o: IndexArgs) -> u8 needs { std.sys.Stdio, WinIpcSys } {
@@ -100,7 +98,7 @@ priv fn stop_pipe_service() needs { WinIpcSys, std.sys.Clock } {
     std.sys.Clock.sleep(std.time.millis(350))
 }
 
-pub fn cmd_service(o: IndexArgs) -> u8 needs { std.sys.Stdio, std.sys.Process, std.sys.Clock, WinIpcSys, WinAdminSys } {
+pub fn cmd_service(o: IndexArgs) -> u8 needs { std.sys.Stdio, std.sys.Clock, WinIpcSys, WinAdminSys } {
     let action = o.query.trim()
     if action == "status" {
         let (installed, detail) = run_schtasks(["Query", "/TN", SERVICE_TASK, "/FO", "LIST"])

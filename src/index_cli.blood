@@ -147,7 +147,7 @@ pub fn win32_hint(code: u32) -> str {
     }
 }
 
-pub fn index_cli(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.tasks.Tasks, WinListSys, NtfsSys, WinIpcSys, WinAdminSys } {
+pub fn index_cli(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, WinListSys, NtfsSys, WinIpcSys, WinAdminSys } {
     let command = args.get_cloned(0u64) ?? "--help"
     if command == "--help" || command == "-h" || command == "help" {
         let _ = std.sys.Stdio.write_out_or_broken_pipe(INDEX_USAGE) ?? false

@@ -31,7 +31,7 @@ priv struct ServiceShared {
 
 priv struct WorkItem { slot: u64, root: str }
 
-pub fn cmd_serve(o: IndexArgs) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.tasks.Tasks, WinIpcSys, WinAdminSys, WinListSys, NtfsSys } {
+pub fn cmd_serve(o: IndexArgs) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, WinIpcSys, WinAdminSys, WinListSys, NtfsSys } {
     if !o.elevated_child && !o.no_elevate && !ipc_is_elevated() {
         let exe = current_exe()
         if !exe.is_empty() {
@@ -189,7 +189,7 @@ priv fn snapshot_drives(shared: ServiceShared) -> Vec<ServiceDrive> {
     }
 }
 
-priv fn service_maintenance(shared: ServiceShared, elevated: bool, interval_ms: u64, build_missing: bool) needs { std.sys.Clock, std.sys.Fs, std.sys.Process, WinAdminSys, WinListSys, NtfsSys } {
+priv fn service_maintenance(shared: ServiceShared, elevated: bool, interval_ms: u64, build_missing: bool) needs { std.sys.Clock, std.sys.Fs, WinAdminSys, WinIpcSys, WinListSys, NtfsSys } {
     let last_update: u64 = 0u64
     loop {
         if shared.stop.load(.Acquire) { break }
@@ -253,15 +253,14 @@ priv fn usn_ahead(root: str, journal_id: u64, next_usn: u64) -> bool needs { Ntf
     st.journal_id != journal_id || st.next_usn != next_usn
 }
 
-priv fn run_child(exe: str, args: Vec<str>) -> bool needs { std.sys.Process } {
+priv fn run_child(exe: str, args: Vec<str>) -> bool needs { WinIpcSys } {
     if exe.is_empty() { return false }
-    let cmd = std.sys.command(exe)
-    std.sys.timeout(mut cmd, 600_000_000_000)
-    for arg in args { std.sys.arg(mut cmd, arg) }
-    try {
-        let out = std.sys.Process.run_status(cmd)?
-        out.status is .Code { code: 0 }
-    } catch { std.sys.IoError { .. } => false }
+    let params = ""
+    for arg in args {
+        if !params.is_empty() { params.push(" ") }
+        params.push("\"${arg.replace("\"", "\\\"")}\"")
+    }
+    ipc_run_hidden(exe, params) == 0
 }
 
 priv fn finish_slot(shared: ServiceShared, slot: u64, root: str, error: str) needs { std.sys.Fs } {
@@ -293,14 +292,14 @@ priv fn finish_slot(shared: ServiceShared, slot: u64, root: str, error: str) nee
     }
 }
 
-priv fn run_build(shared: ServiceShared, elevated: bool, item: WorkItem) needs { std.sys.Process, std.sys.Fs, WinAdminSys } {
+priv fn run_build(shared: ServiceShared, elevated: bool, item: WorkItem) needs { std.sys.Fs, WinAdminSys, WinIpcSys } {
     let args: Vec<str> = ["index", "build", item.root.clone(), "--no-elevate"]
     if !elevated { args.push("--walk") }
     let ok = run_child(current_exe(), args)
     finish_slot(shared, item.slot, item.root.clone(), if ok { "" } else { "build command failed" })
 }
 
-priv fn run_update(shared: ServiceShared, item: WorkItem) needs { std.sys.Process, std.sys.Fs, WinAdminSys } {
+priv fn run_update(shared: ServiceShared, item: WorkItem) needs { std.sys.Fs, WinAdminSys, WinIpcSys } {
     let args: Vec<str> = ["index", "update", item.root.clone(), "--elevated", "--no-elevate"]
     let ok = run_child(current_exe(), args)
     finish_slot(shared, item.slot, item.root.clone(), if ok { "" } else { "USN update failed; rebuild needed" })

@@ -2,7 +2,7 @@
 
 **See where every byte takes root.**
 
-Bloodroot is a native Windows disk-space explorer written in [Blood](https://github.com/anomalyco/blood). It combines the live proportional map and cleanup workflow of [Petal](https://github.com/henrydennis/petal) with project-focused cleanup findings and read-only Git worktree review from [Leech](https://github.com/cyriltovena/leech). Current release line: **0.10.0**.
+Bloodroot is a native Windows disk-space explorer written in [Blood](https://github.com/anomalyco/blood). It combines the live proportional map and cleanup workflow of [Petal](https://github.com/henrydennis/petal) with project-focused cleanup findings and read-only Git worktree review from [Leech](https://github.com/cyriltovena/leech). Current release line: **0.10.1**.
 
 ![Bloodroot Dashboard](docs/bloodroot-dashboard.png)
 
@@ -33,7 +33,7 @@ Bloodroot is a native Windows disk-space explorer written in [Blood](https://git
 | Cleanup | Findings and Collector, confirmed moves to the Windows Recycle Bin |
 | Explorer | Optional per-user context menu and opt-in folder-size column hook |
 | Footprint | About 30 MB active private working set for an empty window on the WARP default |
-| Version | 0.10.0 |
+| Version | 0.10.1 |
 
 ## Quick start
 
@@ -269,6 +269,7 @@ python scripts/postbuild.py dist/bloodroot.exe
 - **Logical sizes.** Sizes are logical file sizes, not NTFS cluster allocation or deduplicated clone accounting. Deletion estimates are approximate. Hard-linked files share one copy of their bytes and are counted once by file id.
 - **Saved scans.** A finished scan is written to a compact disk-backed snapshot at `%LOCALAPPDATA%\Bloodroot\last-scan.bin` and memory-mapped on reopen. Older v1/v2 snapshots convert once on load. Moves to the Recycle Bin use private copy-on-write mappings and never rewrite the saved snapshot.
 - **Renderer memory.** Bloodroot defaults to the WARP CPU rasterizer to keep memory low: about 30 MB active private working set for an empty window, about 42 MB with an 8.6M-node C: snapshot. `BLOODROOT_USE_GPU=1` (or `BLOOD_UI_FORCE_WARP=0`) selects hardware D3D12: animations move off the CPU but about 75–80 MB of GPU driver state stays alive.
+- **No console windows.** Bloodroot is a GUI-subsystem executable and runs its helpers hidden: the PowerShell-backed folder picker and Recycle Bin actions, Index task setup (`schtasks`) and Index maintenance children never open a visible console or PowerShell window.
 - **Background file-watch events** do not rewrite the live tree on Windows. Use **Rescan** or restart to pick up external changes.
 - **Index limits.** The MFT/USN path needs NTFS and elevation. Starting `serve` by hand unelevated skips pending drives until Rebuild unless `--all` was passed. Walk-built indexes are manual snapshots.
 - **Not merged or not included.** Leech's animated layered path cutaway and age/category range filter are not merged; Blocks 3D is Bloodroot's own overview. Replacing Explorer's search box is not included. macOS packaging, APFS tests and AppKit code are not part of this repository.

@@ -1,6 +1,6 @@
 namespace bloodroot
 
-pub bundle AdminServices = { Platform, std.tasks.Tasks, std.sys.Process }
+pub bundle AdminServices = { Platform, std.tasks.Tasks, std.sys.Process, bloodroot_index.WinIpcSys }
 
 @derive(std.Json)
 pub struct AdminJob {

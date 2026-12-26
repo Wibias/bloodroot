@@ -2,7 +2,7 @@ namespace bloodroot
 
 // Optional per-user Explorer integration. Only writes HKCU class entries for
 // the current executable; never touches HKLM or system-wide policies.
-pub fn set_explorer_menu(enable: bool) -> bool needs { Platform, std.sys.Process } {
+pub fn set_explorer_menu(enable: bool) -> bool needs { Platform, bloodroot_index.WinIpcSys } {
     let on: u64 = if enable { 1u64 } else { 0u64 }
     let script = "$$ErrorActionPreference='Stop'; $$roots=@('HKCU:\\Software\\Classes\\Directory\\shell\\Bloodroot','HKCU:\\Software\\Classes\\Drive\\shell\\Bloodroot','HKCU:\\Software\\Classes\\Directory\\Background\\shell\\Bloodroot'); if (${on} -eq 1) { $$me=Get-CimInstance Win32_Process -Filter ('ProcessId=' + $$PID); $$parent=Get-CimInstance Win32_Process -Filter ('ProcessId=' + $$me.ParentProcessId); $$exe=$$parent.ExecutablePath; if (-not $$exe) { exit 2 }; $$q=[char]34; $$icon=$$exe + ',0'; foreach ($$root in $$roots) { New-Item -Path $$root -Force | Out-Null; Set-Item -Path $$root -Value 'Open in Bloodroot'; Set-ItemProperty -Path $$root -Name 'Icon' -Value $$icon; $$arg=if ($$root -like '*Background*') { '%V' } else { '%1' }; $$cmd=$$q + $$exe + $$q + ' ' + $$q + $$arg + $$q; New-Item -Path ($$root + '\\command') -Force | Out-Null; Set-Item -Path ($$root + '\\command') -Value $$cmd }; exit 0 }; foreach ($$root in $$roots) { if (Test-Path -LiteralPath $$root) { Remove-Item -LiteralPath $$root -Recurse -Force } }; exit 0"
     powershell_run(script).0

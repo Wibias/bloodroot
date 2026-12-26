@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.10.1 - 2026-12-26
+
+### Fixed
+
+- **No console or PowerShell flashes.** GUI helpers now run hidden: the
+  PowerShell-backed folder picker, Recycle Bin actions and Explorer menu setup
+  write a temporary UTF-8 script and use the new `CREATE_NO_WINDOW` captured
+  runner, while `schtasks` task setup and Index maintenance children use a
+  hidden waiting runner. Starting Bloodroot spawns no console helper, and
+  enabling/disabling Bloodroot Index no longer flashes a console window.
+
+### Verified
+
+- `blood check src`, `blood lint src` (only the existing `github_at` advice),
+  `blood test` (64/64), `node scripts/sync-version.mjs --check` (0.10.1),
+  Windows build/postbuild and `bloodroot --version` pass.
+- Process verification: the hidden `schtasks` runner returned the expected
+  service status, the folder-picker PowerShell helper ran hidden without a
+  visible console window, and starting the app spawned no child processes.
+
 ## 0.10.0 - 2026-12-26
 
 ### Added
