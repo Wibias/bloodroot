@@ -18,7 +18,8 @@
 
 extern uint64_t bloodroot_ntfs_open(const uint16_t* root, size_t root_len, int32_t* err);
 extern void bloodroot_ntfs_close(uint64_t handle);
-extern int64_t bloodroot_ntfs_mft_next(uint64_t handle, uint8_t* out, size_t out_cap, int32_t* err);
+extern void bloodroot_ntfs_rewind(uint64_t handle);
+extern int64_t bloodroot_ntfs_mft_next_filtered(uint64_t handle, uint8_t* out, size_t out_cap, int32_t* err, uint32_t kind_filter);
 extern uint64_t bloodroot_tree_writer_node(uint64_t handle, const uint8_t* name, size_t name_len,
     uint32_t kind, uint32_t parent, uint64_t size, uint64_t items, uint64_t modified);
 extern int32_t bloodroot_tree_writer_set_size_items(uint64_t handle, uint32_t ix, uint64_t size, uint64_t items);
@@ -55,6 +56,8 @@ typedef struct {
     size_t edge_cap;
     uint32_t* head;
     uint32_t* tail;
+    uint32_t* dir_map;
+    uint32_t dir_map_mask;
     uint32_t* dir_parent;
     uint64_t* dir_size;
     uint64_t* dir_items;
@@ -134,6 +137,44 @@ static int find_dir(const MftDir* dirs, size_t count, uint64_t record) {
     return -1;
 }
 
+static uint32_t dir_hash(uint64_t record) {
+    uint32_t h = (uint32_t)record ^ (uint32_t)(record >> 32);
+    h ^= h >> 16; h *= 0x7feb352du;
+    h ^= h >> 15; h *= 0x846ca68bu;
+    return h ^ (h >> 16);
+}
+
+static int dir_map_build(MftScan* s) {
+    if (s->dir_count > 0x08000000u) return 0;
+    size_t cap = 16u;
+    while (cap < s->dir_count * 2u) {
+        if (cap > 0x40000000u) return 0;
+        cap <<= 1u;
+    }
+    uint32_t* map = (uint32_t*)calloc(cap, sizeof(uint32_t));
+    if (!map) return 0;
+    uint32_t mask = (uint32_t)(cap - 1u);
+    for (size_t i = 0u; i < s->dir_count; i++) {
+        uint32_t pos = dir_hash(s->dirs[i].record) & mask;
+        while (map[pos] != 0u) pos = (pos + 1u) & mask;
+        map[pos] = (uint32_t)(i + 1u);
+    }
+    s->dir_map = map;
+    s->dir_map_mask = mask;
+    return 1;
+}
+
+static int find_dir_mapped(const MftScan* s, uint64_t record) {
+    if (!s->dir_map) return find_dir(s->dirs, s->dir_count, record);
+    uint32_t pos = dir_hash(record) & s->dir_map_mask;
+    for (;;) {
+        uint32_t v = s->dir_map[pos];
+        if (v == 0u) return -1;
+        if (s->dirs[v - 1u].record == record) return (int)(v - 1u);
+        pos = (pos + 1u) & s->dir_map_mask;
+    }
+}
+
 static int add_edge(MftScan* s, uint32_t parent, uint32_t child) {
     if (s->edge_count >= 0xFFFFFFF0ULL || parent >= s->dir_count + 1u) return 0;
     if (s->edge_count == s->edge_cap) {
@@ -163,7 +204,7 @@ static uint32_t ensure_dir_node(MftScan* s, size_t idx) {
         chain[n++] = cur;
         uint64_t parent_rec = s->dirs[cur].parent & BROOT_RECORD_MASK;
         if (parent_rec == s->dirs[cur].record) break;
-        int parent_idx = find_dir(s->dirs, s->dir_count, parent_rec);
+        int parent_idx = find_dir_mapped(s, parent_rec);
         if (parent_idx < 0) break;
         cur = (size_t)parent_idx;
     }
@@ -204,7 +245,7 @@ static int collect_dirs(uint64_t volume, MftDir** out_dirs, size_t* out_count, A
     int ok = dirs_add(&dirs, &count, &cap, names, 5u, 5u, 0u, root_name, 1u);
     while (ok) {
         int32_t err = 0;
-        int64_t got = bloodroot_ntfs_mft_next(volume, batch, BROOT_MFT_BATCH, &err);
+        int64_t got = bloodroot_ntfs_mft_next_filtered(volume, batch, BROOT_MFT_BATCH, &err, 1u);
         if (got < 0) { ok = 0; break; }
         if (got == 0) break;
         size_t used = (size_t)got, at = 0u;
@@ -240,7 +281,7 @@ static int emit_files(MftScan* s, uint64_t volume, size_t* created_dirs) {
     int ok = 1;
     for (;;) {
         int32_t err = 0;
-        int64_t got = bloodroot_ntfs_mft_next(volume, batch, BROOT_MFT_BATCH, &err);
+        int64_t got = bloodroot_ntfs_mft_next_filtered(volume, batch, BROOT_MFT_BATCH, &err, 2u);
         if (got < 0) { ok = 0; break; }
         if (got == 0) break;
         size_t used = (size_t)got, at = 0u;
@@ -252,7 +293,7 @@ static int emit_files(MftScan* s, uint64_t volume, size_t* created_dirs) {
             uint32_t record = ntfs_rd32(e);
             if (kind == 0u && record >= 16u) {
                 uint64_t parent_rec = ntfs_rd64(e + 16u) & BROOT_RECORD_MASK;
-                int pidx = find_dir(s->dirs, s->dir_count, parent_rec);
+                int pidx = find_dir_mapped(s, parent_rec);
                 if (pidx >= 0) {
                     uint32_t parent_ix = s->dirs[pidx].node_ix;
                     if (parent_ix < BROOT_SKIP_NODE && parent_ix < s->dir_nodes) {
@@ -307,7 +348,8 @@ int32_t bloodroot_ntfs_scan_tree(uint64_t writer, const uint16_t* root, size_t r
         free(names.bytes);
         return -1;
     }
-    bloodroot_ntfs_close(volume);
+    // Rewind the open handle for the file pass instead of reopening the volume.
+    bloodroot_ntfs_rewind(volume);
     MftScan s;
     memset(&s, 0, sizeof(s));
     s.writer = writer;
@@ -323,6 +365,7 @@ int32_t bloodroot_ntfs_scan_tree(uint64_t writer, const uint16_t* root, size_t r
     if (!s.head || !s.tail || !s.dir_parent || !s.dir_size || !s.dir_items || !ensure_node_cap(&s, slots)) {
         goto cleanup;
     }
+    if (!dir_map_build(&s)) goto cleanup;
     for (size_t i = 0u; i < slots; i++) {
         s.head[i] = UINT32_MAX;
         s.tail[i] = UINT32_MAX;
@@ -337,10 +380,9 @@ int32_t bloodroot_ntfs_scan_tree(uint64_t writer, const uint16_t* root, size_t r
         if (ix < BROOT_SKIP_NODE) touched = 1;
     }
     if (!touched) { goto cleanup; }
-    volume = bloodroot_ntfs_open(root, root_len, &open_err);
-    if (!volume) { bloodroot_ntfs_close(volume); goto cleanup; }
-    if (!emit_files(&s, volume, NULL)) { bloodroot_ntfs_close(volume); goto cleanup; }
+    if (!emit_files(&s, volume, NULL)) { goto cleanup; }
     bloodroot_ntfs_close(volume);
+    volume = 0u;
     // Aggregate subtree sizes bottom-up. Parent directories always have a
     // smaller writer node index than their children.
     for (uint32_t i = s.dir_nodes; i-- > 1u;) {
@@ -376,15 +418,16 @@ int32_t bloodroot_ntfs_scan_tree(uint64_t writer, const uint16_t* root, size_t r
     uint64_t stats[4] = { s.files, (uint64_t)(s.dir_nodes > 0u ? s.dir_nodes - 1u : 0u), s.dir_size[0], 0u };
     memcpy(out, stats, sizeof(stats));
     free(s.edges);
-    free(s.head); free(s.tail); free(s.dir_parent); free(s.dir_size); free(s.dir_items); free(s.node_sizes);
+    free(s.head); free(s.tail); free(s.dir_map); free(s.dir_parent); free(s.dir_size); free(s.dir_items); free(s.node_sizes);
     free(dirs);
     free(names.bytes);
     g_edge_sort_sizes = NULL;
     return 0;
 
 cleanup:
+    if (volume) bloodroot_ntfs_close(volume);
     g_edge_sort_sizes = NULL;
-    free(s.edges); free(s.head); free(s.tail); free(s.dir_parent);
+    free(s.edges); free(s.head); free(s.tail); free(s.dir_map); free(s.dir_parent);
     free(s.dir_size); free(s.dir_items); free(s.node_sizes);
     free(dirs);
     free(names.bytes);

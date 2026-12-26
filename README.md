@@ -105,11 +105,12 @@ Bloodroot never requests elevation for a scan on its own. A normal scan from a s
 
 ### Direct MFT scan
 
-- **Read-only volume access.** The scanner opens `\\.\<Drive>:` with `GENERIC_READ`, asks NTFS for the `$MFT` data runs and reads 1 MiB windows straight from that stream. Nothing is written to the scanned volume; the snapshot lives under `%LOCALAPPDATA%\Bloodroot` (or in a temporary file for CLI scans).
-- **Two passes.** Pass one collects in-use directory records, sorts them by record number and creates directory nodes parent-before-child. Pass two streams file records into their parent directory nodes, emitting one counted primary name and zero-byte names for extra hard links, then aggregates directory sizes and item counts bottom-up. Children are sorted by size before the writer finishes each directory.
+- **Read-only volume access.** The scanner opens `\\.\<Drive>:` with `GENERIC_READ`, asks NTFS for the `$MFT` data runs and reads 4 MiB windows straight from that stream. Nothing is written to the scanned volume; the snapshot lives under `%LOCALAPPDATA%\Bloodroot` (or in a temporary file for CLI scans).
+- **Two filtered passes.** Pass one consumes directory-only MFT batches, sorts them by record number and creates directory nodes parent-before-child. Pass two rewinds the same volume handle for file-only batches, attaches files to their parent nodes, emits one counted primary name and zero-byte names for extra hard links, then aggregates directory sizes and item counts bottom-up. Children are sorted by size before the writer finishes each directory. Parent directory lookups use a hash map.
+- **Fast record parsing.** Unused and extension records are rejected before any copy. In-use records get their update-sequence fixup in a stack buffer with no per-record heap allocation, `$DATA` and `$FILE_NAME` attributes are collected in one scan, ASCII names bypass the wide-character API, and a batch of the wrong kind exits after its first `$FILE_NAME`.
 - **Scope.** Only a drive root is eligible (`mft_root_candidate` accepts `C:`, `C:/`, `D:\` and so on). Subfolders always use the Walk path even when elevated. NTFS metadata records, orphans and directory records outside the root are skipped; hard links are counted once and totals are logical file sizes, not cluster allocation.
 - **Failure handling.** If the MFT cannot be opened or read before any tree nodes were created, the scan transparently falls back to Walk. A failure after nodes were written discards the snapshot instead of combining two different tree sources.
-- **Verification.** The synthetic MFT harness covers nested directories, hard links, orphan filtering, child ordering and totals; the scanner also has a unit test for drive-root detection. A live elevated MFT read needs a UAC-confirmed console, so it is a manual smoke check and is not exercised by CI or by the non-elevated Walk benchmark below.
+- **Verification.** The synthetic MFT harness covers nested directories, hard links, orphan filtering, child ordering, directory/file filtering and totals; the scanner also has a unit test for drive-root detection. A synthetic parser benchmark over 1024 mixed raw records (200 iterations) measured 2.0x faster unfiltered parsing and 2.9x faster two-pass filtered parsing than the previous parser (20.98 → 10.50 ms and 40.03 → 13.85 ms) with byte-identical output. A live elevated MFT read still needs a UAC-confirmed console, so it is a manual smoke check and is not exercised by CI or by the non-elevated Walk benchmark below.
 
 ### Parallel Walk fallback
 
@@ -135,8 +136,8 @@ WizTree's headline speed comes from reading the NTFS `$MFT` directly instead of 
 
 Current Bloodroot implementation choices leave measurable headroom:
 
-- **One pass instead of two.** The scanner currently reads and parses the whole MFT twice and copies every record into a heap buffer for update-sequence fixup, even when a pass only needs directories or files. Collecting files by parent record during a single pass, using a stack buffer for fixup, skipping unused records before parsing and converting each name once would cut parser work roughly in half.
-- **Parallel parsing.** Raw MFT reads are sequential 1 MiB windows on one thread. Parsing independent record batches in parallel and merging into one ordered tree writer could use more cores, at the cost of more complex aggregation.
+- **True single-pass layout.** The scanner still reads the MFT twice (directories, then files) to keep memory low, though each pass is now kind-filtered and the volume handle is rewound instead of reopened. Attaching files during the directory pass would require buffering or spilling file records until their parent directories are known, trading memory or a temporary file for the second raw read.
+- **Parallel parsing.** Raw MFT reads are sequential 4 MiB windows on one thread. Parsing independent record batches in worker threads and merging into one ordered tree writer could use more cores, at the cost of more complex aggregation and ordering.
 - **Not a simpler replacement:** `FSCTL_ENUM_USN_DATA` enumerates names with smaller records, but it carries no file sizes. It can help name-only Index search, yet Explore needs the MFT record data for byte-accurate sizes.
 
 </details>

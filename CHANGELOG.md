@@ -58,12 +58,24 @@
   totals, removing per-feature Base64 decoding. The Blood source stays
   canonical; `scripts/embed-model.py --check` guards the packed data in CI
   and release.
+- **Faster MFT parsing and Explore MFT passes.** MFT records now get
+  update-sequence fixup in a stack buffer instead of a heap allocation per
+  record, unused/extension records are rejected before the copy,
+  `$DATA` and `$FILE_NAME` attributes are collected in one scan, ASCII names
+  use a direct UTF-8 fast path, and the Explore directory/file passes consume
+  kind-filtered MFT batches that stop on the first `$FILE_NAME` of the wrong
+  kind. The volume handle is rewound between passes instead of reopened,
+  raw MFT reads use 4 MiB windows instead of 1 MiB, and file-parent lookups
+  use a hash map. A synthetic parser benchmark over 1024 mixed records
+  measured 2.0x faster unfiltered parsing and 2.9x faster two-pass filtered
+  parsing with byte-identical output; this measures parser CPU, not a live
+  elevated MFT wall-clock run.
 - **Scan documentation and comparison.** README now documents the direct MFT
   Explore scan, its failure/fallback rules, the parallel Walk reader,
-  verification limits, the measured WizTree 4.35 comparison and remaining
-  MFT performance headroom, plus the version/tag release workflow. The
-  outdated test count was corrected to 69 and Explore scanning is no longer
-  listed as a Settings toggle.
+  verification limits, the measured WizTree 4.35 comparison, the implemented
+  parser optimizations and remaining MFT headroom, plus the version/tag
+  release workflow. The outdated test count was corrected to 69 and Explore
+  scanning is no longer listed as a Settings toggle.
 
 ### Verified
 
@@ -74,8 +86,17 @@
 - Non-elevated drive-root scan on `E:/` fell back to Walk and returned the
   same 3 files, 1 folder and 33,554,520 bytes as the pre-MFT binary. The
   synthetic MFT C harness passed nested-folder, hardlink, orphan and
-  root-total assertions (4 files, 4 dirs, 35 bytes). The live elevated MFT
-  open still requires a UAC-confirmed console/volume.
+  root-total assertions (4 files, 4 dirs, 35 bytes), including
+  directory/file filtering and the single-open/rewind flow. The live
+  elevated MFT open still requires a UAC-confirmed console/volume.
+- Synthetic parser equivalence and CPU benchmark (old vs new, 1024 generated
+  raw records covering ASCII and Unicode names, hard links, POSIX directory
+  pairs, resident and non-resident `$DATA`, unused/extension/no-name records):
+  unfiltered output was byte-identical, and old all-parse filtered to
+  directories/files matched the new filtered passes exactly (171 dir
+  entries, 684 file entries, matching hashes). 200 iterations took
+  20.98 ms → 10.50 ms unfiltered and 40.03 ms → 13.85 ms for the two
+  filtered passes (2.0x and 2.9x; parser CPU only, no disk I/O).
 - Warm `scan C:\Program Files --json --depth 0 --top 1` comparison: sequential
   Walk took 3.08-3.59 s, parallel-prefetch Walk 2.26-2.73 s (about 25-30%
   faster) with identical 350,337 files, 35,718 folders, 91,411,135,514 bytes

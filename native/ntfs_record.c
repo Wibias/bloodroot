@@ -118,6 +118,15 @@ int ntfs_parse_runs(const uint8_t* rec, size_t len, NtfsRun* runs, uint32_t max_
 
 int ntfs_utf16_to_utf8(const uint8_t* src, size_t units, char* out, size_t out_cap) {
     if (units == 0u || units > 255u) return 0;
+    int ascii = 1;
+    for (size_t i = 0; i < units; i++) {
+        if (src[i * 2u + 1u] != 0u || (src[i * 2u] & 0x80u) != 0u) { ascii = 0; break; }
+    }
+    if (ascii) {
+        if (out_cap < units) return 0;
+        for (size_t i = 0; i < units; i++) out[i] = (char)src[i * 2u];
+        return (int)units;
+    }
     wchar_t wbuf[256];
     for (size_t i = 0; i < units; i++) wbuf[i] = (wchar_t)ntfs_rd16(src + i * 2u);
     int n = WideCharToMultiByte(CP_UTF8, 0, wbuf, (int)units, out, (int)out_cap, NULL, NULL);
@@ -129,34 +138,26 @@ int ntfs_utf16_to_utf8(const uint8_t* src, size_t units, char* out, size_t out_c
 // the header is 1 for additional hard-link names). Returns bytes written
 // (0 when the record is unused, an extension record, or has no name), or -1
 // when out is too small.
-int64_t bloodroot_ntfs_parse_record(const uint8_t* raw, size_t raw_len, uint32_t record_no, uint8_t* out, size_t out_cap) {
+// kind_filter: 0 = files and directories, 1 = directories only (primary
+// name), 2 = files only (all hard-link names). Filtering exits as soon as the
+// first $FILE_NAME reveals a record of the other kind.
+static int64_t parse_record_ex(const uint8_t* raw, size_t raw_len, uint32_t record_no,
+                               uint8_t* out, size_t out_cap, uint32_t kind_filter) {
     if (raw == NULL || raw_len < 48u || memcmp(raw, "FILE", 4) != 0) return 0;
-    uint8_t* rec = (uint8_t*)malloc(raw_len);
+    // The record flags and base-record reference live in the first sector
+    // header, outside the bytes replaced by the update sequence array.
+    if ((ntfs_rd16(raw + 0x16) & 1u) == 0u || ntfs_rd64(raw + 0x20) != 0u) return 0;
+    uint8_t stack_buf[4096];
+    uint8_t* rec = raw_len <= sizeof(stack_buf) ? stack_buf : (uint8_t*)malloc(raw_len);
     if (!rec) return 0;
     memcpy(rec, raw, raw_len);
-    if (!ntfs_fixup(rec, raw_len)) { free(rec); return 0; }
-    uint16_t flags = ntfs_rd16(rec + 0x16);
-    if ((flags & 1u) == 0u || ntfs_rd64(rec + 0x20) != 0u) { free(rec); return 0; }
+    int64_t result = 0;
+    if (!ntfs_fixup(rec, raw_len)) goto done;
     uint16_t first = ntfs_rd16(rec + 0x14);
     uint32_t used = ntfs_rd32(rec + 0x18);
     if (used < 48u || used > raw_len) used = (uint32_t)raw_len;
     uint64_t data_size = 0;
     int data_found = 0;
-    size_t scan = first;
-    while (scan + 4u <= used) {
-        uint32_t type = ntfs_rd32(rec + scan);
-        if (type == 0xFFFFFFFFu) break;
-        uint32_t alen = ntfs_rd32(rec + scan + 4u);
-        if (alen < 16u || scan + alen > used) break;
-        if (type == 0x80u && rec[scan + 9u] == 0u && !data_found) {
-            if (rec[scan + 8u] == 0u) {
-                if (alen >= 24u) { data_size = ntfs_rd32(rec + scan + 16u); data_found = 1; }
-            } else if (alen >= 64u) {
-                data_size = ntfs_rd64(rec + scan + 48u); data_found = 1;
-            }
-        }
-        scan += alen;
-    }
     const uint8_t* names[64];
     uint16_t units[64];
     uint8_t ns[64];
@@ -171,7 +172,13 @@ int64_t bloodroot_ntfs_parse_record(const uint8_t* raw, size_t raw_len, uint32_t
         if (type == 0xFFFFFFFFu) break;
         uint32_t alen = ntfs_rd32(rec + off + 4u);
         if (alen < 16u || off + alen > used) break;
-        if (type == 0x30u && rec[off + 8u] == 0u) {
+        if (type == 0x80u && rec[off + 9u] == 0u && !data_found) {
+            if (rec[off + 8u] == 0u) {
+                if (alen >= 24u) { data_size = ntfs_rd32(rec + off + 16u); data_found = 1; }
+            } else if (alen >= 64u) {
+                data_size = ntfs_rd64(rec + off + 48u); data_found = 1;
+            }
+        } else if (type == 0x30u && rec[off + 8u] == 0u) {
             uint32_t vlen = ntfs_rd32(rec + off + 16u);
             uint16_t voff = ntfs_rd16(rec + off + 20u);
             if (voff >= 24u && (size_t)voff + 0x42u <= alen && vlen >= 0x42u && (size_t)voff + vlen <= alen) {
@@ -179,12 +186,17 @@ int64_t bloodroot_ntfs_parse_record(const uint8_t* raw, size_t raw_len, uint32_t
                 uint8_t fn_len = v[0x40];
                 uint8_t fn_ns = v[0x41];
                 if (fn_len > 0u && fn_len <= 255u && 0x42u + (size_t)fn_len * 2u <= vlen && fn_ns != 2u && nnames < 64) {
+                    uint32_t fn_attrs = ntfs_rd32(v + 0x38);
+                    if (nnames == 0 && kind_filter != 0u) {
+                        int is_dir = (fn_attrs & (FILE_ATTRIBUTE_DIRECTORY | 0x10000000u)) != 0u;
+                        if ((kind_filter == 1u && !is_dir) || (kind_filter == 2u && is_dir)) goto done;
+                    }
                     names[nnames] = v + 0x42;
                     units[nnames] = fn_len;
                     ns[nnames] = fn_ns;
                     parents[nnames] = ntfs_rd64(v);
                     fnsizes[nnames] = ntfs_rd64(v + 0x30);
-                    fattrs[nnames] = ntfs_rd32(v + 0x38);
+                    fattrs[nnames] = fn_attrs;
                     fnmodified[nnames] = ntfs_local_unix_time(ntfs_rd64(v + 0x10));
                     nnames++;
                 }
@@ -192,7 +204,7 @@ int64_t bloodroot_ntfs_parse_record(const uint8_t* raw, size_t raw_len, uint32_t
         }
         off += alen;
     }
-    if (nnames == 0) { free(rec); return 0; }
+    if (nnames == 0) goto done;
     for (int i = 1; i < nnames; i++) {
         if (ns[0] == 0u && (ns[i] == 1u || ns[i] == 3u)) {
             const uint8_t* tp = names[0]; names[0] = names[i]; names[i] = tp;
@@ -221,14 +233,17 @@ int64_t bloodroot_ntfs_parse_record(const uint8_t* raw, size_t raw_len, uint32_t
     int primary = 0;
     for (int i = 0; i < nnames; i++) {
         if (names[i] == NULL) continue;
-        char utf8[BROOT_MAX_NAME];
-        int n = ntfs_utf16_to_utf8(names[i], units[i], utf8, sizeof(utf8));
-        if (n <= 0) continue;
-        if (out == NULL || out_cap < (size_t)written + BROOT_MFT_HEADER + (size_t)n) { free(rec); return -1; }
         // On disk the directory bit in a $FILE_NAME attribute is
         // 0x10000000 (FILE_ATTRIBUTE_DIRECTORY as exposed by Win32 is
         // 0x10, which older synthetic fixtures used). Accept both.
         int is_dir = (fattrs[i] & (FILE_ATTRIBUTE_DIRECTORY | 0x10000000u)) != 0u;
+        if (kind_filter == 1u && !is_dir) continue;
+        if (kind_filter == 2u && is_dir) continue;
+        if (kind_filter == 1u && primary) break;
+        char utf8[BROOT_MAX_NAME];
+        int n = ntfs_utf16_to_utf8(names[i], units[i], utf8, sizeof(utf8));
+        if (n <= 0) continue;
+        if (out == NULL || out_cap < (size_t)written + BROOT_MFT_HEADER + (size_t)n) { result = -1; goto done; }
         BloodrootMftEntry hdr;
         memset(&hdr, 0, sizeof(hdr));
         hdr.record = record_no;
@@ -245,14 +260,20 @@ int64_t bloodroot_ntfs_parse_record(const uint8_t* raw, size_t raw_len, uint32_t
         memcpy(out + written + BROOT_MFT_HEADER, utf8, (size_t)n);
         written += (int64_t)(BROOT_MFT_HEADER + (size_t)n);
     }
-    free(rec);
-    return written;
+    result = written;
+done:
+    if (rec != stack_buf) free(rec);
+    return result;
+}
+
+int64_t bloodroot_ntfs_parse_record(const uint8_t* raw, size_t raw_len, uint32_t record_no, uint8_t* out, size_t out_cap) {
+    return parse_record_ex(raw, raw_len, record_no, out, out_cap, 0u);
 }
 
 // Streams the next batch of in-use MFT records packed as BloodrootMftEntry
 // records. Returns bytes written (0 at end), -1 when out is too small (the
 // same records are retried), or -2 with err set on I/O failure.
-int64_t bloodroot_ntfs_mft_next(uint64_t handle, uint8_t* out, size_t out_cap, int32_t* err) {
+static int64_t mft_next_ex(uint64_t handle, uint8_t* out, size_t out_cap, int32_t* err, uint32_t kind_filter) {
     if (err) *err = 0;
     NtfsHandle* nh = (NtfsHandle*)(uintptr_t)handle;
     if (!nh || out == NULL) { if (err) *err = ERROR_INVALID_PARAMETER; return -2; }
@@ -271,12 +292,20 @@ int64_t bloodroot_ntfs_mft_next(uint64_t handle, uint8_t* out, size_t out_cap, i
         if (used + BROOT_MFT_HEADER + BROOT_MAX_NAME > out_cap) {
             return used > 0 ? (int64_t)used : -1;
         }
-        int64_t n = bloodroot_ntfs_parse_record(raw, nh->record_size, (uint32_t)rec_no, out + used, out_cap - used);
+        int64_t n = parse_record_ex(raw, nh->record_size, (uint32_t)rec_no, out + used, out_cap - used, kind_filter);
         if (n < 0) return used > 0 ? (int64_t)used : -1;
         if (n > 0) used += (size_t)n;
         nh->next_record++;
     }
     return (int64_t)used;
+}
+
+int64_t bloodroot_ntfs_mft_next_filtered(uint64_t handle, uint8_t* out, size_t out_cap, int32_t* err, uint32_t kind_filter) {
+    return mft_next_ex(handle, out, out_cap, err, kind_filter);
+}
+
+int64_t bloodroot_ntfs_mft_next(uint64_t handle, uint8_t* out, size_t out_cap, int32_t* err) {
+    return mft_next_ex(handle, out, out_cap, err, 0u);
 }
 
 int64_t bloodroot_ntfs_record(uint64_t handle, uint64_t file_ref, uint8_t* out, size_t out_cap, int32_t* err) {
