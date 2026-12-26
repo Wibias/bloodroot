@@ -140,7 +140,6 @@ priv fn Bloodroot.collector_item(a: Bloodroot, mut v: ui.View<UiMsg>, ix: u64, p
     let p = a.ink()
     let s = a.session
     let trashing = s.trashing
-    let count = s.collector.len()
     let done = s.trash_shown_done(a.now)
     let state: u8 = if !trashing { 0u8 } else if pos < done { 1u8 } else if pos == done { 2u8 } else { 3u8 }
     let moved_row = state == 1u8
@@ -173,12 +172,12 @@ priv fn Bloodroot.collector_item(a: Bloodroot, mut v: ui.View<UiMsg>, ix: u64, p
                         let fr = std.num.clamp(1.0 - (head - r) / tail, 0.0, 1.0)
                         let cl = ui.Color.from_rgb(0xd22436, 0.26 * fl * fl)
                         let cr = ui.Color.from_rgb(0xff7c8c, 0.26 * fr * fr)
-                        let a = ui.canvas.Pt.new(l, 0.0)
-                        let b = ui.canvas.Pt.new(r, 0.0)
-                        let cc = ui.canvas.Pt.new(r, row_h)
-                        let d = ui.canvas.Pt.new(l, row_h)
-                        c.tri(a, b, cc, cl, cr, cr, ui.engine.TRI_SHARP_CA)
-                        c.tri(a, cc, d, cl, cr, cl, ui.engine.TRI_SHARP_AB)
+                        let tl = ui.canvas.Pt.new(l, 0.0)
+                        let tr = ui.canvas.Pt.new(r, 0.0)
+                        let br = ui.canvas.Pt.new(r, row_h)
+                        let bl = ui.canvas.Pt.new(l, row_h)
+                        c.tri(tl, tr, br, cl, cr, cr, ui.engine.TRI_SHARP_CA)
+                        c.tri(tl, br, bl, cl, cr, cl, ui.engine.TRI_SHARP_AB)
                     }
                     if head >= 0.0 && head <= width {
                         c.line(ui.canvas.Pt.new(head, 2.0), ui.canvas.Pt.new(head, row_h - 2.0),
