@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.10.2 - 2026-12-26
+
+### Fixed
+
+- **Release EXE packaging.** The 0.10.1 release job ignored a failed Explorer
+  hook build (VS 2026 STL rejects Clang 20) and then kept going after
+  `postbuild.py` refused to finish. The published executable therefore stayed a
+  console-subsystem binary without embedded icon or hook payload: starting it
+  opened a console window and the title bar/taskbar icon was blank. The hook
+  build now prefers MSVC `cl.exe` (with `clang-cl` fallback), and the CI/release
+  workflows and `build-installer.ps1` fail immediately when the hook build,
+  postbuild, or the new `postbuild.py --check` verification fails.
+- **Postbuild verification.** `postbuild.py --check` verifies the Windows GUI
+  subsystem, embedded group icon and embedded Explorer hook payload without
+  launching the app; the installer script refuses to package an EXE that fails
+  it.
+
+### Verified
+
+- `blood check src`, `blood lint src` (only the existing `github_at` advice),
+  `blood test` (64/64), `node scripts/sync-version.mjs --check` (0.10.2),
+  hook build with MSVC `cl.exe`, Windows build/postbuild and
+  `postbuild.py --check` pass; the rebuilt executable reports `0.10.2`.
+- `postbuild.py --check` rejects the broken installed 0.10.1 executable
+  (console subsystem, no icon, no hook) and accepts the rebuilt 0.10.2 exe.
+
 ## 0.10.1 - 2026-12-26
 
 ### Fixed

@@ -5,12 +5,6 @@ param(
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 if (-not $Output) { $Output = Join-Path $root "dist\BloodrootExplorerHook.dll" }
-$clangCl = "C:\Program Files\LLVM\bin\clang-cl.exe"
-if (-not (Test-Path -LiteralPath $clangCl)) {
-    $cmd = Get-Command clang-cl.exe -ErrorAction SilentlyContinue
-    if (-not $cmd) { throw "clang-cl.exe was not found. Install LLVM or Visual Studio C++ Build Tools." }
-    $clangCl = $cmd.Source
-}
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
 if (Test-Path -LiteralPath $vswhere) {
     $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
@@ -23,6 +17,21 @@ if (Test-Path -LiteralPath $vswhere) {
         }
     }
 }
+# Prefer MSVC cl.exe: VS 2026 ships an STL that rejects Clang 20, and cl.exe
+# is already installed with the C++ build tools the hook needs. Keep clang-cl
+# as a fallback for smaller build environments.
+$compiler = $null
+$cl = Get-Command cl.exe -ErrorAction SilentlyContinue
+if ($cl) { $compiler = $cl.Source }
+if (-not $compiler) {
+    $clangCl = "C:\Program Files\LLVM\bin\clang-cl.exe"
+    if (-not (Test-Path -LiteralPath $clangCl)) {
+        $cmd = Get-Command clang-cl.exe -ErrorAction SilentlyContinue
+        if ($cmd) { $clangCl = $cmd.Source }
+    }
+    if (Test-Path -LiteralPath $clangCl) { $compiler = $clangCl }
+}
+if (-not $compiler) { throw "No C++ compiler found. Install Visual Studio C++ Build Tools or LLVM clang-cl." }
 $hookDir = Join-Path $root "native\explorer_hook"
 $minhook = Join-Path $hookDir "minhook"
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Output) | Out-Null
@@ -42,8 +51,8 @@ $args = @(
 ) + $sources + @(
     "/link", "ole32.lib", "oleaut32.lib", "shell32.lib", "shlwapi.lib", "user32.lib", "propsys.lib"
 )
-& $clangCl @args
-if ($LASTEXITCODE -ne 0) { throw "clang-cl failed with exit code $LASTEXITCODE" }
+& $compiler @args
+if ($LASTEXITCODE -ne 0) { throw "$([IO.Path]::GetFileName($compiler)) failed with exit code $LASTEXITCODE" }
 if (-not (Test-Path -LiteralPath $Output)) { throw "Hook DLL was not created: $Output" }
 Write-Output "explorer hook: $Output"
 

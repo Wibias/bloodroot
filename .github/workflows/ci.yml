@@ -45,12 +45,23 @@ jobs:
           node scripts/sync-version.mjs --check
           blood --version
           blood pkg fetch
+          if ($LASTEXITCODE -ne 0) { throw 'blood pkg fetch failed' }
           blood check src
+          if ($LASTEXITCODE -ne 0) { throw 'blood check failed' }
           blood lint src
+          if ($LASTEXITCODE -ne 0) { throw 'blood lint failed' }
           blood test
+          if ($LASTEXITCODE -ne 0) { throw 'blood test failed' }
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           pwsh -NoProfile -File scripts/build-explorer-hook.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Explorer hook build failed' }
           blood build bloodroot.main -o dist/bloodroot.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Blood build failed' }
           python scripts/postbuild.py dist/bloodroot.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Postbuild failed' }
+          python scripts/postbuild.py --check dist/bloodroot.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Postbuild verification failed' }
           & .\dist\bloodroot.exe --version
+          if ($LASTEXITCODE -ne 0) { throw 'Built executable did not run' }
           & .\dist\bloodroot.exe index --help | Select-Object -First 1
+          if ($LASTEXITCODE -ne 0) { throw 'Built executable Index help failed' }
