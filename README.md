@@ -63,7 +63,7 @@ The top bar holds history back/forward, breadcrumbs, **Scan details**, **Rescan*
 
 ## Views and map projections
 
-**Orbit** is the main Explore layout: the proportional map sits beside the expandable folder tree and the selection bar. The heading offers **Orbit** and **Outline**, and **Color by** switches between folder hierarchy, file kind and cleanup safety.
+**Orbit** is the main Explore layout: the proportional map sits beside the expandable folder tree and the selection bar. The heading offers **Orbit** and **Outline**, and **Color by** switches between folder hierarchy, file kind and cleanup safety. All three projections share the same 12-ink folder palette, including while a scan is still running: sibling folders rotate hues and deeper levels lighten slightly instead of collapsing into one flat wash.
 
 **Outline** replaces the map with a dense table showing Name, Share and Size, plus a **Modified** date column when the window has room. Sorting, row expansion and the folder inspector remain available.
 
