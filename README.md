@@ -2,7 +2,7 @@
 
 **See where every byte takes root.**
 
-Bloodroot is a native Windows disk-space explorer written in [Blood](https://github.com/anomalyco/blood). It combines the live proportional map and cleanup workflow of [Petal](https://github.com/henrydennis/petal) with project-focused cleanup findings and read-only Git worktree review from [Leech](https://github.com/cyriltovena/leech). Current release line: **0.10.2**.
+Bloodroot is a native Windows disk-space explorer written in [Blood](https://github.com/anomalyco/blood). It combines the live proportional map and cleanup workflow of [Petal](https://github.com/henrydennis/petal) with project-focused cleanup findings and read-only Git worktree review from [Leech](https://github.com/cyriltovena/leech). Current release line: **0.11.0**.
 
 ![Bloodroot Dashboard](docs/bloodroot-dashboard.png)
 
@@ -30,10 +30,10 @@ Bloodroot is a native Windows disk-space explorer written in [Blood](https://git
 | Built with | Blood 0.0.23, native DirectComposition/D3D12 UI |
 | Install | Per-user Setup EXE or portable `bloodroot.exe` (single file, Index included) |
 | Search | Built-in Bloodroot Index: MFT + USN with elevation, or walk snapshots without |
-| Cleanup | Findings and Collector, confirmed moves to the Windows Recycle Bin |
+| Cleanup | Findings and Collector, confirmed moves to the Windows Recycle Bin with an animated deletion view |
 | Explorer | Optional per-user context menu and opt-in folder-size column hook |
 | Footprint | About 30 MB active private working set for an empty window on the WARP default |
-| Version | 0.10.2 |
+| Version | 0.11.0 |
 
 ## Quick start
 
@@ -105,10 +105,16 @@ Without a saved scan, the Dashboard offers **Open folder…**, **Scan Home Folde
 
 - **Findings.** Detectors cover rebuildable project artifacts such as `node_modules`, Rust `target` trees, web build caches, Flutter outputs, Java/Gradle/Maven outputs, Python virtual environments and caches, CMake build trees, CocoaPods dependencies and Terraform providers. Package caches for Go, Cargo, npm, pnpm, Gradle, Maven, Bun and Dart are included, alongside AI model folders, app caches, Claude Code/Codex histories and unpacked Git objects.
 - **Grouped detail.** A grouped finding lists up to five largest locations plus a remainder; each location opens directly in Explore. Collectable rows have an add/remove Collector toggle in both the list and the detail pane. Command-style findings copy a command instead of deleting anything.
-- **Collector.** Stage paths from Explore, Findings or by dragging onto Collector. Review the total and per-item sizes, remove individual items, then use **Move to Recycle Bin…** with confirmation. If items share bytes with other files, the estimate says so.
-- **Progress and closing.** Moving shows the current item and a progress meter. Closing while a move runs asks whether to keep moving or finish the current item and stop.
-- **Recycle Bin verification.** After the shell helper reports success, every moved path is checked on disk again. Items still present stay visible with an error instead of disappearing silently. Successful moves can be undone in the app's staging history before the Recycle Bin is emptied.
+- **Collector.** Stage paths from Explore, Findings or by dragging onto Collector. Review the total and per-item sizes, remove individual items, then use **Move to Recycle Bin…**. The confirmation is an in-app dialog, so no PowerShell or message-box process appears. If items share bytes with other files, the estimate says so.
+- **Deletion animation.** Moving items to the Recycle Bin plays a purpose-built crimson choreography. A rotating ember vortex with counter-rotating rings, orbiting droplets and a pulsing core sits beside an ink-wave progress ribbon whose glowing wavefront advances with the release count. In the list, each active row is swept by a soft comet of ink and rising sparks, queued rows dim and breathe with slow embers, and released rows settle into a green check. The footer counts released items and the page settles with a clear result notice. Fast moves are paced evenly across the animation, while slow moves can never show more progress than the native Shell worker has actually confirmed.
+- **Native moves.** Each path moves through the Windows Shell Recycle Bin directly on the background worker instead of launching one PowerShell process per item. The UI thread stays free to animate and accept input, and findings are pruned incrementally after a move instead of rescanning the whole tree.
+- **Progress and closing.** Moving shows the release count and progress ribbon. Closing while a move runs asks whether to keep moving or finish the current item and stop.
+- **Recycle Bin verification.** After the native Shell move reports success, every moved path is checked on disk again. Items still present stay visible with an error instead of disappearing silently. Successful moves can be undone in the app's staging history before the Recycle Bin is emptied.
 - **Linked worktrees.** Review-only: `.git` pointer worktrees stay out of collection, while rebuildable artifacts inside them such as `node_modules` or Rust `target` can be collected.
+
+[![Collector deletion animation](docs/bloodroot-collector-delete.png)](docs/bloodroot-collector-delete.mp4)
+
+▶ [Watch the Collector deletion animation (MP4, 1240×800, 60 fps, 5.4 s: real-time take + 0.5× replay)](docs/bloodroot-collector-delete.mp4). Recorded with synthetic demo files only.
 
 ## Bloodroot Index
 
@@ -144,7 +150,7 @@ Index format v3 stores modification dates; v2 files still load with unknown date
 - **Bounded parsing.** Every NTFS record, attribute, data run and USN entry is length-checked. Malformed data fails the call; the directory lister remains the fallback.
 - **Updates and heartbeat.** `update` and the service read the USN journal from the stored position and refresh changed records from the MFT. A stale journal or transient read error triggers an automatic MFT rebuild. The name arena compacts after updates. `watch` repeats on an interval; only access-denied or walk-built indexes stop it.
 - **Cycle guard.** Parent references resolve paths with a 256-step cycle guard.
-- **Sources and tests.** Index sources live in namespace `bloodroot_index` under `src/index_*.blood` with native helpers in `native/`. The test suite (64 tests) covers synthetic MFT parsing, walk indexing, update merge, name compaction, top-level totals, query language, service JSON, saved-filter parsing, duplicate detection, scanner, snapshots, 3D projection and UI helpers.
+- **Sources and tests.** Index sources live in namespace `bloodroot_index` under `src/index_*.blood` with native helpers in `native/`. The test suite (65 tests) covers synthetic MFT parsing, walk indexing, update merge, name compaction, top-level totals, query language, service JSON, saved-filter parsing, duplicate detection, scanner, snapshots, 3D projection and UI helpers.
 
 </details>
 

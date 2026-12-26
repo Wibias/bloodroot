@@ -76,6 +76,11 @@ priv fn Bloodroot.explorer(a: Bloodroot, mut v: ui.View<UiMsg>) {
 }
 
 priv fn Bloodroot.keys(a: Bloodroot, mut v: ui.View<UiMsg>) {
+    if a.trash_confirm {
+        v.key(.Escape, ui.Mods {}, .DismissTrashPrompt)
+        v.key(.Enter, ui.Mods {}, .DismissTrashPrompt)
+        return
+    }
     if a.close_prompt {
         v.key(.Escape, ui.Mods {}, .DismissClosePrompt)
         v.key(.Enter, ui.Mods {}, .DismissClosePrompt)
@@ -194,9 +199,10 @@ pub fn Bloodroot.draw_window(a: Bloodroot, mut v: ui.View<UiMsg>) {
         }
         if a.session.trashing && a.nav.page != .Collector {
             let total = a.session.trash_total
-            let done = std.num.min(a.session.trash_done, total)
-            let label = if total == 1 { "Moving $done of 1 item to the Recycle Bin…" }
-                else { "Moving $done of ${format_count(total)} items to the Recycle Bin…" }
+            let done = a.session.trash_shown_done(a.now)
+            let dots = match (a.now / 320u64) % 4u64 { 0u64 => "", 1u64 => ".", 2u64 => "..", _ => "..." }
+            let label = if total == 1 { "Moving $done of 1 item to the Recycle Bin$dots" }
+                else { "Moving $done of ${format_count(total)} items to the Recycle Bin$dots" }
             let width = std.num.min(w - 40.0, v.measure_text(label, font(13.0, true)) + 36.0)
             overlay_label(mut v, "trash-progress", (w - width) / 2.0, h - 53.0, width, label, .Idle)
         } else if !a.notice.is_empty() {
@@ -216,14 +222,46 @@ pub fn Bloodroot.draw_window(a: Bloodroot, mut v: ui.View<UiMsg>) {
             let width = v.measure_text(label, font(13.0, true)) + 28.0
             overlay_label(mut v, "tooltip", std.num.min(x + 10.0, w - width - 8.0), std.num.min(y + 18.0, h - 36.0), width, label, .Idle)
         } else { a.map_hint(mut v) }
+        if a.trash_confirm { a.trash_dialog(mut v, w, h) }
         if a.close_prompt { a.close_dialog(mut v, w, h) }
+    }
+}
+
+priv fn Bloodroot.trash_dialog(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, h: f32) {
+    let p = a.ink()
+    let s = a.session
+    let count = s.collector.len()
+    if count == 0 { return }
+    let dlg_w = std.num.min(w - 36.0, 560.0)
+    let dlg_h: f32 = 286.0
+    let x = (w - dlg_w) * 0.5
+    let y = (h - dlg_h) * 0.5
+    let items = if count == 1 { "1 item" } else { "${format_count(count)} items" }
+    let selected = if s.collector_frees is .Some(bytes) { format_size(bytes) }
+        else { format_size(s.collected_size_cached()) }
+    let lead = if s.collector_frees is .Some(_) { "safe to reclaim" } else { "selected" }
+    let detail = "These items will move to the Windows Recycle Bin. You can restore them there until the bin is emptied. Nothing will be permanently deleted now."
+    v.stack("trash-modal", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0x050505, 0.46)) }) }) { mut v =>
+        v.stack("trash-sheet", point_box(x, y, dlg_w, dlg_h)) { mut v =>
+            let card = v.style(ui.Style { bg: .Some(ui_rgb(p.panel)), radius: 12.0, border_w: 1.0,
+                border: .Some(ui_rgb(p.line)), shadow_alpha: 0.35, shadow_blur: 26.0, shadow_dy: 8.0, blocks_input: true })
+            v.rect("card", ui.Box { w: .Fixed(dlg_w), h: .Fixed(dlg_h), style: card })
+            box_at(mut v, "tile", 24.0, 24.0, 44.0, 44.0, fill(mut v, p.selected, 11.0))
+            glyph(mut v, "icon", 33.0, 33.0, 26.0, "tray", 20.0, p.accent)
+            caption(mut v, "title", 84.0, 20.0, dlg_w - 108.0, 32.0, "Move to the Recycle Bin?", 20.0, true, p.text, .Left)
+            caption(mut v, "summary", 84.0, 54.0, dlg_w - 108.0, 22.0, "$items · $selected $lead", 13.0, true, p.second, .Left)
+            paragraph(mut v, detail, 24.0, 96.0, dlg_w - 48.0, 3, p)
+            mark(mut v, 24.0, dlg_h - 78.0, dlg_w - 48.0, 1.0, p.line, 0.0)
+            button(mut v, "cancel", 24.0, dlg_h - 62.0, 118.0, 38.0, "Cancel", .DismissTrashPrompt, p, p.base)
+            button(mut v, "confirm", dlg_w - 242.0, dlg_h - 62.0, 218.0, 38.0, "Move to Recycle Bin", .ConfirmTrash, p, p.red)
+        }
     }
 }
 
 priv fn Bloodroot.close_dialog(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, h: f32) {
     let p = a.ink()
     let total = a.session.trash_total
-    let done = std.num.min(a.session.trash_done, total)
+    let done = a.session.trash_shown_done(a.now)
     let fraction = if total == 0u64 { 0.0 } else { done.to_f32() / total.to_f32() }
     let dlg_w = std.num.min(w - 36.0, 540.0)
     let dlg_h: f32 = 268.0

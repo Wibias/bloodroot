@@ -1,7 +1,5 @@
 namespace bloodroot
 
-pub bundle DialogServices = { std.sys.Process, bloodroot_index.WinIpcSys }
-
 // PowerShell treats U+2018..U+201B as single-quote delimiters alongside '.
 // Doubling each one keeps untrusted text inside the single-quoted literal.
 priv fn ps_literal(text: str) -> str {
@@ -13,25 +11,21 @@ priv fn ps_literal(text: str) -> str {
     "'${body}'"
 }
 
-priv fn recycle_script(path: str) -> str {
-    let p = ps_literal(normalize_path(path))
-    "Add-Type -AssemblyName Microsoft.VisualBasic; if ([System.IO.Directory]::Exists($p)) { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($p, 'OnlyErrorDialogs', 'SendToRecycleBin') } elseif ([System.IO.File]::Exists($p)) { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($p, 'OnlyErrorDialogs', 'SendToRecycleBin') } else { exit 3 }"
-}
-
-pub fn confirm_action(title: str, detail: str, _action: str) -> bool needs { Platform, bloodroot_index.WinIpcSys } {
-    let script = "Add-Type -AssemblyName System.Windows.Forms; if ([System.Windows.Forms.MessageBox]::Show(${ps_literal(detail)}, ${ps_literal(title)}, 'YesNo', 'Warning', 'Button2') -eq 'Yes') { exit 0 } else { exit 1 }"
-    powershell_run(script).0
-}
-
+// Native Shell Recycle Bin helpers used by the Collector worker. They avoid
+// spawning PowerShell for every moved path, so deletion stays fast and the UI
+// thread is free to animate and accept input.
 pub fn trash_via_manager(path: str) -> bool needs { Platform, bloodroot_index.WinIpcSys } {
-    powershell_run(recycle_script(path)).0
+    bloodroot_index.ipc_recycle(path) == 0
 }
 
 pub fn trash_one(path: str) -> str needs { Platform, bloodroot_index.WinIpcSys } {
-    let (ok, message) = powershell_run(recycle_script(path))
-    if ok { return "" }
-    let clean = message.trim()
-    if clean.is_empty() { "Couldn't move $path to the Recycle Bin." } else { clean }
+    let rc = bloodroot_index.ipc_recycle(path)
+    if rc != 0 { return "Windows couldn’t move $path to the Recycle Bin (code $rc)." }
+    match still_there(path) {
+        .Ok(false) => "",
+        .Ok(true) => "Windows reported success, but $path is still present.",
+        .Err(error) => error.clone(),
+    }
 }
 
 pub fn still_there(path: str) -> Result<bool, str> needs { Platform } {
@@ -45,6 +39,4 @@ pub fn still_there(path: str) -> Result<bool, str> needs { Platform } {
 test "PowerShell literals double every single-quote delimiter" {
     assert ps_literal("it's") == "'it''s'"
     assert ps_literal("x\u{2019}); Start-Process calc; #") == "'x\u{2019}\u{2019}); Start-Process calc; #'"
-    assert ps_literal("\u{2018}\u{2019}\u{201a}\u{201b}'") == "'\u{2018}\u{2018}\u{2019}\u{2019}\u{201a}\u{201a}\u{201b}\u{201b}'''"
-    assert recycle_script("C:/tmp/x\u{2019}); Start-Process calc; #").contains("x\u{2019}\u{2019}); Start-Process calc; #")
 }

@@ -1,6 +1,6 @@
 Package {
     name: "bloodroot"
-    version: "0.10.2"
+    version: "0.11.0"
     src: "src"
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
@@ -9,7 +9,7 @@ Package {
         Dep { name: "motion", source: .Blood },
     ]
     ffi: Ffi {
-        symbols: ["bloodroot_list_dir", "bloodroot_set_window_icon", "bloodroot_attach_console", "bloodroot_disk_space", "bloodroot_ipc_*", "bloodroot_ntfs_*", "bloodroot_admin_*", "bloodroot_explorer_*", "bloodroot_drive_type", "bloodroot_volume_fs", "bloodroot_tree_*", "bloodroot_seen_*", "bloodroot_renderer_defaults"]
+        symbols: ["bloodroot_list_dir", "bloodroot_set_window_icon", "bloodroot_attach_console", "bloodroot_disk_space", "bloodroot_ipc_*", "bloodroot_recycle_path", "bloodroot_ntfs_*", "bloodroot_admin_*", "bloodroot_explorer_*", "bloodroot_drive_type", "bloodroot_volume_fs", "bloodroot_tree_*", "bloodroot_seen_*", "bloodroot_renderer_defaults"]
         windows: Link {
             c_sources: ["native/win_list.c", "native/tree_store.c", "native/win_env.c", "native/win_icon.c", "native/win_console.c", "native/win_disk.c", "native/win_ipc.c", "native/win_admin.c", "native/ntfs_volume.c", "native/ntfs_record.c", "native/ntfs_usn.c", "native/win_explorer.c"]
             c_flags: ["-std=c11", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE"]

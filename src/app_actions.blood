@@ -19,6 +19,13 @@ pub fn Bloodroot.action(mut a: Bloodroot, sh: ui.Window, msg: UiMsg) needs { UiS
         .Idle => {}
         .DismissClosePrompt => { a.close_prompt = false; return }
         .ConfirmCloseAfterCurrent => { a.close_prompt = false; a.close_confirmed = true; return }
+        .DismissTrashPrompt => { a.trash_confirm = false; return }
+        .ConfirmTrash => {
+            a.trash_confirm = false
+            if a.session.trash_collector_ready() { a.session.trash_collector() }
+            else { a.session.notice = "The selection has changed. Review it again." }
+            return
+        }
         .Page(page) => a.show_page(page)
         .Layout(layout) => a.show_layout(layout)
         .ToggleSidebar => { a.nav.collapsed = !a.nav.collapsed; a.reset_hover() }
@@ -107,7 +114,13 @@ pub fn Bloodroot.action(mut a: Bloodroot, sh: ui.Window, msg: UiMsg) needs { UiS
         .Clear => { if !a.session.trashing { a.session.empty_collector() } }
         .Trash => {
             // Another message in this frame may have opened a panel or left Collector.
-            if a.results() && a.nav.page == .Collector && a.nav.panel == .Closed { a.session.trash_collector() }
+            if a.results() && a.nav.page == .Collector && a.nav.panel == .Closed {
+                if a.session.trash_collector_ready() { a.trash_confirm = true }
+                else if !a.session.collector.is_empty() && !a.session.trashing {
+                    a.session.notice = if a.session.refreshing { "The folder is changing. Review the selection again." }
+                        else { "The selection has changed. Review it again." }
+                }
+            }
         }
         .Undo => a.undo_collector()
         .Collect(ix) => a.request_collect(ix)
