@@ -25,6 +25,8 @@ if (-not $Iscc -or -not (Test-Path -LiteralPath $Iscc)) {
 }
 $app = Join-Path $root 'dist\bloodroot.exe'
 if (-not (Test-Path -LiteralPath $app)) { throw 'Build dist\bloodroot.exe before building the installer.' }
+& python (Join-Path $root 'scripts\postbuild.py') --check $app
+if ($LASTEXITCODE -ne 0) { throw 'dist\bloodroot.exe is not postbuilt (missing GUI subsystem, icon or hook payload). Run python scripts\postbuild.py first.' }
 & $Iscc "/DAppVersion=$Version" (Join-Path $root 'packaging\bloodroot.iss')
 if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
 $setup = Join-Path $root "dist\Bloodroot-Setup-$Version.exe"

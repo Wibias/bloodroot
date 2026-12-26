@@ -2,7 +2,7 @@
 
 **See where every byte takes root.**
 
-Bloodroot is a native Windows disk-space explorer written in [Blood](https://github.com/anomalyco/blood). It combines the live proportional map and cleanup workflow of [Petal](https://github.com/henrydennis/petal) with project-focused cleanup findings and read-only Git worktree review from [Leech](https://github.com/cyriltovena/leech). Current release line: **0.10.1**.
+Bloodroot is a native Windows disk-space explorer written in [Blood](https://github.com/anomalyco/blood). It combines the live proportional map and cleanup workflow of [Petal](https://github.com/henrydennis/petal) with project-focused cleanup findings and read-only Git worktree review from [Leech](https://github.com/cyriltovena/leech). Current release line: **0.10.2**.
 
 ![Bloodroot Dashboard](docs/bloodroot-dashboard.png)
 
@@ -33,7 +33,7 @@ Bloodroot is a native Windows disk-space explorer written in [Blood](https://git
 | Cleanup | Findings and Collector, confirmed moves to the Windows Recycle Bin |
 | Explorer | Optional per-user context menu and opt-in folder-size column hook |
 | Footprint | About 30 MB active private working set for an empty window on the WARP default |
-| Version | 0.10.1 |
+| Version | 0.10.2 |
 
 ## Quick start
 
@@ -251,7 +251,7 @@ python scripts/postbuild.py dist/bloodroot.exe
 .\dist\bloodroot.exe "$env:USERPROFILE"
 ```
 
-`scripts/build-explorer-hook.ps1` compiles the opt-in hook DLL and vendored MinHook into `dist\BloodrootExplorerHook.dll`. `scripts/postbuild.py` converts the PE to a Windows GUI subsystem (CLI output reattaches to a parent terminal), embeds `packaging/AppIcon.ico` as the executable/window icon, and embeds the hook DLL as an RCDATA resource. Run `python scripts/make-icon.py packaging` after icon changes; `node scripts/sync-version.mjs` syncs version constants.
+`scripts/build-explorer-hook.ps1` compiles the opt-in hook DLL and vendored MinHook into `dist\BloodrootExplorerHook.dll`. `scripts/postbuild.py` converts the PE to a Windows GUI subsystem (CLI output reattaches to a parent terminal), embeds `packaging/AppIcon.ico` as the executable/window icon, and embeds the hook DLL as an RCDATA resource. `python scripts/postbuild.py --check dist/bloodroot.exe` fails unless the GUI subsystem, icon group and hook payload are all present; `scripts/build-installer.ps1` runs that check before packaging. Run `python scripts/make-icon.py packaging` after icon changes; `node scripts/sync-version.mjs` syncs version constants.
 
 <details>
 <summary>Icon source, installer and CI</summary>

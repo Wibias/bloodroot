@@ -56,15 +56,25 @@ jobs:
             'C:\Program Files\LLVM\bin\clang.exe'
           } else { (Get-Command clang.exe).Source }
           node scripts/sync-version.mjs --check
+          if ($LASTEXITCODE -ne 0) { throw 'Version sync check failed' }
           blood --version
           blood pkg fetch
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           pwsh -NoProfile -File scripts/build-explorer-hook.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Explorer hook build failed' }
+          if (-not (Test-Path -LiteralPath 'dist\BloodrootExplorerHook.dll')) { throw 'Explorer hook DLL missing after build' }
           blood build bloodroot.main -o dist/bloodroot.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Blood build failed' }
           python scripts/postbuild.py dist/bloodroot.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Postbuild failed' }
+          python scripts/postbuild.py --check dist/bloodroot.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Postbuild verification failed' }
           & .\dist\bloodroot.exe --version
+          if ($LASTEXITCODE -ne 0) { throw 'Built executable did not run' }
           & .\dist\bloodroot.exe index --help | Select-Object -First 1
+          if ($LASTEXITCODE -ne 0) { throw 'Built executable Index help failed' }
           & .\scripts\build-installer.ps1 -Iscc $env:ISCC
+          if ($LASTEXITCODE -ne 0) { throw 'Installer build failed' }
       - name: Upload bloodroot.exe
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

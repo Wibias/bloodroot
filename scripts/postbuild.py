@@ -22,6 +22,7 @@ RT_GROUP_ICON = 14
 GROUP_ICON_ID = 1
 RT_RCDATA = 10
 HOOK_DLL_ID = 101
+LOAD_LIBRARY_AS_DATAFILE = 0x2
 
 
 def patch_subsystem(path):
@@ -42,6 +43,62 @@ def patch_subsystem(path):
         exe.seek(pe + PE_SUBSYSTEM_OFFSET)
         exe.write(struct.pack("<H", IMAGE_SUBSYSTEM_WINDOWS_GUI))
         return "console -> gui"
+
+
+def read_subsystem(path):
+    with open(path, "rb") as exe:
+        dos = exe.read(0x40)
+        if len(dos) < 0x40 or dos[:2] != b"MZ":
+            raise SystemExit(f"{path} is not a PE executable")
+        pe = struct.unpack_from("<I", dos, 0x3C)[0]
+        exe.seek(pe)
+        if exe.read(4) != b"PE\0\0":
+            raise SystemExit(f"{path} has no PE signature")
+        exe.seek(pe + PE_SUBSYSTEM_OFFSET)
+        return struct.unpack("<H", exe.read(2))[0]
+
+
+def verify_exe(path):
+    """Fail closed when a release/installer EXE skipped postbuild."""
+    if not os.path.isfile(path):
+        raise SystemExit(f"missing {path}; build it first")
+    errors = []
+    if read_subsystem(path) != IMAGE_SUBSYSTEM_WINDOWS_GUI:
+        errors.append("subsystem is not Windows GUI (console window would open)")
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.LoadLibraryExW.argtypes = [ctypes.c_wchar_p, ctypes.c_void_p, ctypes.c_uint]
+    k32.LoadLibraryExW.restype = ctypes.c_void_p
+    k32.FindResourceW.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    k32.FindResourceW.restype = ctypes.c_void_p
+    k32.SizeofResource.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    k32.SizeofResource.restype = ctypes.c_uint
+    k32.FreeLibrary.argtypes = [ctypes.c_void_p]
+    h = k32.LoadLibraryExW(os.path.abspath(path), None, LOAD_LIBRARY_AS_DATAFILE)
+    icon_size = 0
+    hook_size = 0
+    if not h:
+        errors.append("could not read PE resources")
+    else:
+        try:
+            group = k32.FindResourceW(h, ctypes.c_void_p(GROUP_ICON_ID), ctypes.c_void_p(RT_GROUP_ICON))
+            if not group:
+                errors.append(f"missing embedded icon (RT_GROUP_ICON id {GROUP_ICON_ID})")
+            else:
+                icon_size = k32.SizeofResource(h, group)
+                if icon_size <= 0:
+                    errors.append("embedded icon resource is empty")
+            hook = k32.FindResourceW(h, ctypes.c_void_p(HOOK_DLL_ID), ctypes.c_void_p(RT_RCDATA))
+            if not hook:
+                errors.append(f"missing embedded Explorer hook (RT_RCDATA id {HOOK_DLL_ID})")
+            else:
+                hook_size = k32.SizeofResource(h, hook)
+                if hook_size < 100_000:
+                    errors.append(f"embedded Explorer hook looks truncated ({hook_size} bytes)")
+        finally:
+            k32.FreeLibrary(h)
+    if errors:
+        raise SystemExit("postbuild check failed: " + "; ".join(errors))
+    print(f"postbuild check: GUI subsystem, icon group ({icon_size} bytes) and hook payload ({hook_size} bytes) present")
 
 
 def read_ico(path):
@@ -121,8 +178,14 @@ def embed_payload(path, resource_id, blob):
 
 
 def main():
-    exe = sys.argv[1] if len(sys.argv) > 1 else os.path.join("dist", "bloodroot.exe")
+    raw_args = sys.argv[1:]
+    check = "--check" in raw_args
+    args = [a for a in raw_args if a != "--check"]
+    exe = args[0] if args else os.path.join("dist", "bloodroot.exe")
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if check:
+        verify_exe(exe)
+        return
     ico = os.path.join(root, "packaging", "AppIcon.ico")
     hook_dll = os.path.join(root, "dist", "BloodrootExplorerHook.dll")
     if not os.path.isfile(exe):
