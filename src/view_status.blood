@@ -83,6 +83,22 @@ pub fn Bloodroot.scanning(a: Bloodroot, mut v: ui.View<UiMsg>) {
     }
 }
 
+pub fn Bloodroot.restoring_page(a: Bloodroot, mut v: ui.View<UiMsg>) {
+    let p = a.ink()
+    let w = a.content_width()
+    let h = a.height - TOOLBAR
+    let bw = std.num.min(520.0, w - 64.0)
+    let x = (w - bw) * 0.5
+    let y = std.num.max(72.0, h * 0.30)
+    v.stack("restoring-page", ui.Box.fill()) { mut v =>
+        caption(mut v, "title", x, y, bw, 38.0, "Restoring your last scan", 26.0, true, p.text, .Center)
+        caption(mut v, "detail", x, y + 44.0, bw, 24.0, "The window is ready — loading the saved snapshot and rebuilding findings.", 13.0, false, p.dim, .Center)
+        mark(mut v, x, y + 88.0, bw, 4.0, p.track, 2.0)
+        mark(mut v, x, y + 88.0, bw * 0.42, 4.0, p.accent, 2.0)
+        caption(mut v, "hint", x, y + 106.0, bw, 22.0, "You can keep using the sidebar while this finishes.", 12.0, false, p.muted, .Center)
+    }
+}
+
 test "a long list of volumes starts within reach and short lists have room above" {
     assert start_pad(15, 550.0, false) == 30.0
     assert start_pad(1, 750.0, false) > 150.0

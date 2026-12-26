@@ -9,9 +9,10 @@ pub const CLI_USAGE: str = """
 Usage:
   bloodroot                     open the app
   bloodroot PATH                open the app and scan PATH
-  bloodroot scan PATH [--json] [--depth N] [--top N]
+  bloodroot scan PATH [--json | --csv] [--depth N] [--top N]
   bloodroot findings [PATH] [--json]
   bloodroot worktrees [PATH] [--json] [--online]
+  bloodroot duplicates [PATH] [--min-size N] [--top N] [--json]
   bloodroot index <command> ... instant index search, background service and autostart
                              (see: bloodroot index --help)
 
@@ -20,7 +21,10 @@ Usage:
               they're safe to delete, and exactly what deleting them frees
   worktrees   linked Git worktrees under PATH (default: your home folder) and
               read-only local/remote checks; --online also asks GitHub via gh
+  duplicates  byte-identical files under PATH (default: your home folder);
+              --min-size skips tiny files and --top limits printed groups
   --json      print JSON instead of a summary (the README describes the schema)
+  --csv       export every folder and file as CSV (scan only; default all depths)
   --depth N   levels of folders to list below PATH (default 2)
   --top N     largest items to list in each folder; the rest are added up into one
               "other" entry (default 20)
@@ -32,9 +36,11 @@ priv struct CliOptions {
     worktrees: bool = false
     path: Option<str> = .None
     json: bool = false
+    csv: bool = false
     online: bool = false
     help: bool = false
     depth: u64 = DEFAULT_DEPTH
+    depth_given: bool = false
     top: u64 = DEFAULT_TOP
 }
 
@@ -66,6 +72,7 @@ priv fn parse_cli(args: Vec<str>) -> Result<CliOptions, str> {
                 return .Ok(opts)
             },
             "--json" if end == arg.len() => { opts.json = true },
+            "--csv" if opts.scan && end == arg.len() => { opts.csv = true },
             "--online" if opts.worktrees && end == arg.len() => { opts.online = true },
             "--depth" | "--top" if opts.scan => {
                 let value = if end < arg.len() {
@@ -79,6 +86,7 @@ priv fn parse_cli(args: Vec<str>) -> Result<CliOptions, str> {
                 let n = std.num.parse_u64(digits) ?? return .Err("$flag needs a whole number, not ${std.json.encode(value)}")
                 if flag == "--depth" {
                     opts.depth = n
+                    opts.depth_given = true
                 } else if n == 0 {
                     return .Err("--top needs a number of at least 1")
                 } else {
@@ -89,6 +97,7 @@ priv fn parse_cli(args: Vec<str>) -> Result<CliOptions, str> {
         }
     }
     if count > 1 { return .Err("`bloodroot $command` takes one folder, not $count") }
+    if opts.json && opts.csv { return .Err("--json and --csv cannot be combined") }
     if opts.scan && count == 0 { return .Err("`bloodroot scan` needs a folder to scan") }
     .Ok(opts)
 }
@@ -211,11 +220,13 @@ priv fn cli_output(opts: CliOptions) -> Result<str, str> needs { Platform, std.s
         return .Ok(if opts.json { worktrees_json(tree.root_path, opts.online, move results) } else { worktrees_summary(tree.root_path, move results) })
     }
     let tree = if opts.scan {
-        let depth = if opts.json { opts.depth } else { 1 }
+        let depth = if opts.csv { if opts.depth_given { opts.depth } else { 256u64 } }
+            else if opts.json { opts.depth } else { 1 }
         scan_tree(root, .Report(depth))
     } else { scan_tree(root, .Findings) }
     if tree.is_empty() { return .Err("couldn't read $root") }
     if opts.scan {
+        if opts.csv { return .Ok(scan_csv(tree)) }
         return .Ok(if opts.json { scan_json(tree, opts.depth, opts.top) } else { scan_summary(tree, opts.top) })
     }
     let found = resolve_findings(tree, from_tree(tree, Bases.for_root(tree.root_path)))

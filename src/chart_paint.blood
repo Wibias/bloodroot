@@ -20,42 +20,68 @@ priv fn paint_rings(mut v: ui.View<UiMsg>, c: Chart, colors: Vec<Tint>, hub: u32
     let mid = ui.canvas.Pt.new(c.w * 0.5, c.h * 0.5)
     let inner = c.center_radius() - 0.6
     mark(mut v, mid.x - inner, mid.y - inner, inner * 2.0, inner * 2.0, hub, inner)
-    // Stay within the canvas stroke budget even for dense six-level scans.
-    let first: u64 = 0
-    while first < c.marks.len() {
-        let last = std.num.min(first + 240, c.marks.len())
-        v.canvas_static("rings-$first", ui.Size { w: c.w, h: c.h }) { mut ctx =>
-            for i in first..last {
-                let f = c.marks[i].at
-                let radius = 0.5 * (f.y0 + f.y1)
-                let gap_px: f32 = if c.w < 300.0 { 1.0 } else { 1.9 }
-                let width = f.y1 - f.y0 - gap_px
-                let gap = if f.x1 - f.x0 >= 0.99999 { 0.0 } else { gap_px * 0.5 / radius }
-                let start = ring_angle(f.x0) + gap
-                let end = ring_angle(f.x1) - gap
-                if width <= 0.0 || end <= start { continue }
-                let ink = ui.Color.from_rgb(colors[i].rgb(), colors[i].alpha)
-                ctx.arc(mid, radius, start, end, ui.canvas.StrokeStyle { width, ink })
-            }
+    // Filled wedges keep every triangle in its own small bounding box. The
+    // previous arc strokes covered large quadrants and made the WARP renderer
+    // shade the entire ring for every tiny sector.
+    let tris: Vec<ui.engine.TriInst> = Vec.with_capacity(c.marks.len() * 6u64)
+    for i in 0..c.marks.len() {
+        let f = c.marks[i].at
+        let gap_px: f32 = if c.w < 300.0 { 1.0 } else { 1.9 }
+        let radius = 0.5 * (f.y0 + f.y1)
+        let r0 = f.y0 + gap_px * 0.5
+        let r1 = f.y1 - gap_px * 0.5
+        let gap = if f.x1 - f.x0 >= 0.99999 { 0.0 } else { gap_px * 0.5 / radius }
+        let start = ring_angle(f.x0) + gap
+        let end = ring_angle(f.x1) - gap
+        if r1 <= r0 || end <= start { continue }
+        let ink = ui.Color.from_rgb(colors[i].rgb(), colors[i].alpha)
+        let steps = std.num.max(1u64, ((end - start).to_f64() / 0.14).ceil().to_u64())
+        let a0 = start
+        let ai = mid.x + r0 * std.f32.cos(a0)
+        let aj = mid.y + r0 * std.f32.sin(a0)
+        let ao = mid.x + r1 * std.f32.cos(a0)
+        let ap = mid.y + r1 * std.f32.sin(a0)
+        let prev_i = ui.canvas.Pt.new(ai, aj)
+        let prev_o = ui.canvas.Pt.new(ao, ap)
+        for s in 1..=steps {
+            let a = start + (end - start) * (s.to_f32() / steps.to_f32())
+            let ci = ui.canvas.Pt.new(mid.x + r0 * std.f32.cos(a), mid.y + r0 * std.f32.sin(a))
+            let co = ui.canvas.Pt.new(mid.x + r1 * std.f32.cos(a), mid.y + r1 * std.f32.sin(a))
+            // Shared triangle edges use the renderer's top-left coverage rule;
+            // antialiasing both sides of an internal edge leaves visible seams.
+            let left_sharp: u32 = if s > 1u64 { ui.engine.TRI_SHARP_AB } else { 0u32 }
+            let right_sharp: u32 = if s < steps { ui.engine.TRI_SHARP_BC } else { 0u32 }
+            tris.push(ui.engine.tri_inst(prev_i.x, prev_i.y, prev_o.x, prev_o.y, co.x, co.y, ink, ink, ink, 1.0, ui.engine.NO_CLIP, left_sharp | ui.engine.TRI_SHARP_CA))
+            tris.push(ui.engine.tri_inst(prev_i.x, prev_i.y, co.x, co.y, ci.x, ci.y, ink, ink, ink, 1.0, ui.engine.NO_CLIP, ui.engine.TRI_SHARP_AB | right_sharp))
+            prev_i = ci
+            prev_o = co
         }
-        first = last
     }
+    v.tris(tris.view_of())
+}
+
+priv fn chart_line_align(mut v: ui.View<UiMsg>, key: str, x: f32, y: f32, w: f32, h: f32,
+                   label: str, pt: f32, bold: bool, ink: ui.Color, align: ui.TextAlign) {
+    if w < pt { return }
+    let clean = label.replace("\n", " ").replace("\r", " ").replace("\t", " ")
+    let fitted = fit_text(mut v, clean, font(pt, bold), w)
+    draw_text(mut v, key, x, y, w, h, fitted, pt, bold, ink, align)
 }
 
 priv fn chart_line(mut v: ui.View<UiMsg>, key: str, x: f32, y: f32, w: f32, h: f32,
                    label: str, pt: f32, bold: bool, ink: ui.Color) {
-    if w < pt { return }
-    let clean = label.replace("\n", " ").replace("\r", " ").replace("\t", " ")
-    let fitted = fit_text(mut v, clean, font(pt, bold), w)
-    draw_text(mut v, key, x, y, w, h, fitted, pt, bold, ink, .Left)
+    chart_line_align(mut v, key, x, y, w, h, label, pt, bold, ink, .Left)
 }
 
 priv fn tile_label(mut v: ui.View<UiMsg>, s: Session, i: u64, m: ChartMark, t: Tint) {
     let .Some(hit) = m.hit else { return }
     let f = m.at
-    let w = f.x1 - f.x0 - 14.0
-    let h = f.y1 - f.y0
-    if w < 28.0 || h < 19.0 || t.alpha < 0.05 { return }
+    let h = if m.label_h > 0.0 { m.label_h } else { f.y1 - f.y0 }
+    if h < 15.0 || t.alpha < 0.05 { return }
+    let compact = h <= 20.0
+    let pad = if compact { 5.0 } else { 7.0 }
+    let w = f.x1 - f.x0 - 2.0 * pad
+    if w < 20.0 { return }
     let (name, detail) = match hit {
         .Node(ix) => {
             let kind = s.view.kind(ix)
@@ -63,32 +89,34 @@ priv fn tile_label(mut v: ui.View<UiMsg>, s: Session, i: u64, m: ChartMark, t: T
             let lower = s.scanning && kind == .Dir && ix < s.done.len() && !s.done[ix]
             (s.view.name(ix), if lower { "≥ ${format_size(size)}" } else { format_size(size) })
         }
-        .Small { size, .. } => ("Smaller objects", format_size(size))
+        .Small { size, .. } => (if w < 82.0 { "Other" } else { "Smaller objects" }, format_size(size))
         .Center => return
     }
     let ink = if light_background(t.rgb()) { ui.Color.from_rgb(0x141414, 0.85 * t.alpha) }
         else { ui.Color.from_rgb(0xffffff, 0.92 * t.alpha) }
-    chart_line(mut v, "name-$i", f.x0 + 7.0, f.y0 + 3.0, w, 15.0, name, 12.5, true, ink)
-    if h >= 34.0 && w >= v.measure_text(detail, font(11.5, false)) { chart_line(mut v, "size-$i", f.x0 + 7.0, f.y0 + 18.0, w, 14.0, detail, 11.5, false, ink) }
+    let name_pt: f32 = if compact { 10.8 } else { 12.5 }
+    let inline_size = compact && w >= 82.0
+    let detail_w = if inline_size { std.num.min(w * 0.42, v.measure_text(detail, font(10.5, false))) } else { 0.0 }
+    let name_w = if inline_size { w - detail_w - 6.0 } else { w }
+    chart_line(mut v, "name-$i", f.x0 + pad, f.y0 + (if compact { 1.0 } else { 2.5 }), name_w, if compact { 14.0 } else { 15.0 }, name, name_pt, true, ink)
+    if inline_size {
+        chart_line_align(mut v, "size-$i", f.x1 - pad - detail_w, f.y0 + 1.0, detail_w, 14.0, detail, 10.5, false, ink, .Right)
+    } else if h >= 30.0 && w >= v.measure_text(detail, font(11.0, false)) {
+        chart_line(mut v, "size-$i", f.x0 + pad, f.y0 + 16.5, w, 13.0, detail, 11.0, false, ink)
+    }
 }
 
-priv fn paint_boxes(mut v: ui.View<UiMsg>, c: Chart, s: Session, colors: Vec<Tint>, hub: u32, p: Palette) {
-    let tiled = c.mode == .Treemap
+priv fn paint_focus_bar(mut v: ui.View<UiMsg>, c: Chart, hub: u32) {
     let bar = c.focus_bar()
     let width = bar.x1 - bar.x0
     let height = bar.y1 - bar.y0
     mark(mut v, bar.x0, bar.y0, width, height - 0.6, hub, 4.0)
-    // Paint marks belong to the parent and must precede text child nodes.
-    for i in 0..c.marks.len() {
-        let f = c.marks[i].at
-        let gap: f32 = if tiled { 0.0 } else { 0.6 }
-        let w = f.x1 - f.x0 - 2.0 * gap
-        let h = f.y1 - f.y0 - 2.0 * gap
-        if w <= 0.0 || h <= 0.0 { continue }
-        let radius: f32 = if std.num.min(w, h) < 6.0 { 0.0 } else { 2.5 }
-        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: f.x0 + gap, y: f.y0 + gap, w, h },
-            fill: ui.Color.from_rgb(colors[i].rgb(), colors[i].alpha), radius })
-    }
+}
+
+priv fn paint_focus_text(mut v: ui.View<UiMsg>, c: Chart, s: Session, p: Palette) {
+    let bar = c.focus_bar()
+    let width = bar.x1 - bar.x0
+    let height = bar.y1 - bar.y0
     if height >= 14.0 && s.view.has(c.focus) {
         let folder_name = s.view.name(c.focus)
         let folder_size = s.view.size(c.focus)
@@ -96,6 +124,69 @@ priv fn paint_boxes(mut v: ui.View<UiMsg>, c: Chart, s: Session, colors: Vec<Tin
         chart_line(mut v, "focus-name", 24.0, bar.y0, name_w, height, folder_name, 12.5, true, ui_rgb(p.text))
         chart_line(mut v, "focus-size", 30.0 + name_w, bar.y0, 88.0, height, format_size(folder_size), 12.0, false, ui_rgb(p.text))
     }
+}
+
+priv fn shade_rgb(rgb: u32, factor: f32) -> u32 {
+    let r = std.num.clamp(((rgb >> 16u32) & 255u32).to_f32() * factor, 0.0, 255.0).to_u32()
+    let g = std.num.clamp(((rgb >> 8u32) & 255u32).to_f32() * factor, 0.0, 255.0).to_u32()
+    let b = std.num.clamp((rgb & 255u32).to_f32() * factor, 0.0, 255.0).to_u32()
+    (r << 16u32) | (g << 8u32) | b
+}
+
+priv fn push_quad(mut tris: Vec<ui.engine.TriInst>, a: ui.canvas.Pt, b: ui.canvas.Pt, c: ui.canvas.Pt, d: ui.canvas.Pt, ink: ui.Color) {
+    tris.push(ui.engine.tri_inst(a.x, a.y, b.x, b.y, c.x, c.y, ink, ink, ink, 1.0, ui.engine.NO_CLIP, ui.engine.TRI_SHARP_CA))
+    tris.push(ui.engine.tri_inst(a.x, a.y, c.x, c.y, d.x, d.y, ink, ink, ink, 1.0, ui.engine.NO_CLIP, ui.engine.TRI_SHARP_AB))
+}
+
+priv fn paint_boxes(mut v: ui.View<UiMsg>, c: Chart, s: Session, colors: Vec<Tint>, hub: u32, p: Palette) {
+    paint_focus_bar(mut v, c, hub)
+    // Paint marks belong to the parent and must precede text child nodes.
+    for i in 0..c.marks.len() {
+        let f = c.marks[i].at
+        let w = f.x1 - f.x0
+        let h = f.y1 - f.y0
+        if w <= 0.0 || h <= 0.0 { continue }
+        let small = std.num.min(w, h)
+        let radius: f32 = if small >= 6.0 { 2.2 } else if small >= 3.0 { 1.0 } else { 0.0 }
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: f.x0, y: f.y0, w, h },
+            fill: ui.Color.from_rgb(colors[i].rgb(), colors[i].alpha), radius })
+        if c.marks[i].label_h > 0.0 && c.marks[i].label_h < h - 2.0 {
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: f.x0 + 1.0, y: f.y0 + c.marks[i].label_h, w: std.num.max(0.0, w - 2.0), h: 1.0 },
+                fill: ui.Color.from_rgb(0x000000, 0.20 * colors[i].alpha), radius: 0.0 })
+        }
+    }
+    paint_focus_text(mut v, c, s, p)
+    for i in 0..c.marks.len() { tile_label(mut v, s, i, c.marks[i], colors[i]) }
+}
+
+priv fn paint_blocks3d(mut v: ui.View<UiMsg>, c: Chart, s: Session, colors: Vec<Tint>, hub: u32, p: Palette) {
+    paint_focus_bar(mut v, c, hub)
+    let tris: Vec<ui.engine.TriInst> = Vec.with_capacity(c.marks.len() * 6u64)
+    for i in 0..c.marks.len() {
+        let f = c.marks[i].at
+        let lift = c.marks[i].lift
+        let w = f.x1 - f.x0
+        let h = f.y1 - f.y0
+        if w <= 0.0 || h <= 0.0 || lift <= 0.0 { continue }
+        let skew = lift * 0.22
+        let rgb = colors[i].rgb()
+        let alpha = colors[i].alpha
+        let top = ui.Color.from_rgb(shade_rgb(rgb, 1.08), alpha)
+        let front = ui.Color.from_rgb(shade_rgb(rgb, 0.82), alpha)
+        let side = ui.Color.from_rgb(shade_rgb(rgb, 0.66), alpha)
+        let tl = ui.canvas.Pt.new(f.x0, f.y0)
+        let tr = ui.canvas.Pt.new(f.x1, f.y0)
+        let br = ui.canvas.Pt.new(f.x1, f.y1)
+        let bl = ui.canvas.Pt.new(f.x0, f.y1)
+        let btr = ui.canvas.Pt.new(f.x1 + skew, f.y0 + lift)
+        let bbr = ui.canvas.Pt.new(f.x1 + skew, f.y1 + lift)
+        let bbl = ui.canvas.Pt.new(f.x0 + skew, f.y1 + lift)
+        push_quad(mut tris, tr, btr, bbr, br, side)
+        push_quad(mut tris, bl, br, bbr, bbl, front)
+        push_quad(mut tris, tl, tr, br, bl, top)
+    }
+    v.tris(tris.view_of())
+    paint_focus_text(mut v, c, s, p)
     for i in 0..c.marks.len() { tile_label(mut v, s, i, c.marks[i], colors[i]) }
 }
 
@@ -105,5 +196,6 @@ pub fn paint_chart(mut v: ui.View<UiMsg>, c: Chart, s: Session, hover: Option<Ch
     for m in c.marks { colors.push(display_tint(m, s.view, c.by, hover, legend)) }
     let hub = if hover == .Some(.Center) { p.hover } else if c.mode == .Sunburst { bg } else { p.control }
     if c.mode == .Sunburst { paint_rings(mut v, c, colors, hub) }
+    else if c.mode == .Blocks3d { paint_blocks3d(mut v, c, s, colors, hub, p) }
     else { paint_boxes(mut v, c, s, colors, hub, p) }
 }

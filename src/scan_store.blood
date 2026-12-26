@@ -15,6 +15,45 @@ pub struct SavedScan {
     tree: Tree
 }
 
+pub struct RestoredScan {
+    pub scan: SavedScan
+    pub findings: Vec<Finding>
+}
+
+pub struct RestoreChannel {
+    channel: std.sync.Channel<Option<RestoredScan>>
+}
+
+pub fn RestoreChannel.new() -> RestoreChannel {
+    RestoreChannel { channel: std.sync.Channel.new(0) }
+}
+
+pub fn RestoreChannel.send(r: RestoreChannel, move value: Option<RestoredScan>) {
+    let _ = r.channel.send(value)
+}
+
+pub fn RestoreChannel.take(r: RestoreChannel) -> Option<Option<RestoredScan>> {
+    match r.channel.try_recv() {
+        .Ok(value) => .Some(value),
+        .Err(_) => .None,
+    }
+}
+
+pub fn RestoreChannel.release(move r: RestoreChannel) {
+    std.sync.Channel.release(move r.channel)
+}
+
+pub fn load_restored_scan(state_dir: str) -> Option<RestoredScan> needs { Platform, WinListSys } {
+    let scan = load_scan_from(state_dir)?
+    let findings = from_tree(scan.tree, Bases.for_root(scan.tree.root_path))
+    .Some(RestoredScan { scan, findings })
+}
+
+pub fn restore_in_background(restore: RestoreChannel, restore_saved: bool, state_dir: str) needs { Platform, WinListSys } {
+    let result: Option<RestoredScan> = if restore_saved { load_restored_scan(state_dir) } else { .None }
+    restore.send(move result)
+}
+
 priv fn tree_text(handle: u64, which: u32) -> str needs { WinListSys } {
     let cap: u64 = 4096u64
     loop {
@@ -42,6 +81,11 @@ priv fn tree_bad_path(handle: u64, index: u32, len: u64) -> str needs { WinListS
 
 pub fn load_scan() -> Option<SavedScan> needs { Platform, std.sys.Env, WinListSys } {
     let dir = state_dir() ?? return .None
+    load_scan_from(dir)
+}
+
+pub fn load_scan_from(dir: str) -> Option<SavedScan> needs { Platform, WinListSys } {
+    if dir.is_empty() { return .None }
     let path = join_rel(dir, SCAN_FILE)
     if !(std.sys.Fs.exists(path) ?? false) { return .None }
     let wide = std.utf16.utf8_to_utf16(path)
@@ -152,7 +196,7 @@ pub fn save_scan_tree_in(dir: str, root: str, resolved_root: str, elapsed: u64, 
     true
 }
 
-pub fn Session.restore(mut s: Session, move saved: SavedScan) needs { Platform, WinListSys } {
+pub fn Session.restore(mut s: Session, move saved: SavedScan, move findings: Vec<Finding>) needs { Platform, WinListSys } {
     s.stop()
     s.root = saved.root.clone()
     s.resolved_root = saved.resolved_root.clone()
@@ -165,13 +209,13 @@ pub fn Session.restore(mut s: Session, move saved: SavedScan) needs { Platform, 
     s.files = s.tree.items(0)
     s.bytes = s.tree.size(0)
     s.focus = 0
-    s.findings = from_tree(s.tree, Bases.for_root(s.tree.root_path))
+    s.findings = move findings
     s.labels = Labels.new(s.findings)
     s.fraction = 1.0
     s.revision += 1
 }
 
-pub fn Bloodroot.resume_saved(mut a: Bloodroot, move saved: SavedScan, now: u64) needs { Platform, WinListSys } {
+pub fn Bloodroot.resume_saved(mut a: Bloodroot, move saved: SavedScan, move findings: Vec<Finding>, now: u64) needs { Platform, WinListSys } {
     a.reset_hover()
     a.scroll = 0.0
     a.nav.reset()
@@ -182,9 +226,10 @@ pub fn Bloodroot.resume_saved(mut a: Bloodroot, move saved: SavedScan, now: u64)
     a.hide_admin = false
     a.session.admin_done = true
     a.notice = ""
-    a.session.restore(move saved)
+    a.session.restore(move saved, move findings)
     a.snapshots()
     a.refresh_places()
     a.sync_selection()
+    if a.nav.layout == .Orbit { a.orbit_disclosure() }
     a.now = now
 }

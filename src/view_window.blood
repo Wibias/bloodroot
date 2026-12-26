@@ -2,8 +2,8 @@ namespace bloodroot
 
 @derive(Copy, Eq)
 pub enum Tooltip {
-    Sunburst, Icicle, Treemap, Up, Rescan, Disks, Reveal, Path, Add, Remove,
-    Sidebar, Back, Forward, Search, Theme, Info, Details, Orbit, Split, Outline, Open, Close, Picker
+    Sunburst, Blocks3d, Treemap, Up, Rescan, Disks, Reveal, Path, Add, Remove,
+    Sidebar, Back, Forward, Search, Theme, Info, Details, Settings, Orbit, Outline, Open, Close, Picker
 }
 
 priv fn attach_tip(mut v: ui.View<UiMsg>, id: Tooltip, file_row: bool) {
@@ -22,7 +22,7 @@ priv fn tip(mut v: ui.View<UiMsg>, id: Tooltip) { attach_tip(mut v, id, false) }
 priv fn tip_text(id: Tooltip) -> str {
     match id {
         .Sunburst => "Sunburst · rings around the folder (Ctrl+Alt+1)"
-        .Icicle => "Icicle · rows falling from the folder (Ctrl+Alt+2)"
+        .Blocks3d => "Blocks 3D · extruded folder blocks (Ctrl+Alt+2)"
         .Treemap => "Treemap · boxes sized by space (Ctrl+Alt+3)"
         .Sidebar => "Toggle sidebar (Ctrl+Shift+S)"
         .Back => "Back (Ctrl+[)"
@@ -30,9 +30,9 @@ priv fn tip_text(id: Tooltip) -> str {
         .Search => "Search this scan (Ctrl+F)"
         .Theme => "Switch between light and dark"
         .Info => "Scan details and disk access"
+        .Settings => "Settings"
         .Details => "Show details (Ctrl+I)"
-        .Orbit => "Orbit (Ctrl+1)"
-        .Split => "Split (Ctrl+2)"
+        .Orbit => "Orbit (Ctrl+2)"
         .Outline => "Outline (Ctrl+3)"
         .Open => "Open folder (Return)"
         .Close => "Close (Esc)"
@@ -50,7 +50,7 @@ priv fn tip_text(id: Tooltip) -> str {
 priv fn Bloodroot.explorer_heading(a: Bloodroot, mut v: ui.View<UiMsg>) {
     let s = a.session
     let p = a.ink()
-    let x = a.content_width() - 300.0
+    let x = a.content_width() - 210.0
     let layout = a.nav.layout
     let title = if s.view_shown_path(s.focus) == a.home { "Home folder" } else { s.view.name(s.focus) }
     let detail = "${file_count(s.view.items(s.focus))}   ·   ${format_size(s.view.size(s.focus))}"
@@ -58,22 +58,21 @@ priv fn Bloodroot.explorer_heading(a: Bloodroot, mut v: ui.View<UiMsg>) {
     else if a.now < a.banner_until { detail.push("   ·   Scanned in ${elapsed_text(s.elapsed)}") }
     else if s.restored { detail.push("   ·   Saved scan · Rescan to refresh") }
     v.stack("heading", ui.Box { h: .Fixed(HEADER) }) { mut v =>
-        mark(mut v, x, 28.0, 272.0, 38.0, p.control, 10.0)
-        a.heading(mut v, title, detail, 282.0)
-        segment(mut v, "orbit", x + 3.0, 31.0, 85.0, "Orbit", "circle.circle", .Layout(.Orbit), layout == .Orbit, p)
-        segment(mut v, "split", x + 88.0, 31.0, 84.0, "Split", "sidebar.right", .Layout(.Split), layout == .Split, p)
-        segment(mut v, "outline", x + 172.0, 31.0, 97.0, "Outline", "list.bullet", .Layout(.Outline), layout == .Outline, p)
+        mark(mut v, x, 28.0, 182.0, 38.0, p.control, 10.0)
+        a.heading(mut v, title, detail, 192.0)
+        segment(mut v, "orbit", x + 3.0, 31.0, 84.0, "Orbit", "sidebar.right", .Layout(.Orbit), layout == .Orbit, p)
+        segment(mut v, "outline", x + 89.0, 31.0, 90.0, "Outline", "list.bullet", .Layout(.Outline), layout == .Outline, p)
     }
 }
 
 priv fn Bloodroot.explorer(a: Bloodroot, mut v: ui.View<UiMsg>) {
     a.explorer_heading(mut v)
     v.row("explorer", ui.Box { h: .Fixed(a.explore_height()) }) { mut v =>
-        if a.nav.layout != .Outline { a.chart_view(mut v) }
-        if a.nav.layout != .Orbit { a.outline(mut v) }
+        if a.nav.layout == .Orbit { a.chart_view(mut v) }
+        a.outline(mut v)
         if a.nav.layout == .Outline { a.inspector(mut v) }
     }
-    if a.nav.layout != .Outline { a.selection_bar(mut v) }
+    if a.nav.layout == .Orbit { a.selection_bar(mut v) }
 }
 
 priv fn Bloodroot.keys(a: Bloodroot, mut v: ui.View<UiMsg>) {
@@ -87,12 +86,11 @@ priv fn Bloodroot.keys(a: Bloodroot, mut v: ui.View<UiMsg>) {
     v.key(.Char('r'), cmd, .Rescan)
     v.key(.Char('d'), ui.Mods { cmd: true, shift: true }, .Disks)
     v.key(.Char('s'), ui.Mods { cmd: true, ctrl: true }, .ToggleSidebar)
-    v.key(.Char('1'), cmd, .Layout(.Orbit))
-    v.key(.Char('2'), cmd, .Layout(.Split))
+    v.key(.Char('2'), cmd, .Layout(.Orbit))
     v.key(.Char('3'), cmd, .Layout(.Outline))
     let chart = ui.Mods { cmd: true, opt: true }
     v.key(.Char('1'), chart, .Chart(.Sunburst))
-    v.key(.Char('2'), chart, .Chart(.Icicle))
+    v.key(.Char('2'), chart, .Chart(.Blocks3d))
     v.key(.Char('3'), chart, .Chart(.Treemap))
     if !a.results() { return }
     if a.nav.undo.is_some() { v.key(.Char('z'), cmd, .Undo) }
@@ -118,14 +116,12 @@ priv fn Bloodroot.keys(a: Bloodroot, mut v: ui.View<UiMsg>) {
     v.key(.Down, cmd, .Navigate(a.nav.selected))
     v.key(.Char('i'), cmd, .Panel(.Details(a.nav.selected)))
     v.key(.Space, ui.Mods {}, .Panel(.Details(a.nav.selected)))
-    if a.nav.layout != .Orbit {
-        v.key(.Up, ui.Mods {}, .Move(.Previous))
-        v.key(.Down, ui.Mods {}, .Move(.Next))
-        v.key(.Left, ui.Mods {}, .Move(.Collapse))
-        v.key(.Right, ui.Mods {}, .Move(.Expand))
-        v.key(.Home, ui.Mods {}, .Move(.First))
-        v.key(.End, ui.Mods {}, .Move(.Last))
-    }
+    v.key(.Up, ui.Mods {}, .Move(.Previous))
+    v.key(.Down, ui.Mods {}, .Move(.Next))
+    v.key(.Left, ui.Mods {}, .Move(.Collapse))
+    v.key(.Right, ui.Mods {}, .Move(.Expand))
+    v.key(.Home, ui.Mods {}, .Move(.First))
+    v.key(.End, ui.Mods {}, .Move(.Last))
 }
 
 priv fn overlay_label(mut v: ui.View<UiMsg>, key: str, x: f32, y: f32, w: f32, label: str, action: UiMsg) {
@@ -175,6 +171,7 @@ pub fn Bloodroot.draw_window(a: Bloodroot, mut v: ui.View<UiMsg>) {
             v.col("main", ui.Box.fill()) { mut v =>
                 a.top_bar(mut v, a.content_width())
                 if a.nav.page == .Index { a.index_page(mut v) }
+                else if a.restoring { a.restoring_page(mut v) }
                 else if a.session.root.is_empty() { a.start_page(mut v) }
                 else if !a.results() { a.scanning(mut v) }
                 else {
@@ -187,7 +184,7 @@ pub fn Bloodroot.draw_window(a: Bloodroot, mut v: ui.View<UiMsg>) {
                 }
             }
         }
-        if a.results() && a.nav.panel != .Closed {
+        if a.nav.panel != .Closed && (a.results() || a.nav.panel == .Settings) {
             // A full-window blocking overlay isolates previously focused controls.
             v.stack("modal", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
                 a.panel(mut v)
@@ -264,21 +261,22 @@ priv fn Bloodroot.top_bar(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32) {
         }
         icon_button(mut v, "back", start, y, "chevron.left", back, p, p.base, p.second, .Back)
         icon_button(mut v, "forward", start + 31.0, y, "chevron.right", forward, p, p.base, p.second, .Forward)
-        a.breadcrumbs(mut v, start + 83.0, w - 174.0)
+        a.breadcrumbs(mut v, start + 83.0, w - 210.0)
         if ready {
             let attention = a.access_card() || a.admin_card() || a.session.out_of_date
-            icon_button(mut v, "info", w - 162.0, y, if attention { "exclamationmark.circle" } else { "info.circle" },
+            icon_button(mut v, "info", w - 198.0, y, if attention { "exclamationmark.circle" } else { "info.circle" },
                 .Panel(.ScanInfo), p, p.base, if attention { p.warn } else { p.second }, .Info)
-            icon_button(mut v, "rescan", w - 126.0, y, "arrow.clockwise", .Rescan, p, p.base, p.second, .Rescan)
-            icon_button(mut v, "search", w - 90.0, y, "magnifyingglass", .Panel(.Search), p, p.base, p.second, .Search)
+            icon_button(mut v, "rescan", w - 162.0, y, "arrow.clockwise", .Rescan, p, p.base, p.second, .Rescan)
+            icon_button(mut v, "search", w - 126.0, y, "magnifyingglass", .Panel(.Search), p, p.base, p.second, .Search)
         } else {
             if a.session.scanning && a.nav.page != .Explore {
                 let pct = (a.session.fraction * 100.0).round().to_u64()
                 let label = if pct > 0u64 { "Scanning ${pct}%  →" } else { "Scanning…  →" }
-                button(mut v, "scan-now", w - 286.0, y, 180.0, 32.0, label, .ScanView, p, p.base)
+                button(mut v, "scan-now", w - 322.0, y, 180.0, 32.0, label, .ScanView, p, p.base)
             }
-            icon_button(mut v, "open", w - 90.0, y, "folder.badge.plus", .Open, p, p.base, p.second, .Picker)
+            icon_button(mut v, "open", w - 126.0, y, "folder.badge.plus", .Open, p, p.base, p.second, .Picker)
         }
+        icon_button(mut v, "settings", w - 90.0, y, "gearshape", .Panel(.Settings), p, p.base, p.second, .Settings)
         icon_button(mut v, "theme", w - 54.0, y, if a.nav.dark { "sun.max" } else { "moon" }, .Theme, p, p.base, p.second, .Theme)
     }
 }

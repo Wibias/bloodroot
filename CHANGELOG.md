@@ -1,5 +1,86 @@
 # Changelog
 
+## 0.8.0 - 2026-12-26
+
+### Added
+
+- **Index dates and age filters.** Index entries now carry the file modification
+  time on both the NTFS MFT and directory-walk paths. Queries accept
+  `modified:2025-01-01` (whole day), `modified:>=2025-01-01`,
+  `modified:<2025-01-01`, and relative `age:>30d` (s/m/h/d/w units). Saved
+  indexes use format v3; existing v2 indexes still load with unknown dates and
+  are rewritten as v3 on the next build/update.
+- **Saved Index searches.** The Index search workspace has a **Save search**
+  button and a row of bookmark chips. Up to six queries are stored per user in
+  `%LOCALAPPDATA%\Bloodroot\index-filters`; click a chip to apply it or its `×`
+  to remove it.
+- **Duplicate finder CLI.** `bloodroot duplicates [PATH] [--min-size N]
+  [--top N] [--json]` groups byte-identical files by size, BLAKE3 fingerprint
+  and full byte comparison, reporting wasted bytes per group. Empty files are
+  skipped.
+- **Full CSV export.** `bloodroot scan PATH --csv [--depth N]` writes one row
+  per folder and file with path, kind, logical size, descendant file count and
+  modification time. CSV fields containing commas, quotes or newlines are
+  escaped per RFC 4180; default depth is the full scanned tree.
+
+### Verified
+
+- `blood check src`, `blood lint src` (only the existing `github_at` advice),
+  `blood test` (63/63), version sync, Windows build/postbuild and the live CLI
+  smoke tests for CSV export, duplicate detection and Index date/age queries
+  pass. The remaining Windows Explorer limitations are documented below: there
+  is no supported per-folder Explorer column hook or Explorer search-box
+  replacement on Windows 11 without shipping a separate shell namespace/search
+  extension.
+
+## 0.7.2 - 2026-12-26
+
+### Changed
+
+- **One Orbit layout with the folder tree.** The separate old Orbit breakdown and
+  Split layouts are unified into one Orbit view: the storage map sits beside the
+  expandable folder tree, with the header offering just Orbit and Outline.
+  Existing `split`/`orbit` preferences migrate to the unified Orbit selection.
+- **Blocks 3D replaces Icicle.** Icicle's row bands were replaced by an extruded
+  block view sized by folder share, with shaded top/front/side faces and labels.
+- **Hierarchical Treemap.** Treemap now nests individual folders inside their
+  parent colour, reserves header strips for folder names and sizes, keeps small
+  folders visible inside larger colours, and folds only the tiny file tail into
+  an aggregated remainder block.
+- **Explorer context-menu opt-in.** Settings (gear in the top bar) can add or
+  remove a per-user **Open in Bloodroot** entry for folders, drives and folder
+  backgrounds. It writes only HKCU class entries and needs no administrator
+  rights.
+- **Faster Index metadata queries.** Plain name/extension filtering over the
+  memory-mapped index avoids allocating a string per entry; extension filters
+  use a tighter case-folded byte comparison.
+
+### Fixed
+
+- **Hover and idle CPU use.** Pointer tooltip messages no longer trigger a full
+  window redraw on every mouse move, duplicate same-position move events are
+  coalesced, unchanged Index status replies do not invalidate the window, and
+  the UI loop is paced to avoid host-tick redraw storms.
+- **Sunburst rendering cost.** Arc strokes that made the WARP renderer shade
+  huge quadrant bounds were replaced with tightly bounded filled wedges using
+  shared-edge coverage; mode switches now draw the final chart without the slow
+  reveal sweep.
+- **Saved scan startup.** The saved snapshot and findings are loaded in a
+  background task while the window shows a responsive restore page instead of
+  blocking the UI thread for roughly 0.5–1 s after the first frame.
+- **Recycle Bin verification.** Every moved item is re-checked on disk after
+  the shell helper reports success. Items still present stay in the tree,
+  Findings and Collector instead of disappearing silently.
+- **Index status consistency.** Stale “Index service is not running” errors are
+  cleared once a status reply succeeds, so the top and bottom status text agree.
+
+### Verified
+
+- `blood check src`, `blood lint src`, `blood test` (58/58), the Windows build
+  and postbuild icon step pass. Live checks covered the unified Orbit/Outline
+  switch, Blocks 3D, hierarchical Treemap, the restore flow, the Settings panel
+  and enabling/removing the HKCU Explorer context-menu entries.
+
 ## 0.7.1 - 2026-12-25
 
 ### Changed

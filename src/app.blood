@@ -18,7 +18,8 @@ pub enum UiMsg {
     Review(u64, Option<Safety>, Option<u64>), Filter(Option<Safety>), CollectorScroll(f32),
     Query(str), Choose(u64), SearchStep(bool), Shortcut(u64)
     , IndexQuery(str), IndexReveal(u64), IndexCopy(u64), IndexStart, IndexRebuild,
-    CancelScan, ScanView, Visit(u64), DismissClosePrompt, ConfirmCloseAfterCurrent
+    CancelScan, ScanView, Visit(u64), DismissClosePrompt, ConfirmCloseAfterCurrent, ToggleExplorer,
+    IndexSaveFilter, IndexApplyFilter(u64), IndexRemoveFilter(u64)
 }
 
 @derive(Copy, Eq)
@@ -65,6 +66,9 @@ pub struct Bloodroot {
     banner_until: u64 = 0
     notice: str = ""
     notice_until: u64 = 0
+    restoring: bool = false
+    explorer_menu: bool = false
+    index_saved: Vec<str> = []
     width: f32 = 1240.0
     height: f32 = 800.0
     messages: Vec<UiMsg> = []
@@ -156,7 +160,7 @@ pub fn Bloodroot.request_scan(mut a: Bloodroot, path: str) needs { Platform, Win
 
 pub fn Bloodroot.up(a: Bloodroot) -> Option<u64> needs { WinListSys } {
     if !a.results() { return .None }
-    if a.nav.layout != .Outline && a.mode == .Treemap { return treemap_enclosing(a.session.tree, a.session.focus) }
+    if a.nav.layout != .Outline && is_tiled(a.mode) { return treemap_enclosing(a.session.tree, a.session.focus) }
     a.session.tree.parent(a.session.focus)
 }
 
@@ -165,7 +169,7 @@ pub fn Bloodroot.navigate(mut a: Bloodroot, ix: u64, skip: bool) needs { WinList
     if ix == a.session.focus { a.show_page(.Explore); return }
     let previous = a.location()
     a.remember()
-    let next = if skip && a.nav.layout != .Outline && a.mode == .Treemap { treemap_opened(a.session.tree, ix) } else { ix }
+    let next = if skip && a.nav.layout != .Outline && is_tiled(a.mode) { treemap_opened(a.session.tree, ix) } else { ix }
     let selected = if a.session.tree.is_ancestor_or_self(next, previous.focus) { previous.focus } else { next }
     a.restore(Location { focus: next, selected, scroll: 0.0 })
     a.reveal_row()
@@ -263,9 +267,19 @@ pub fn Bloodroot.snapshots(mut a: Bloodroot) needs { Platform, WinListSys } {
 pub fn Bloodroot.tick(mut a: Bloodroot, worker: Worker, client: IndexClient, sh: ui.Window) -> bool needs { UiServices, WinDiskSys, WinListSys } {
     let before = a.now
     a.now = now_ms()
-    let changed = !a.messages.is_empty()
+    let old_hover = a.hover
+    let old_legend = a.legend
+    let old_tip = a.tip
     let messages = std.mem.replace(mut a.messages, [])
-    for msg in messages { a.action(sh, msg) }
+    let had_messages = !messages.is_empty()
+    let pointer_only = had_messages
+    for msg in messages {
+        let passive = msg is .Hover(_, _) || msg is .Tip(_, _, _) || msg is .LeaveTip
+            || (msg is .Drag(_, _, _) && a.grab.is_none())
+        if !passive { pointer_only = false }
+        a.action(sh, msg)
+    }
+    let changed = had_messages && !pointer_only
     let revision = a.session.revision
     let scanning = a.session.scanning
     let finding_order = a.session.finding_order
@@ -312,7 +326,8 @@ pub fn Bloodroot.tick(mut a: Bloodroot, worker: Worker, client: IndexClient, sh:
         a.nav.undo = .None
         changed = true
     }
-    if before < a.banner_until && a.now >= a.banner_until { changed = true }
+    let banner_due = before < a.banner_until && a.now >= a.banner_until
+    if banner_due { changed = true }
     if before < a.tip_at && a.now >= a.tip_at { changed = true }
     if !a.session.notice.is_empty() {
         a.notice = std.mem.replace(mut a.session.notice, "")
@@ -350,6 +365,7 @@ pub fn Bloodroot.tick(mut a: Bloodroot, worker: Worker, client: IndexClient, sh:
             }
         }
     }
+    if a.hover != old_hover || a.legend != old_legend || a.tip != old_tip { changed = true }
     changed
 }
 
@@ -358,12 +374,32 @@ priv fn index_drives_working(drives: Vec<IndexDrive>) -> bool {
     false
 }
 
-pub fn Bloodroot.poll_index(mut a: Bloodroot, client: IndexClient, mut changed: bool) -> bool {
+priv fn index_drives_changed(old: Vec<IndexDrive>, next: Vec<IndexDrive>) -> bool {
+    if next.is_empty() { return false }
+    if old.len() != next.len() { return true }
+    for i in 0..old.len() {
+        let a = old[i]
+        let b = next[i]
+        if a.root != b.root || a.state != b.state || a.source != b.source { return true }
+        if a.files != b.files || a.dirs != b.dirs || a.bytes != b.bytes { return true }
+        if a.progress != b.progress || a.error != b.error { return true }
+    }
+    false
+}
+
+priv fn index_connection_error(message: str) -> bool {
+    message == "Index service is not running." || message.starts_with("Index service could not") || message.starts_with("The index service")
+}
+
+pub fn Bloodroot.poll_index(mut a: Bloodroot, client: IndexClient, mut changed: bool) -> bool needs { UiServices } {
     let now = a.now
     loop {
         let update = client.updates.try_recv()
         match update {
             .Ok(.Reply { gen, response }) => {
+                let state_changed = !a.index_connected || a.index_elevated != response.elevated
+                    || a.index_service != response.service
+                    || index_drives_changed(a.index_drives, response.drives)
                 a.index_connected = true
                 a.index_elevated = response.elevated
                 a.index_service = response.service.clone()
@@ -376,20 +412,27 @@ pub fn Bloodroot.poll_index(mut a: Bloodroot, client: IndexClient, mut changed: 
                     a.index_took_ms = response.took_ms
                     a.index_content_files = response.content_files
                     a.index_scanned_content = response.scanned_content
+                    changed = true
+                } else if gen == 0u64 {
+                    let stale_error = !a.index_error.is_empty() && index_connection_error(a.index_error)
+                    if stale_error { a.index_error = "" }
+                    if state_changed || stale_error { changed = true }
                 }
-                changed = true
             }
             .Ok(.Failed { gen, message }) => {
                 if gen == 0u64 {
+                    let was = a.index_connected || a.index_error != message
                     a.index_connected = false
                     a.index_error = message.clone()
+                    if was { changed = true }
                 } else if gen == a.index_gen {
+                    let was = a.index_pending || a.index_error != message || !a.index_hits.is_empty()
                     a.index_pending = false
                     a.index_error = message.clone()
                     a.index_hits = []
                     a.index_limited = false
+                    if was { changed = true }
                 }
-                changed = true
             }
             .Err(_) => break,
         }

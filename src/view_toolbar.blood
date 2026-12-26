@@ -56,7 +56,7 @@ pub fn segment(mut v: ui.View<UiMsg>, key: str, x: f32, y: f32, width: f32, text
         v.on_click(action.clone())
         v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, text)
         if action is .Layout(layout) {
-            tip(mut v, match layout { .Orbit => .Orbit, .Split => .Split, .Outline => .Outline })
+            tip(mut v, match layout { .Orbit => .Orbit, .Outline => .Outline })
         }
         if icon.is_empty() {
             caption(mut v, "label", 0.0, 0.0, width, 32.0, text, 13.5, true, ink, .Center)

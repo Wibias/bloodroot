@@ -52,7 +52,27 @@ pub fn Bloodroot.index_page(a: Bloodroot, mut v: ui.View<UiMsg>) {
             v.field("query", "Search names, sizes, paths and content…", query_text, ui.FieldSpec { w: .Fixed(w - 56.0), h: .Fixed(44.0), style }, |move text| .IndexQuery(move text))
         }
         v.stack("index-syntax", ui.Box { h: .Fixed(26.0) }) { mut v =>
-            caption(mut v, "hint", 30.0, 0.0, w - 60.0, 24.0, "ext:rs · size:>10mb · type:file · path:foo · content:bar · /regex/i · -exclude · a | b", 12.0, false, p.dim, .Left)
+            caption(mut v, "hint", 30.0, 0.0, w - 250.0, 24.0, "ext:rs · size:>10mb · modified:>=2025-01-01 · age:>30d · content:bar · /regex/i · a | b", 12.0, false, p.dim, .Left)
+            button(mut v, "save-filter", w - 174.0, 0.0, 144.0, 26.0, "Save search", .IndexSaveFilter, p, p.base)
+        }
+        let saved = a.index_saved
+        let chip_w: f32 = 190.0
+        let per_row = std.num.max(1u64, ((w - 60.0) / chip_w).to_u64())
+        let shown_saved = std.num.min(saved.len(), per_row)
+        v.stack("index-saved", ui.Box { h: .Fixed(36.0) }) { mut v =>
+            if saved.is_empty() {
+                caption(mut v, "saved-empty", 30.0, 4.0, w - 60.0, 26.0, "Saved searches appear here after you press Save search.", 12.0, false, p.muted, .Left)
+            } else {
+                let x: f32 = 30.0
+                for i in 0..shown_saved {
+                    button(mut v, "saved-$i", x, 3.0, 160.0, 28.0, saved[i], .IndexApplyFilter(i), p, p.base)
+                    button(mut v, "saved-remove-$i", x + 163.0, 3.0, 24.0, 28.0, "×", .IndexRemoveFilter(i), p, p.control)
+                    x += chip_w
+                }
+                if shown_saved < saved.len() {
+                    caption(mut v, "saved-more", w - 142.0, 4.0, 112.0, 26.0, "+${saved.len() - shown_saved} older", 11.5, false, p.dim, .Right)
+                }
+            }
         }
         v.stack("index-status", ui.Box { h: .Fixed(46.0) }) { mut v =>
             caption(mut v, "drives", 30.0, 12.0, w - 250.0, 24.0, status, 12.5, false, if a.index_connected { p.second } else { p.warn }, .Left)
@@ -79,7 +99,7 @@ pub fn Bloodroot.index_page(a: Bloodroot, mut v: ui.View<UiMsg>) {
         v.col("index-results-area", ui.Box { h: .Fill, pad: ui.Insets { left: 28.0, right: 28.0, top: 2.0, bottom: 8.0 } }) { mut v =>
             if count == 0 {
                 let title = if !a.index_connected { "Start the index service" } else if a.index_pending { "Searching indexed drives…" } else { "No results yet" }
-                let sub = if !a.index_connected { "One background process keeps the indexes fresh; this window talks to it locally." } else { "Try ext:rs, content:todo, size:>100mb, path:src, or a regular expression like /report.*2026/i." }
+                let sub = if !a.index_connected { "One background process keeps the indexes fresh; this window talks to it locally." } else { "Try ext:rs, modified:>=2025-01-01, age:>30d, size:>100mb, content:todo, or /report.*2026/i." }
                 v.stack("index-empty", ui.Box.fill()) { mut v =>
                     caption(mut v, "title", 0.0, 80.0, w - 56.0, 30.0, title, 20.0, true, p.text, .Center)
                     caption(mut v, "sub", 0.0, 118.0, w - 56.0, 24.0, sub, 13.0, false, p.dim, .Center)

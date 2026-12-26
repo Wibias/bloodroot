@@ -10,8 +10,10 @@ Both upstream copyright notices are kept in the root LICENSE file.
 - Base version: 0.7.0
 - Base commit: 128c4cb317525ba689d3272bafe36d0164d01177
 
-Petal supplies the application structure and visual language: Orbit/Split/Outline,
-sunburst/icicle/treemap projections, Collector and cleanup workflow, findings
+Petal supplies the application structure and visual language: originally
+Orbit/Split/Outline and sunburst/icicle/treemap projections (Bloodroot now unifies
+Orbit around the split map/tree layout and uses Blocks 3D instead of Icicle),
+Collector and cleanup workflow, findings
 model, path classifier, CLI JSON conventions and the Blood UI architecture.
 
 The macOS-specific Petal modules (AppKit/Objective-C menus, Darwin/APFS scanning,

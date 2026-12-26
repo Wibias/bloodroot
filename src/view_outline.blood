@@ -67,7 +67,7 @@ priv fn Bloodroot.table_header(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, cols
 
 pub fn Bloodroot.row_ink(a: Bloodroot, row: TreeRow) -> u32 {
     if a.session.view.kind(row.ix) == .Other { return a.ink().muted }
-    if a.nav.layout == .Split && a.by != .Folder {
+    if a.nav.layout == .Orbit && a.by != .Folder {
         if a.by == .Kind { return kind_color(a.chart.kind_of(row.ix)) }
         let label = a.session.labels.of_cache(a.session.view, row.ix)
         return safety_color(if label is .Some(l) { .Some(l.safety) } else { .None })
@@ -142,13 +142,13 @@ pub fn Bloodroot.outline(a: Bloodroot, mut v: ui.View<UiMsg>) {
     let end = std.num.min(count, first + (h / ROW_H).to_u64() + 2)
     let at = ui.ListAt { first, end, count, anchor: first, top: first.to_f32() * ROW_H - offset, sticky: .None }
     v.stack("outline", ui.Box.fixed(w, a.explore_height())) { mut v =>
-        if a.nav.layout == .Split { mark(mut v, 0.0, 0.0, 1.0, a.explore_height(), p.line, 0.0) }
+        if a.nav.layout == .Orbit { mark(mut v, 0.0, 0.0, 1.0, a.explore_height(), p.line, 0.0) }
         v.col("table", ui.Box.fill()) { mut v =>
             a.table_header(mut v, w, cols)
             v.spacer("gap", .Fixed(1.0), .Fixed(6.0))
             if count == 0 {
                 v.stack("empty", ui.Box.fill()) { mut v =>
-                    caption(mut v, "empty", 10.0, h * 0.5 - 12.0, w - 20.0, 24.0, if a.nav.layout == .Split { "No items" } else { "This folder is empty" }, 14.0, false, p.dim, .Center)
+                    caption(mut v, "empty", 10.0, h * 0.5 - 12.0, w - 20.0, 24.0, if a.nav.layout == .Orbit { "No items" } else { "This folder is empty" }, 14.0, false, p.dim, .Center)
                 }
             } else {
                 v.list("rows", ui.Box { h: .Fixed(h), pad: ui.Insets.xy(12.0, 0.0) }, at) { mut v =>

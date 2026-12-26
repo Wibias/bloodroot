@@ -1,0 +1,250 @@
+namespace bloodroot
+
+// Exact duplicate finder: candidates must match in byte size, BLAKE3 fingerprint
+// and a full byte comparison before they are reported as one duplicate group.
+
+priv struct DupFile {
+    size: u64
+    path: str
+    hash: u64
+}
+
+priv struct DupGroup {
+    size: u64
+    paths: Vec<str>
+}
+
+priv fn dup_parse_size(text: str) -> Option<u64> {
+    let at: u64 = 0u64
+    while at < text.len() {
+        let c = text.byte(at)
+        if c < '0' || c > '9' { break }
+        at += 1u64
+    }
+    if at == 0u64 { return .None }
+    let n = std.num.parse_u64(text[0..at]) ?? return .None
+    let unit = std.text.lower(text[at..text.len()])
+    let factor: u64 = if unit.is_empty() || unit == "b" { 1u64 }
+        else if unit == "k" || unit == "kb" { 1000u64 }
+        else if unit == "m" || unit == "mb" { 1_000_000u64 }
+        else if unit == "g" || unit == "gb" { 1_000_000_000u64 }
+        else { return .None }
+    let bytes = n.checked_mul(factor) ?? return .None
+    .Some(bytes)
+}
+
+priv fn hash_file(path: str, size: u64) -> Option<u64> needs { std.sys.Fs } {
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) ?? return .None
+    defer std.sys.Fs.close_quiet(move fd)
+    let h = std.hash.Blake3.new()
+    let at: u64 = 0u64
+    while at < size {
+        let want = std.num.min(262_144u64, size - at)
+        let chunk = std.sys.Fs.read_exact_at(fd, at, want) ?? return .None
+        let bytes: [u8] = chunk.view_of()
+        std.hash.Blake3.update(mut h, bytes)
+        at += want
+    }
+    let digest = h.finish()
+    let out: u64 = 0u64
+    for i in 0..8u64 { out |= digest[i].to_u64() << (i * 8u64).to_u32() }
+    .Some(out)
+}
+
+priv fn files_equal(a: str, b: str, size: u64) -> bool needs { std.sys.Fs } {
+    if size == 0u64 { return true }
+    let fa = std.sys.Fs.open(a, .ReadNonBlockNoFollow) ?? return false
+    defer std.sys.Fs.close_quiet(move fa)
+    let fb = std.sys.Fs.open(b, .ReadNonBlockNoFollow) ?? return false
+    defer std.sys.Fs.close_quiet(move fb)
+    let at: u64 = 0u64
+    while at < size {
+        let want = std.num.min(262_144u64, size - at)
+        let ca = std.sys.Fs.read_exact_at(fa, at, want) ?? return false
+        let cb = std.sys.Fs.read_exact_at(fb, at, want) ?? return false
+        if ca.len() != cb.len() { return false }
+        let ba: [u8] = ca.view_of()
+        let bb: [u8] = cb.view_of()
+        for i in 0..ba.len { if ba[i] != bb[i] { return false } }
+        at += want
+    }
+    true
+}
+
+priv fn find_duplicate_groups(tree: Tree, min_size: u64) -> Vec<DupGroup> needs { std.sys.Fs, WinListSys } {
+    let files: Vec<DupFile> = []
+    let count = tree.count()
+    for i in 0..count {
+        if tree.kind(i) != .File { continue }
+        let size = tree.size(i)
+        if size < min_size || size == 0u64 { continue }
+        files.push(DupFile { size, path: tree.path_of(i), hash: 0u64 })
+    }
+    files.sort_by { a, b => a.size.cmp(b.size) }
+    let groups: Vec<DupGroup> = []
+    let i: u64 = 0u64
+    while i < files.len() {
+        let j = i + 1u64
+        while j < files.len() && files[j].size == files[i].size { j += 1u64 }
+        if j - i >= 2u64 {
+            for k in i..j {
+                let h = hash_file(files[k].path, files[k].size) ?? 0u64
+                files[k].hash = h
+            }
+            let used: Vec<bool> = Vec.filled(j - i, false)
+            for a in i..j {
+                if used[a - i] { continue }
+                let paths: Vec<str> = [files[a].path.clone()]
+                used[a - i] = true
+                if files[a].hash != 0u64 {
+                    for b in a + 1u64..j {
+                        if used[b - i] { continue }
+                        if files[b].hash != files[a].hash { continue }
+                        if files_equal(files[a].path, files[b].path, files[a].size) {
+                            used[b - i] = true
+                            paths.push(files[b].path.clone())
+                        }
+                    }
+                }
+                if paths.len() > 1u64 { groups.push(DupGroup { size: files[a].size, paths }) }
+            }
+        }
+        i = j
+    }
+    groups.sort_by { a, b => {
+        let wa = a.size.saturating_mul(a.paths.len() - 1u64)
+        let wb = b.size.saturating_mul(b.paths.len() - 1u64)
+        wb.cmp(wa)
+    } }
+    groups
+}
+
+pub fn cmd_duplicates(args: Vec<str>) -> u8 needs { Platform, std.sys.Stdio, WinListSys } {
+    let path = ""
+    let path_given = false
+    let min_size: u64 = 1u64
+    let top: u64 = 100u64
+    let json = false
+    let i: u64 = 0u64
+    while i < args.len() {
+        let arg = args[i].clone()
+        i += 1u64
+        if arg == "--json" { json = true; continue }
+        if arg == "--min-size" || arg == "--top" {
+            if i >= args.len() {
+                std.sys.Stdio.eprintln("bloodroot duplicates: ${arg} needs a value")
+                return 2u8
+            }
+            let value = args[i].clone()
+            i += 1u64
+            if arg == "--top" {
+                let n = std.num.parse_u64(value) ?? {
+                    std.sys.Stdio.eprintln("bloodroot duplicates: --top needs a whole number")
+                    return 2u8
+                }
+                if n == 0u64 {
+                    std.sys.Stdio.eprintln("bloodroot duplicates: --top needs at least 1")
+                    return 2u8
+                }
+                top = n
+            } else {
+                min_size = match dup_parse_size(value) {
+                    .Some(n) => n,
+                    .None => {
+                        std.sys.Stdio.eprintln("bloodroot duplicates: --min-size expects bytes or a k/m/g suffix")
+                        return 2u8
+                    }
+                }
+            }
+            continue
+        }
+        if arg.starts_with("-") {
+            std.sys.Stdio.eprintln("bloodroot duplicates: unknown option ${std.json.encode(arg)}")
+            return 2u8
+        }
+        if path_given {
+            std.sys.Stdio.eprintln("bloodroot duplicates: expected one folder")
+            return 2u8
+        }
+        path = arg
+        path_given = true
+    }
+    let requested = if path_given { path } else { home_path() }
+    if requested.is_empty() {
+        std.sys.Stdio.eprintln("bloodroot duplicates: name a folder: `bloodroot duplicates PATH`")
+        return 1u8
+    }
+    let root = match absolute_folder(requested) { .Ok(p) => p, .Err(e) => { std.sys.Stdio.eprintln("bloodroot duplicates: ${e}"); return 1u8 } }
+    let tree = scan_tree(root, .Report(256u64))
+    if tree.is_empty() {
+        std.sys.Stdio.eprintln("bloodroot duplicates: couldn't read ${root}")
+        return 1u8
+    }
+    let groups = find_duplicate_groups(tree, min_size)
+    let shown = std.num.min(top, groups.len())
+    let reclaim: u64 = 0u64
+    let total_groups = groups.len()
+    let extra_copies: u64 = 0u64
+    for g in groups {
+        reclaim += g.size.saturating_mul(g.paths.len() - 1u64)
+        extra_copies += g.paths.len() - 1u64
+    }
+    let out = ""
+    if json {
+        out.push("{\"schema_version\":${SCHEMA_VERSION},\"bloodroot_version\":${std.json.encode(BLOODROOT_VERSION)},\"command\":\"duplicates\",\"root\":${std.json.encode(root)},\"min_size_bytes\":${min_size},\"groups\":[")
+        for gi in 0..shown {
+            if gi > 0u64 { out.push(",") }
+            let g = groups[gi]
+            let wasted = g.size.saturating_mul(g.paths.len() - 1u64)
+            out.push("{\"size_bytes\":${g.size},\"count\":${g.paths.len()},\"wasted_bytes\":${wasted},\"paths\":[")
+            for pi in 0..g.paths.len() {
+                if pi > 0u64 { out.push(",") }
+                out.push(std.json.encode(g.paths[pi]))
+            }
+            out.push("]}")
+        }
+        out.push("],\"reclaimable_bytes\":${reclaim}}\n")
+    } else {
+        if total_groups == 0u64 {
+            out.push("No duplicate files over ${format_size(min_size)} in ${tree.root_path}\n")
+        } else {
+            out.push("Duplicate files in ${tree.root_path}: ${format_count(total_groups)} groups, ${format_count(extra_copies)} extra copies, ${format_size(reclaim)} reclaimable\n")
+            for gi in 0..shown {
+                let g = groups[gi]
+                let wasted = g.size.saturating_mul(g.paths.len() - 1u64)
+                out.push("\n  ${format_size(g.size)} each · ${g.paths.len()} copies · ${format_size(wasted)} reclaimable\n")
+                for p in g.paths { out.push("    ${p}\n") }
+            }
+            if shown < total_groups { out.push("\n  … ${format_count(total_groups - shown)} more groups (use --top or --json)\n") }
+        }
+    }
+    let _ = std.sys.Stdio.write_out_or_broken_pipe(out) ?? false
+    0u8
+}
+
+test "duplicate parser understands size suffixes" {
+    assert dup_parse_size("1") == .Some(1u64)
+    assert dup_parse_size("2kb") == .Some(2000u64)
+    assert dup_parse_size("3MB") == .Some(3_000_000u64)
+    assert dup_parse_size("1g") == .Some(1_000_000_000u64)
+    assert dup_parse_size("x") == .None
+}
+
+test "duplicate finder reports identical files and ignores unique or empty files" {
+    provide { std.sys.Host, std.os.Libc, UserHome("C:/Users/Public"), RealTime, WinListSys } {
+        let temp = std.r#test.TempDir.with_prefix("bloodroot-dup")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = normalize_path(temp.path())
+        std.sys.Fs.make_dir_all("$root/a")?
+        std.sys.Fs.make_dir_all("$root/b")?
+        std.sys.write_text("$root/a/one.txt", "same-bytes")?
+        std.sys.write_text("$root/b/two.txt", "same-bytes")?
+        std.sys.write_text("$root/a/other.txt", "different")?
+        std.sys.write_text("$root/empty1.txt", "")?
+        std.sys.write_text("$root/empty2.txt", "")?
+        let tree = scan_tree(root, .Report(256u64))
+        let groups = find_duplicate_groups(tree, 1u64)
+        assert groups.len() == 1u64
+        assert groups[0].size == 10u64 && groups[0].paths.len() == 2u64
+    }
+}

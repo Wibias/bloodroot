@@ -47,6 +47,7 @@ priv fn t_make_record(mut raw: Vec<u8>, name: str, link_name: str, parent_ref: u
     t_wr16(mut s, a0 + 16u64, fn_value.to_u32().to_u16())
     t_wr16(mut s, a0 + 20u64, 24u16)
     t_wr64(mut s, v0, parent_ref)
+    t_wr64(mut s, v0 + 0x10u64, 133485408000000000u64)
     t_wr64(mut s, v0 + 0x28u64, ((fn_size + 4095u64) / 4096u64) * 4096u64)
     t_wr64(mut s, v0 + 0x30u64, fn_size)
     t_wr32(mut s, v0 + 0x38u64, attrs)
@@ -64,6 +65,7 @@ priv fn t_make_record(mut raw: Vec<u8>, name: str, link_name: str, parent_ref: u
         t_wr16(mut s, used + 20u64, 24u16)
         let lv0 = used + 24u64
         t_wr64(mut s, lv0, parent_ref)
+        t_wr64(mut s, lv0 + 0x10u64, 133485408000000000u64)
         t_wr64(mut s, lv0 + 0x28u64, ((fn_size + 4095u64) / 4096u64) * 4096u64)
         t_wr64(mut s, lv0 + 0x30u64, fn_size)
         t_wr32(mut s, lv0 + 0x38u64, attrs)
@@ -89,13 +91,14 @@ test "MFT record parser reads name, parent, size and kind" {
         let out: Vec<u8> = Vec.filled(256u64, 0u8)
         let dst: [u8] = out.slice_mut(0u64, 256u64)
         let n = NtfsSys.parse_record(raw.view_of(), 42u32, mut dst)
-        assert n == 49i64
+        assert n == 57i64
         assert std.bytes.load_u32_le(dst, 0u64) == 42u32
         assert dst[4u64] == 0u8
         assert std.bytes.load_u64_le(dst, 8u64) == 42u64
         assert std.bytes.load_u64_le(dst, 16u64) == 0x0005000000000005u64
         assert std.bytes.load_u64_le(dst, 24u64) == 7u64
-        let name = std.text.from_utf8_lossy(dst[40u64..49u64])
+        assert std.bytes.load_u64_le(dst, 40u64) > 0u64
+        let name = std.text.from_utf8_lossy(dst[48u64..57u64])
         assert name == "hello.txt"
         // A directory record reports kind 1 and size 0.
         let dir_raw: Vec<u8> = Vec.filled(1024u64, 0u8)
@@ -104,7 +107,7 @@ test "MFT record parser reads name, parent, size and kind" {
         let dir_out: Vec<u8> = Vec.filled(256u64, 0u8)
         let dir_dst: [u8] = dir_out.slice_mut(0u64, 256u64)
         let dn = NtfsSys.parse_record(dir_raw.view_of(), 43u32, mut dir_dst)
-        assert dn == 44i64
+        assert dn == 52i64
         assert dir_dst[4u64] == 1u8
         assert std.bytes.load_u64_le(dir_dst, 24u64) == 0u64
         // Garbage is skipped, never parsed.
@@ -119,12 +122,12 @@ test "MFT record parser reads name, parent, size and kind" {
         let link_out: Vec<u8> = Vec.filled(256u64, 0u8)
         let link_dst: [u8] = link_out.slice_mut(0u64, 256u64)
         let ln = NtfsSys.parse_record(link_raw.view_of(), 45u32, mut link_dst)
-        assert ln == 98i64
+        assert ln == 114i64
         assert link_dst[5u64] == 0u8
-        assert link_dst[49u64 + 5u64] == 1u8
-        let link_name = std.text.from_utf8_lossy(link_dst[49u64 + 40u64..98u64])
+        assert link_dst[57u64 + 5u64] == 1u8
+        let link_name = std.text.from_utf8_lossy(link_dst[57u64 + 48u64..114u64])
         assert link_name == "alias.txt"
-        assert std.bytes.load_u64_le(link_dst, 49u64 + 24u64) == 7u64
+        assert std.bytes.load_u64_le(link_dst, 57u64 + 24u64) == 7u64
         let _ = used
     }
 }
@@ -275,6 +278,36 @@ test "top totals group files under their top-level folder" {
             }
         }
         assert folder == 1u64 && loose == 1u64
+    }
+}
+
+test "walk index records modification times and saves them to v3" {
+    provide { std.sys.Host, std.os.Libc, WinListSys, NtfsSys } {
+        let temp = std.r#test.TempDir.with_prefix("bloodroot-index-mtime")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let root = normalize_path(temp.path())
+        std.sys.write_text("$root/stamped.txt", "hello")?
+        let idx = build_dir_index(root)
+        let file_ix: u64 = 0u64
+        let before: u64 = 0u64
+        for i in 0..idx.entries.len() {
+            let e = idx.entries[i]
+            let arena: [u8] = idx.names.view_of()
+            let nm = std.text.from_utf8_lossy(arena[e.name_off.to_u64()..e.name_off.to_u64() + e.name_len.to_u64()])
+            if nm == "stamped.txt" { file_ix = i; before = e.modified }
+        }
+        assert file_ix > 0u64 && before > 1_600_000_000u64
+        assert save_index_in(root, idx)
+        let path = join_rel(root, index_file_name(idx.root))
+        let .Some(meta) = read_index_meta_file(path) else { assert false; return }
+        assert meta.count == idx.entries.len()
+        let .Some(loaded) = load_index_file(path) else { assert false; return }
+        assert loaded.entries[file_ix].modified == before
+        let q = match compile_query_at("modified:>=2020-01-01", 0u64) { .Ok(q) => q, .Err(_) => { assert false; return } }
+        let empty: Vec<u8> = []
+        let e = loaded.entries[file_ix]
+        let m = SearchMeta { name: "stamped.txt", path: "x", size: e.size, is_dir: false, drive: "C:", modified: e.modified }
+        assert q.matches(m, empty.view_of(), false)
     }
 }
 

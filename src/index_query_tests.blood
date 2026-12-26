@@ -12,7 +12,17 @@ priv fn test_file(name: str) -> SearchMeta {
 }
 
 priv fn test_compile(query: str) -> Query {
-    match compile_query(query) {
+    match compile_query_at(query, 0u64) {
+        .Ok(q) => q,
+        .Err(_) => {
+            assert false
+            Query {}
+        }
+    }
+}
+
+priv fn test_compile_at(query: str, now: u64) -> Query {
+    match compile_query_at(query, now) {
         .Ok(q) => q,
         .Err(_) => {
             assert false
@@ -22,7 +32,7 @@ priv fn test_compile(query: str) -> Query {
 }
 
 priv fn test_err(query: str) -> str {
-    match compile_query(query) {
+    match compile_query_at(query, 0u64) {
         .Ok(_) => {
             assert false
             ""
@@ -67,6 +77,11 @@ test "empty and malformed queries are rejected" {
     assert test_err("size:>10xb").len() > 0u64
     assert test_err("size:>=999999999999999999999999tb").len() > 0u64
     assert test_err("name:/unclosed").len() > 0u64
+    assert test_err("modified:2024-13-01").len() > 0u64
+    assert test_err("modified:2024-02-30").len() > 0u64
+    assert test_err("modified:bad").len() > 0u64
+    assert test_err("age:30d").len() > 0u64
+    assert test_err("age:>3x").len() > 0u64
 }
 
 test "plain terms match name substrings case-insensitively" {
@@ -406,5 +421,31 @@ test "implicit AND and OR evaluate with metadata only when content is absent" {
     let q2 = test_compile("name:report content:secret")
     assert q2.may_match(report)
     assert !q2.may_match(other)
+}
+
+test "modified and age filters use recorded timestamps" {
+    let empty: Vec<u8> = []
+    let bytes: [u8] = empty.view_of()
+    let old = SearchMeta { name: "old.txt", path: "C:/old.txt", size: 1u64, is_dir: false, drive: "C:", modified: 1735689600u64 }
+    let recent = SearchMeta { name: "new.txt", path: "C:/new.txt", size: 1u64, is_dir: false, drive: "C:", modified: 1735689600u64 - 10u64 * 86400u64 }
+    let unknown = SearchMeta { name: "unknown.txt", path: "C:/unknown.txt", size: 1u64, is_dir: false, drive: "C:", modified: 0u64 }
+    assert test_match_meta("modified:2025-01-01", old)
+    assert !test_match_meta("modified:2025-01-01", recent)
+    assert test_match_meta("modified:>=2025-01-01", old)
+    assert test_match_meta("modified:<2025-01-01", recent)
+    assert !test_match_meta("modified:>=2025-01-01", recent)
+    assert !test_match_meta("modified:2025-01-01", unknown)
+    let now = 1735689600u64
+    let stale = SearchMeta { name: "stale.txt", path: "C:/stale.txt", size: 1u64, is_dir: false, drive: "C:", modified: now - 40u64 * 86400u64 }
+    let older = test_compile_at("age:>30d", now)
+    assert older.matches(stale, bytes, false)
+    assert !older.matches(old, bytes, false)
+    assert !older.matches(recent, bytes, false)
+    assert !older.matches(unknown, bytes, false)
+    let newer = test_compile_at("age:<15d", now)
+    assert newer.matches(recent, bytes, false)
+    assert !newer.matches(stale, bytes, false)
+    assert test_compile_at("age:<=10d", now).matches(recent, bytes, false)
+    assert !test_compile_at("age:<10d", now).matches(recent, bytes, false)
 }
 

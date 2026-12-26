@@ -139,7 +139,7 @@ priv fn handle_service_request(text: str, shared: ServiceShared, elevated: bool)
         return (response_json(empty_response(false, "unknown command ${req.cmd}", elevated)), false)
     }
     let started = now_ms()
-    let q = match compile_query(req.query) {
+    let q = match compile_query_at(req.query, std.sys.Clock.wall().ns.to_u64() / 1_000_000_000u64) {
         .Ok(query) => query,
         .Err(message) => return (response_json(empty_response(false, message, elevated)), false),
     }
@@ -163,7 +163,7 @@ priv fn handle_service_request(text: str, shared: ServiceShared, elevated: bool)
     }
     let outcome = search_finish(move current, want)
     let hits: Vec<ServiceHit> = []
-    for hit in outcome.hits { hits.push(ServiceHit { path: hit.path.clone(), size: hit.size, dir: hit.is_dir, drive: hit.drive.clone() }) }
+    for hit in outcome.hits { hits.push(ServiceHit { path: hit.path.clone(), size: hit.size, dir: hit.is_dir, drive: hit.drive.clone(), modified: hit.modified }) }
     let reply = ServiceResponse {
         ok: true, error: "", service: SERVICE_VERSION, elevated,
         hits, limited: outcome.limited, took_ms: now_ms().saturating_sub(started),
@@ -321,6 +321,11 @@ test "service request handler answers JSON search and status queries" {
             stop: std.sync.Atomic.new(false),
         }
         let (search_reply, quit) = handle_service_request(request_json("search", "finding", 10u64, ""), shared, false)
+        let (meta_reply, _) = handle_service_request(request_json("search", "ext:txt size:>4 type:file -drive:D", 10u64, ""), shared, false)
+        let (miss_reply, _) = handle_service_request(request_json("search", "ext:md type:file", 10u64, ""), shared, false)
+        let (date_reply, _) = handle_service_request(request_json("search", "modified:>=2020-01-01", 10u64, ""), shared, false)
+        let (age_reply, _) = handle_service_request(request_json("search", "age:>100w", 10u64, ""), shared, false)
+        let (recent_reply, _) = handle_service_request(request_json("search", "age:<1d", 10u64, ""), shared, false)
         let (status_reply, _) = handle_service_request(request_json("status", "", 0u64, ""), shared, false)
         let (rebuild_reply, _) = handle_service_request(request_json("rebuild", "", 0u64, ""), shared, false)
         let (bad_reply, _) = handle_service_request("not json", shared, false)
@@ -330,6 +335,16 @@ test "service request handler answers JSON search and status queries" {
         let response = std.json.decode<ServiceResponse>(search_reply)?
         assert response.ok && response.hits.len() == 1u64
         assert response.hits[0].path == "C:/finding.txt" && response.hits[0].drive == "C:"
+        let meta = std.json.decode<ServiceResponse>(meta_reply)?
+        assert meta.ok && meta.hits.len() == 1u64 && meta.hits[0].path == "C:/finding.txt"
+        let miss = std.json.decode<ServiceResponse>(miss_reply)?
+        assert miss.ok && miss.hits.is_empty()
+        let dated = std.json.decode<ServiceResponse>(date_reply)?
+        assert dated.ok && dated.hits.len() == 1u64 && dated.hits[0].modified > 1_600_000_000u64
+        let aged = std.json.decode<ServiceResponse>(age_reply)?
+        assert aged.ok && aged.hits.is_empty()
+        let recent = std.json.decode<ServiceResponse>(recent_reply)?
+        assert recent.ok && recent.hits.len() == 1u64
         let status = std.json.decode<ServiceResponse>(status_reply)?
         assert status.ok && status.drives.len() == 1u64 && status.drives[0].state == "ready"
         let rebuilt = std.json.decode<ServiceResponse>(rebuild_reply)?

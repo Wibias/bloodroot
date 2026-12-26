@@ -47,9 +47,8 @@ priv fn ViewCache.ensure(mut cache: ViewCache, tree: Tree, ix: u64) needs { WinL
 }
 
 /// Load the ordered child list, then cache only the child records a view can
-/// actually paint. Orbit's breakdown shows the largest visible rows, so a
-/// folder with tens of thousands of children must not fill the cache or clone
-/// its whole child vector on every frame.
+/// actually paint. A folder with tens of thousands of children must not fill
+/// the cache or clone its whole child vector on every frame.
 pub fn ViewCache.ensure_children(mut cache: ViewCache, tree: Tree, ix: u64, visible: u64) needs { WinListSys } {
     if cache.kids.get_view(ix).is_none() {
         if !cache.nodes.get_view(ix).is_some() { cache.ensure(tree, ix) }
@@ -300,8 +299,4 @@ pub fn Bloodroot.prepare_view(mut a: Bloodroot) needs { WinListSys } {
         match hit { .Item(ix) => ids.push(ix), _ => {} }
     }
     a.session.view.prepare(tree, ids)
-    if a.nav.layout == .Orbit && a.nav.page == .Explore {
-        let room = std.num.max(0.0, a.explore_height() - 156.0)
-        a.session.view.ensure_children(tree, a.session.focus, room.to_u64() / 50u64 + 1u64)
-    }
 }

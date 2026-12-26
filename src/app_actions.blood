@@ -140,7 +140,7 @@ pub fn Bloodroot.action(mut a: Bloodroot, sh: ui.Window, msg: UiMsg) needs { UiS
                         a.select_item(ix)
                     } else {
                         a.visit(ix)
-                        if a.nav.layout == .Split { a.initial_disclosure() }
+                        if a.nav.layout == .Orbit { a.orbit_disclosure() }
                     }
                 }
             }
@@ -158,7 +158,7 @@ pub fn Bloodroot.action(mut a: Bloodroot, sh: ui.Window, msg: UiMsg) needs { UiS
                 match hit {
                     .Node(ix) => a.pick_item(ix)
                     .Center => {
-                        if a.nav.layout == .Split && a.mode == .Sunburst { let ix = a.nav.selected; a.open_item(ix) }
+                        if a.nav.layout == .Orbit && a.mode == .Sunburst { let ix = a.nav.selected; a.open_item(ix) }
                         else if a.up() is .Some(ix) { a.navigate(ix, false) }
                     }
                     .Small { parent, .. } => { a.navigate(parent, false); a.show_layout(.Outline) }
@@ -212,6 +212,48 @@ pub fn Bloodroot.action(mut a: Bloodroot, sh: ui.Window, msg: UiMsg) needs { UiS
         }
         .IndexStart => { a.index_start_requested = true; a.index_error = "" }
         .IndexRebuild => { a.index_rebuild_requested = true; a.index_error = "" }
+        .IndexSaveFilter => {
+            let query = a.index_query.trim()
+            if query.is_empty() {
+                a.notice = "Type a query before saving it."
+            } else if a.index_saved.contains(query) {
+                a.notice = "That search is already saved."
+            } else {
+                let next: Vec<str> = [query.clone()]
+                for saved in a.index_saved {
+                    if next.len() < SAVED_FILTER_LIMIT && !next.contains(saved) { next.push(saved.clone()) }
+                }
+                a.index_saved = move next
+                save_saved_filters(a.index_saved)
+                a.notice = "Saved search."
+            }
+        }
+        .IndexApplyFilter(i) => {
+            if i < a.index_saved.len() {
+                a.index_query = a.index_saved[i].clone()
+                a.index_dirty = true
+                a.index_query_at = a.now
+            }
+        }
+        .IndexRemoveFilter(i) => {
+            if i < a.index_saved.len() {
+                let next: Vec<str> = []
+                for j in 0..a.index_saved.len() {
+                    if j != i { next.push(a.index_saved[j].clone()) }
+                }
+                a.index_saved = move next
+                save_saved_filters(a.index_saved)
+                a.notice = "Removed saved search."
+            }
+        }
+        .ToggleExplorer => {
+            let next = !a.explorer_menu
+            if set_explorer_menu(next) {
+                a.explorer_menu = next
+                a.save_preferences()
+                a.notice = if next { "Explorer context menu enabled." } else { "Explorer context menu removed." }
+            } else { a.notice = "Couldn’t update the Explorer context menu." }
+        }
     }
     if a.session.collector_version != version {
         if outgoing is .Some(prior) && prior.len() > a.session.collector.len() {
@@ -228,11 +270,11 @@ priv fn menu_message(tag: u64) -> UiMsg {
         3 => .Admin
         4 => .Disks
         5 => .Layout(.Orbit)
-        6 => .Layout(.Split)
+        6 => .Layout(.Orbit)
         7 => .Layout(.Outline)
         8 => .Up
         9 => .Chart(.Sunburst)
-        10 => .Chart(.Icicle)
+        10 => .Chart(.Blocks3d)
         11 => .Chart(.Treemap)
         12 => .Back
         13 => .Forward

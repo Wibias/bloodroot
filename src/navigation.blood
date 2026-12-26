@@ -1,13 +1,13 @@
 namespace bloodroot
 
 @derive(Copy, Eq)
-pub enum Layout { Orbit, Split, Outline }
+pub enum Layout { Orbit, Outline }
 
 @derive(Copy, Eq)
 pub enum Workspace { Explore, Findings, Collector, Index }
 
 @derive(Copy, Eq)
-pub enum Panel { Closed, Colour, Search, Details(u64), ScanInfo, Path, Volumes }
+pub enum Panel { Closed, Colour, Search, Details(u64), ScanInfo, Path, Volumes, Settings }
 
 @derive(Copy, Eq)
 pub enum Sort { Size, Smallest, Name, ReverseName, Files, Fewest }
@@ -36,7 +36,6 @@ pub struct Explorer {
     expanded: Set<u64> = Set.new()
     rows: Vec<TreeRow> = []
     position: u64 = 0
-    reveal_on_switch: bool = false
     back: Vec<Location> = []
     forward: Vec<Location> = []
     last_click: Option<(u64, u64)> = .None
@@ -146,7 +145,7 @@ pub fn Bloodroot.rebuild_rows(mut a: Bloodroot) needs { WinListSys } {
     let e = a.nav
     let rows: Vec<TreeRow> = []
     let position: u64 = 0
-    if a.results() && e.layout != .Orbit {
+    if a.results() {
         let pending: Vec<TreeRow> = []
         let tree = a.session.tree
         append_children(mut pending, tree, a.session.focus, 0, 0, e.order)
@@ -161,7 +160,7 @@ pub fn Bloodroot.rebuild_rows(mut a: Bloodroot) needs { WinListSys } {
     }
     a.nav.rows = move rows
     a.nav.position = position
-    if a.nav.layout != .Orbit { a.scroll = std.num.clamp(a.scroll, 0.0, a.scroll_max()) }
+    a.scroll = std.num.clamp(a.scroll, 0.0, a.scroll_max())
 }
 
 pub fn Bloodroot.reveal_row(mut a: Bloodroot) {
@@ -231,24 +230,19 @@ pub fn Bloodroot.show_layout(mut a: Bloodroot, layout: Layout) needs { WinListSy
     a.nav.layout = layout
     a.show_page(.Explore)
     a.sync_selection()
-    if layout == .Split {
-        // Split should read as a folder tree beside the map, unlike Orbit's
-        // flat breakdown. Reveal the largest branch when no branch is open.
+    if layout == .Orbit {
+        // The folder tree should show a nested branch beside the map when
+        // no branch is open yet.
         let nested = for row in a.nav.rows {
             if row.depth > 0 { break true }
         } else { false }
-        if !nested { a.initial_disclosure() }
-    }
-    if layout != .Orbit && a.nav.reveal_on_switch {
-        a.reveal_row()
-        a.nav.reveal_on_switch = false
+        if !nested { a.orbit_disclosure() }
     }
 }
 
 pub fn Bloodroot.select_item(mut a: Bloodroot, ix: u64) needs { WinListSys } {
     if !a.results() || !a.session.contains(ix) { return }
     a.nav.selected = ix
-    a.nav.reveal_on_switch = a.nav.layout == .Orbit
     for i in 0..a.nav.rows.len() {
         if a.nav.rows[i].ix == ix {
             a.nav.position = i
@@ -320,18 +314,37 @@ pub fn Bloodroot.move_selection(mut a: Bloodroot, dir: Direction) needs { WinLis
     a.reveal_row()
 }
 
-// Show a little of the largest branch on first inspection and when Split
-// opens without any nested rows. Never expand a huge directory automatically.
+// Show a little of the largest branch on first inspection. Never expand a
+// huge directory automatically.
 pub fn Bloodroot.initial_disclosure(mut a: Bloodroot) needs { WinListSys } {
+    a.disclose_largest(64u64)
+}
+
+// Orbit may open a moderately large first branch so the tree beside the map
+// is immediately recognisable as a folder hierarchy.
+pub fn Bloodroot.orbit_disclosure(mut a: Bloodroot) needs { WinListSys } {
+    a.disclose_largest(512u64)
+}
+
+priv fn Bloodroot.disclose_largest(mut a: Bloodroot, max_children: u64) needs { WinListSys } {
     if !a.results() { return }
-    let ix = a.session.first_child()
+    let children = a.session.tree.children(a.session.focus)
+    let picked = a.session.first_child()
+    for child in children {
+        let nkids = a.session.tree.child_count(child)
+        if a.session.tree.kind(child) == .Dir && nkids > 0u64 && nkids <= max_children {
+            picked = child
+            break
+        }
+    }
+    let ix = picked
     for _ in 0..2 {
         let nkids = a.session.tree.child_count(ix)
-        if a.session.tree.kind(ix) != .Dir || nkids == 0u64 || nkids > 64u64 { break }
+        if a.session.tree.kind(ix) != .Dir || nkids == 0u64 || nkids > max_children { break }
         let _ = a.nav.expanded.insert(ix)
         ix = a.session.tree.children(ix)[0]
     }
-    if a.nav.layout == .Split { a.rebuild_rows() }
+    if a.nav.layout == .Orbit { a.rebuild_rows() }
 }
 
 // Undo changes to the staging list only. A refreshed tree or a Trash job

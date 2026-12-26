@@ -7,7 +7,7 @@ namespace bloodroot_index
 
 pub const INDEX_RECORD_MASK: u64 = 0x0000FFFFFFFFFFFFu64
 pub const INDEX_ROOT_RECORD: u64 = 5u64
-pub const INDEX_MFT_HEADER: u64 = 40u64
+pub const INDEX_MFT_HEADER: u64 = 48u64
 pub const INDEX_USN_HEADER: u64 = 32u64
 pub const INDEX_BATCH: u64 = 262144u64
 pub const INDEX_RECORD_BUF: u64 = 16384u64
@@ -23,6 +23,7 @@ pub struct IndexEntry {
     name_len: u16
     kind: u8
     link: u8 = 0u8
+    modified: u64 = 0u64
 }
 
 @derive(std.Default)
@@ -44,6 +45,7 @@ pub struct IndexHit {
     path: str
     size: u64
     is_dir: bool
+    modified: u64 = 0u64
 }
 
 @derive(Copy, Eq)
@@ -139,7 +141,7 @@ priv fn legacy_search(idx: NtfsIndex, query: str, filter: IndexFilter, limit: u6
         if start + e.name_len.to_u64() > arena.len { continue }
         let name = arena[start..start + e.name_len.to_u64()]
         if !contains_folded(name, needle) { continue }
-        hits.push(IndexHit { path: idx.path_of(i), size: e.size, is_dir })
+        hits.push(IndexHit { path: idx.path_of(i), size: e.size, is_dir, modified: e.modified })
     }
     hits.sort_by { a, b => a.path.cmp(b.path) }
     hits
@@ -201,7 +203,7 @@ pub fn NtfsIndex.source_label(idx: NtfsIndex) -> str {
 }
 
 pub fn NtfsIndex.summary(idx: NtfsIndex) -> str {
-    let mem = idx.entries.len() * 36u64 + idx.names.len()
+    let mem = idx.entries.len() * 44u64 + idx.names.len()
     let links_text = if idx.links > 0u64 { ", ${format_count(idx.links)} hard-link names" } else { "" }
     "${idx.root}  ${format_count(idx.files)} files, ${format_count(idx.dirs)} folders$links_text, ${format_size(idx.bytes)} · ${idx.source_label()} · index ${format_size(mem)}"
 }

@@ -11,10 +11,11 @@ priv fn parse_mft_into(buf: [u8], at: u64, mut idx: NtfsIndex) -> u64 {
     let size = std.bytes.load_u64_le(buf, at + 24u64)
     let attrs = std.bytes.load_u32_le(buf, at + 32u64)
     let name_len = std.bytes.load_u16_le(buf, at + 36u64).to_u64()
+    let modified = std.bytes.load_u64_le(buf, at + 40u64)
     let name_off = idx.names.len().to_u32()
     idx.names.push_bytes(buf[at + INDEX_MFT_HEADER..at + INDEX_MFT_HEADER + name_len])
     let entry = IndexEntry {
-        file_ref, parent_ref, size, attrs, name_off, name_len: name_len.to_u16(), kind, link,
+        file_ref, parent_ref, size, attrs, name_off, name_len: name_len.to_u16(), kind, link, modified,
     }
     idx.entries.push(entry)
     count_primary(mut idx, entry)
@@ -85,6 +86,7 @@ priv fn walk_into(path: str, parent_record: u64, depth: u64, mut state: WalkStat
         let item = IndexEntry {
             file_ref: record, parent_ref: parent_record, size: if is_dir { 0u64 } else { entry.size },
             attrs: 0u32, name_off, name_len: name.len().to_u16(), kind: if is_dir { 1u8 } else { 0u8 }, link,
+            modified: entry.modified,
         }
         idx.entries.push(item)
         count_primary(mut idx, item)
@@ -101,7 +103,7 @@ pub fn build_dir_index(root: str) -> NtfsIndex needs { std.sys.Clock, WinListSys
     idx.names.push_bytes(b".")
     idx.entries.push(IndexEntry {
         file_ref: INDEX_ROOT_RECORD, parent_ref: INDEX_ROOT_RECORD, size: 0u64,
-        attrs: 0u32, name_off, name_len: 1u16, kind: 1u8,
+        attrs: 0u32, name_off, name_len: 1u16, kind: 1u8, modified: 0u64,
     })
     idx.dirs = 1u64
     let state = WalkState {}
