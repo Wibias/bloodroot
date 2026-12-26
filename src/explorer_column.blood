@@ -1,0 +1,198 @@
+namespace bloodroot
+
+// Opt-in per-user Windows Explorer folder-size column. The hook DLL lives in
+// the user's state directory and is injected only into explorer.exe while the
+// per-user watcher is running.
+
+pub fn explorer_column_dir() -> Option<str> needs { Platform, std.sys.Env } {
+    let dir = state_dir() ?? return .None
+    .Some(join_rel(dir, "ExplorerColumn"))
+}
+
+pub fn explorer_column_status_path() -> Option<str> needs { Platform, std.sys.Env } {
+    let dir = explorer_column_dir() ?? return .None
+    .Some(join_rel(dir, "status.txt"))
+}
+
+pub fn load_explorer_column_status() -> str needs { Platform, std.sys.Env } {
+    let path = explorer_column_status_path() ?? return ""
+    std.sys.Fs.read_text(path) ?? ""
+}
+
+pub fn write_explorer_column_status(text: str) needs { Platform, std.sys.Env } {
+    let dir = explorer_column_dir() ?? return
+    std.sys.Fs.make_dir_all(dir) ?? return
+    let path = join_rel(dir, "status.txt")
+    std.sys.write_text(path, text) ?? return
+}
+
+pub fn explorer_column_prepare() -> bool needs { Platform, std.sys.Env, WinExplorerSys } {
+    let state = state_dir() ?? return false
+    let dir = join_rel(state, "ExplorerColumn")
+    std.sys.Fs.make_dir_all(dir) ?? return false
+    let dll_path = join_rel(dir, "BloodrootExplorerHook.dll")
+    let dll_bytes: [u8] = dll_path
+    if WinExplorerSys.extract_dll(dll_bytes) == 0 { return false }
+    let state_bytes: [u8] = state
+    WinExplorerSys.prepare(state_bytes) != 0
+}
+
+pub fn explorer_column_inject() -> u64 needs { Platform, std.sys.Env, WinExplorerSys } {
+    let state = state_dir() ?? return 0u64
+    let state_bytes: [u8] = state
+    WinExplorerSys.inject(state_bytes).to_u64()
+}
+
+priv fn current_exe_path() -> str needs { bloodroot_index.WinIpcSys } {
+    let out: Vec<u8> = Vec.filled(4096u64, 0u8)
+    let dst: [u8] = out.slice_mut(0u64, 4096u64)
+    let n = bloodroot_index.WinIpcSys.exe_path(mut dst)
+    if n <= 0 || n.to_u64() > 4096u64 { return "" }
+    normalize_path(std.text.from_utf8_lossy(dst[0..n.to_u64()]))
+}
+
+pub fn explorer_column_spawn_watcher() -> bool needs { Platform, bloodroot_index.WinIpcSys } {
+    let exe = current_exe_path()
+    if exe.is_empty() || !(std.sys.Fs.exists(exe) ?? false) { return false }
+    let wide_exe = std.utf16.utf8_to_utf16(exe)
+    let wide_params = std.utf16.utf8_to_utf16("explorer-column watch")
+    let exe_units: [u16] = wide_exe.view_of()
+    let param_units: [u16] = wide_params.view_of()
+    bloodroot_index.WinIpcSys.spawn_hidden(exe_units, param_units) == 0
+}
+
+pub fn explorer_column_spawn_command(enable: bool) -> bool needs { Platform, bloodroot_index.WinIpcSys } {
+    let exe = current_exe_path()
+    if exe.is_empty() || !(std.sys.Fs.exists(exe) ?? false) { return false }
+    let wide_exe = std.utf16.utf8_to_utf16(exe)
+    let wide_params = std.utf16.utf8_to_utf16(if enable { "explorer-column enable" } else { "explorer-column disable" })
+    let exe_units: [u16] = wide_exe.view_of()
+    let param_units: [u16] = wide_params.view_of()
+    bloodroot_index.WinIpcSys.spawn_hidden(exe_units, param_units) == 0
+}
+
+pub fn explorer_column_enable() -> bool needs { Platform, std.sys.Env, WinExplorerSys, bloodroot_index.WinIpcSys } {
+    if !explorer_column_prepare() { return false }
+    if WinExplorerSys.set_autostart(1) == 0 { return false }
+    if explorer_column_dir() is .Some(dir) {
+        let stop = join_rel(dir, "stop.flag")
+        let _ = try { std.sys.Fs.remove(stop)?; true } catch { std.sys.IoError { .. } => false }
+    }
+    let spawned = explorer_column_spawn_watcher()
+    for _ in 0..6u64 {
+        std.sys.Clock.sleep(std.time.millis(100))
+        if WinExplorerSys.watch_running() != 0 { return true }
+    }
+    spawned && WinExplorerSys.watch_running() != 0
+}
+
+pub fn explorer_column_disable() -> bool needs { Platform, std.sys.Env, WinExplorerSys } {
+    let removed = WinExplorerSys.set_autostart(0) != 0
+    if explorer_column_dir() is .Some(dir) {
+        std.sys.Fs.make_dir_all(dir) ?? return removed
+        let stop = join_rel(dir, "stop.flag")
+        std.sys.write_text(stop, "stop") ?? return removed
+    }
+    for _ in 0..20u64 {
+        std.sys.Clock.sleep(std.time.millis(100))
+        if WinExplorerSys.watch_running() == 0 { break }
+    }
+    removed
+}
+
+pub fn explorer_column_remove_stop_flag() needs { Platform, std.sys.Env } {
+    if explorer_column_dir() is .Some(dir) {
+        let stop = join_rel(dir, "stop.flag")
+        let _ = try { std.sys.Fs.remove(stop)?; true } catch { std.sys.IoError { .. } => false }
+    }
+}
+
+pub fn explorer_column_watch() -> u8 needs { Platform, std.sys.Env, WinExplorerSys } {
+    if WinExplorerSys.watch_begin() == 0 { return 0u8 }
+    let dir = explorer_column_dir() ?? {
+        WinExplorerSys.watch_end()
+        return 1u8
+    }
+    let dll = join_rel(dir, "BloodrootExplorerHook.dll")
+    let config = join_rel(dir, "hook-config.bin")
+    if !(std.sys.Fs.exists(dll) ?? false) || !(std.sys.Fs.exists(config) ?? false) {
+        if !explorer_column_prepare() {
+            write_explorer_column_status("Off · couldn't prepare the Explorer hook")
+            WinExplorerSys.watch_end()
+            return 1u8
+        }
+    }
+    let stop = join_rel(dir, "stop.flag")
+    let misses: u64 = 0u64
+    loop {
+        if std.sys.Fs.exists(stop) ?? false { break }
+        if explorer_column_inject() > 0u64 {
+            misses = 0u64
+        } else {
+            misses += 1u64
+            if misses >= 5u64 && misses % 20u64 == 0u64 {
+                if explorer_column_prepare() { misses = 0u64 }
+            }
+        }
+        std.sys.Clock.sleep(std.time.millis(500))
+    }
+    let _ = try { std.sys.Fs.remove(stop)?; true } catch { std.sys.IoError { .. } => false }
+    WinExplorerSys.watch_end()
+    0u8
+}
+
+pub fn cmd_explorer_column(args: Vec<str>) -> u8 needs { Platform, std.sys.Env, std.sys.Stdio, WinExplorerSys, bloodroot_index.WinIpcSys } {
+    let command = args.get_cloned(0u64) ?? "status"
+    if command == "--help" || command == "-h" || command == "help" {
+        let _ = std.sys.Stdio.write_out_or_broken_pipe("Usage: bloodroot explorer-column <enable|disable|status|watch>\n") ?? false
+        return 0u8
+    }
+    if command == "enable" {
+        write_explorer_column_status("Enabling…")
+        let ok = explorer_column_enable()
+        if ok {
+            write_explorer_column_status("On · folder sizes are active in Explorer")
+            let _ = std.sys.Stdio.write_out_or_broken_pipe("Explorer folder sizes enabled.\n") ?? false
+        } else {
+            write_explorer_column_status("Off · couldn't enable; check Internet access and Windows compatibility")
+            std.sys.Stdio.eprintln("bloodroot explorer-column: couldn't enable Explorer folder sizes")
+        }
+        return if ok { 0u8 } else { 1u8 }
+    }
+    if command == "disable" {
+        write_explorer_column_status("Disabling…")
+        let ok = explorer_column_disable()
+        if ok {
+            write_explorer_column_status("Off · folder sizes are disabled in Explorer")
+            let _ = std.sys.Stdio.write_out_or_broken_pipe("Explorer folder sizes disabled.\n") ?? false
+        } else {
+            write_explorer_column_status("Off · could not remove the autostart entry")
+            std.sys.Stdio.eprintln("bloodroot explorer-column: couldn't disable Explorer folder sizes")
+        }
+        return if ok { 0u8 } else { 1u8 }
+    }
+    if command == "watch" {
+        explorer_column_remove_stop_flag()
+        return explorer_column_watch()
+    }
+    if command == "prepare" {
+        let ok = explorer_column_prepare()
+        if ok { let _ = std.sys.Stdio.write_out_or_broken_pipe("Explorer hook prepared.\n") ?? false }
+        else { std.sys.Stdio.eprintln("bloodroot explorer-column: couldn't prepare Explorer hook") }
+        return if ok { 0u8 } else { 1u8 }
+    }
+    if command == "status" {
+        let autostart = WinExplorerSys.autostart_enabled() != 0
+        let running = WinExplorerSys.watch_running() != 0
+        let dir = explorer_column_dir() ?? ""
+        let dll = if dir.is_empty() { "" } else { join_rel(dir, "BloodrootExplorerHook.dll") }
+        let config = if dir.is_empty() { "" } else { join_rel(dir, "hook-config.bin") }
+        let ready = !dir.is_empty() && (std.sys.Fs.exists(dll) ?? false) && (std.sys.Fs.exists(config) ?? false)
+        let text = "Explorer folder sizes: autostart=${if autostart { "on" } else { "off" }}, watcher=${if running { "running" } else { "stopped" }}, files=${if ready { "ready" } else { "missing" }}\n"
+        let _ = std.sys.Stdio.write_out_or_broken_pipe(text) ?? false
+        return 0u8
+    }
+    std.sys.Stdio.eprintln("bloodroot explorer-column: unknown command ${std.json.encode(command)}")
+    2u8
+}
+

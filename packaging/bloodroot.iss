@@ -47,3 +47,10 @@ Name: "{autodesktop}\Bloodroot"; Filename: "{app}\bloodroot.exe"; Tasks: desktop
 
 [Run]
 Filename: "{app}\bloodroot.exe"; Description: "{cm:LaunchProgram,Bloodroot}"; Flags: nowait postinstall skipifsilent
+
+[UninstallRun]
+Filename: "{app}\bloodroot.exe"; Parameters: "explorer-column disable"; Flags: runhidden waituntilterminated; RunOnceId: "DisableExplorerColumn"
+
+[UninstallDelete]
+Type: filesandordirs; Name: "{localappdata}\Bloodroot\ExplorerColumn"
+Type: filesandordirs; Name: "{localappdata}\Bloodroot\symbols\Windows.Storage.pdb"

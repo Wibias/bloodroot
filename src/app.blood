@@ -1,6 +1,6 @@
 namespace bloodroot
 
-pub bundle UiServices = { Platform, std.sys.Env, std.sys.Process, std.sys.Stdio, ui.WindowHost }
+pub bundle UiServices = { Platform, std.sys.Env, std.sys.Process, std.sys.Stdio, ui.WindowHost, bloodroot_index.WinIpcSys }
 
 // Input callbacks only queue values. Bloodroot.tick commits them before it
 // accepts worker updates, so every click refers to the tree that was drawn.
@@ -19,7 +19,7 @@ pub enum UiMsg {
     Query(str), Choose(u64), SearchStep(bool), Shortcut(u64)
     , IndexQuery(str), IndexReveal(u64), IndexCopy(u64), IndexStart, IndexRebuild,
     CancelScan, ScanView, Visit(u64), DismissClosePrompt, ConfirmCloseAfterCurrent, ToggleExplorer,
-    IndexSaveFilter, IndexApplyFilter(u64), IndexRemoveFilter(u64)
+    IndexSaveFilter, IndexApplyFilter(u64), IndexRemoveFilter(u64), ToggleExplorerColumn
 }
 
 @derive(Copy, Eq)
@@ -68,6 +68,9 @@ pub struct Bloodroot {
     notice_until: u64 = 0
     restoring: bool = false
     explorer_menu: bool = false
+    explorer_column: bool = false
+    explorer_column_status: str = ""
+    explorer_column_check_at: u64 = 0
     index_saved: Vec<str> = []
     width: f32 = 1240.0
     height: f32 = 800.0
@@ -329,6 +332,11 @@ pub fn Bloodroot.tick(mut a: Bloodroot, worker: Worker, client: IndexClient, sh:
     let banner_due = before < a.banner_until && a.now >= a.banner_until
     if banner_due { changed = true }
     if before < a.tip_at && a.now >= a.tip_at { changed = true }
+    if a.nav.panel == .Settings && a.now >= a.explorer_column_check_at {
+        a.explorer_column_check_at = a.now + 700u64
+        let status = load_explorer_column_status()
+        if status != a.explorer_column_status { a.explorer_column_status = move status; changed = true }
+    }
     if !a.session.notice.is_empty() {
         a.notice = std.mem.replace(mut a.session.notice, "")
         a.notice_until = if a.notice.starts_with("Couldn’t") { std.u64.MAX } else { a.now + 3500 }

@@ -254,6 +254,21 @@ pub fn Bloodroot.action(mut a: Bloodroot, sh: ui.Window, msg: UiMsg) needs { UiS
                 a.notice = if next { "Explorer context menu enabled." } else { "Explorer context menu removed." }
             } else { a.notice = "Couldn’t update the Explorer context menu." }
         }
+        .ToggleExplorerColumn => {
+            let next = !a.explorer_column
+            a.explorer_column = next
+            a.save_preferences()
+            if explorer_column_spawn_command(next) {
+                a.explorer_column_status = if next { "Enabling…" } else { "Disabling…" }
+                a.notice = if next { "Enabling Explorer folder sizes…" } else { "Disabling Explorer folder sizes…" }
+            } else {
+                a.explorer_column = !next
+                a.save_preferences()
+                a.explorer_column_status = "Off · couldn’t start the background helper"
+                a.notice = "Couldn’t start the Explorer folder-sizes helper."
+            }
+            a.explorer_column_check_at = a.now + 300u64
+        }
     }
     if a.session.collector_version != version {
         if outgoing is .Some(prior) && prior.len() > a.session.collector.len() {
