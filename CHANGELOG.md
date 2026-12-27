@@ -4,6 +4,7 @@
 
 ### Added
 
+- **Animated elevated MFT scan progress.** The hidden MFT helper reports its current pass (directory table, file records, tree build, snapshot finish), record progress, file/byte counts and percentage through a progress file. The non-elevated window polls it asynchronously and shows an animated crimson root-network stage with orbiting pulse nodes, progress arc, live stage text and percentage while the helper works.
 - **In-app update check and installer.** About 2.5 s after the window opens Bloodroot starts a non-blocking, hidden GitHub release check and shows a notification when a newer version exists. Settings then offers **Install Bloodroot X.Y.Z**, which downloads the official `Bloodroot-Setup-<version>.exe` asset and launches the Windows installer; **Check for updates** is always available.
 - **Local Index HTTP API.** The Index service now serves a read-only, loopback-only JSON API on `127.0.0.1:17890` (`GET /search?q=...&limit=200&drive=C:`, `GET /status`, `GET /health`); override the port with `bloodroot index serve --http-port N`. Documentation is in `docs/HTTP_API.md`.
 - **Real Windows service.** `index service install` now registers and starts a real Windows service `BloodrootIndex` (auto-start, LocalSystem) through the Windows Service Control Manager, hosting the existing `index serve --all` process; uninstall/start/stop/status use the SCM instead of a per-user scheduled task.

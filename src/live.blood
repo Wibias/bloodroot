@@ -7,6 +7,7 @@ pub const LIVE_DEPTH: u64 = 4
 pub struct Progress {
     files: u64 = 0, dirs: u64 = 0, bytes: u64 = 0, errors: u64 = 0, cloud_only: u64 = 0,
     current: str = "", outline_done_ms: u64 = 0, hotspots_done_ms: u64 = 0,
+    stage: str = "", progress_percent: f32 = 0.0,
     layout: Option<DiskLayout> = .None, expected_items: Option<u64> = .None,
     early_findings: Vec<Early> = [], unreadable: Vec<Unreadable> = [],
     live: Vec<Node> = [], done: Vec<bool> = [], settled: Vec<Option<u64>> = [],

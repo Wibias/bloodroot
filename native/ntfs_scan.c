@@ -8,6 +8,7 @@
 #include <windows.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 #include "ntfs.h"
 
@@ -80,6 +81,28 @@ static uint64_t mft_alloc_bytes(uint64_t size, uint64_t cluster) {
     uint64_t rounded = (size + cluster - 1u) / cluster;
     if (rounded > UINT64_MAX / cluster) return size;
     return rounded * cluster;
+}
+
+static void mft_progress_write(uint32_t phase, uint64_t done, uint64_t total,
+                               uint64_t files, uint64_t bytes, int force) {
+    static ULONGLONG last_tick = 0u;
+    ULONGLONG now = GetTickCount64();
+    if (!force && now - last_tick < 120u) return;
+    last_tick = now;
+    wchar_t path[1024];
+    DWORD n = GetEnvironmentVariableW(L"BLOODROOT_MFT_PROGRESS", path, 1024u);
+    if (n == 0u || n >= 1024u) return;
+    char buf[160];
+    int len = snprintf(buf, sizeof(buf), "%u|%llu|%llu|%llu|%llu\n",
+        phase, (unsigned long long)done, (unsigned long long)total,
+        (unsigned long long)files, (unsigned long long)bytes);
+    if (len <= 0) return;
+    HANDLE f = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+        NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) return;
+    DWORD wr = 0u;
+    WriteFile(f, buf, (DWORD)len, &wr, NULL);
+    CloseHandle(f);
 }
 
 static int ensure_node_cap(MftScan* s, size_t need) {
@@ -317,6 +340,8 @@ static int collect_dirs(uint64_t volume, MftDir** out_dirs, size_t* out_count, A
     size_t count = 0u, cap = 0u;
     const uint8_t root_name[1] = {'.'};
     int ok = dirs_add(&dirs, &count, &cap, names, 5u, 5u, 0u, root_name, 1u);
+    NtfsHandle* progh = (NtfsHandle*)(uintptr_t)volume;
+    if (progh) mft_progress_write(1u, progh->next_record, progh->total_records, 0u, 0u, 1);
     while (ok) {
         int32_t err = 0;
         int64_t got = bloodroot_ntfs_mft_next_filtered(volume, batch, BROOT_MFT_BATCH, &err, 1u);
@@ -337,6 +362,7 @@ static int collect_dirs(uint64_t volume, MftDir** out_dirs, size_t* out_count, A
             }
             at += BROOT_MFT_HEADER + nl;
         }
+        if (progh) mft_progress_write(1u, progh->next_record, progh->total_records, 0u, 0u, 0);
     }
     free(batch);
     if (!ok) { free(dirs); return 0; }
@@ -352,6 +378,7 @@ static int emit_files(MftScan* s, uint64_t volume, size_t* created_dirs) {
     uint8_t* batch = (uint8_t*)malloc(BROOT_MFT_BATCH);
     if (!batch) return 0;
     int ok = 1;
+    NtfsHandle* progh = (NtfsHandle*)(uintptr_t)volume;
     for (;;) {
         int32_t err = 0;
         int64_t got = bloodroot_ntfs_mft_next_filtered(volume, batch, BROOT_MFT_BATCH, &err, 2u);
@@ -393,6 +420,7 @@ static int emit_files(MftScan* s, uint64_t volume, size_t* created_dirs) {
             at += BROOT_MFT_HEADER + nl;
         }
         if (!ok) break;
+        if (progh) mft_progress_write(2u, progh->next_record, progh->total_records, s->files, s->bytes, 0);
     }
     free(batch);
     (void)created_dirs;
@@ -479,6 +507,7 @@ int32_t bloodroot_ntfs_scan_tree(uint64_t writer, const uint16_t* root, size_t r
     if (!emit_files(&s, volume, NULL)) { goto cleanup; }
     bloodroot_ntfs_close(volume);
     volume = 0u;
+    mft_progress_write(3u, 1u, 1u, s.files, s.bytes, 1);
     // Aggregate subtree sizes bottom-up. Parent directories always have a
     // smaller writer node index than their children.
     for (uint32_t i = s.dir_nodes; i-- > 1u;) {
@@ -515,6 +544,7 @@ int32_t bloodroot_ntfs_scan_tree(uint64_t writer, const uint16_t* root, size_t r
     free(kids);
     uint64_t stats[4] = { s.files, (uint64_t)(s.dir_nodes > 0u ? s.dir_nodes - 1u : 0u), s.dir_size[0], 0u };
     memcpy(out, stats, sizeof(stats));
+    mft_progress_write(4u, 1u, 1u, s.files, s.bytes, 1);
     free(s.edges);
     free(s.head); free(s.tail); free(s.dir_map); free(s.dir_parent); free(s.dir_size); free(s.dir_items); free(s.dir_alloc); free(s.node_sizes);
     free(dirs);
