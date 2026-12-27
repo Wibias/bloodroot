@@ -1,6 +1,6 @@
 namespace bloodroot
 
-pub bundle UiServices = { Platform, std.sys.Env, std.sys.Process, std.sys.Stdio, ui.WindowHost, bloodroot_index.WinIpcSys }
+pub bundle UiServices = { Platform, std.sys.Env, std.sys.Process, std.sys.Stdio, ui.WindowHost, bloodroot_index.WinIpcSys, WinModelSys }
 
 // Input callbacks only queue values. Bloodroot.tick commits them before it
 // accepts worker updates, so every click refers to the tree that was drawn.
@@ -19,7 +19,8 @@ pub enum UiMsg {
     Query(str), Choose(u64), SearchStep(bool), Shortcut(u64)
     , IndexQuery(str), IndexReveal(u64), IndexCopy(u64), IndexStart, IndexRebuild,
     CancelScan, ScanView, Visit(u64), DismissClosePrompt, ConfirmCloseAfterCurrent, ConfirmTrash, DismissTrashPrompt, ToggleExplorer,
-    IndexSaveFilter, IndexApplyFilter(u64), IndexRemoveFilter(u64), ToggleExplorerColumn, ToggleIndex
+    IndexSaveFilter, IndexApplyFilter(u64), IndexRemoveFilter(u64), ToggleExplorerColumn, ToggleIndex,
+    IndexSort(u8), IndexScroll(f32), IndexExcludePick, IndexRemoveExclude(u64)
 }
 
 @derive(Copy, Eq)
@@ -92,6 +93,9 @@ pub struct Bloodroot {
     index_pending: bool = false
     index_dirty: bool = false
     index_query_at: u64 = 0
+    index_sort: u8 = 0
+    index_scroll: f32 = 0.0
+    index_excludes: Vec<str> = []
     index_status_at: u64 = 0
     index_refresh_at: u64 = 0
     index_start_requested: bool = false
@@ -99,6 +103,8 @@ pub struct Bloodroot {
     index_enabled: bool = false
     index_service_busy: bool = false
     index_service_until: u64 = 0
+    index_service_detail: str = ""
+    index_service_result_ok: bool = false
     dash_ix: Vec<u64> = []
     dash_names: Vec<str> = []
     dash_sizes: Vec<u64> = []
@@ -370,17 +376,50 @@ pub fn Bloodroot.tick(mut a: Bloodroot, worker: Worker, client: IndexClient, sh:
     }
     changed = a.poll_index(client, mut changed)
     if a.index_service_busy {
+        let result = bloodroot_index.load_service_result()
+        if !result.is_empty() {
+            bloodroot_index.clear_service_result()
+            let action = bloodroot_index.service_result_action(result)
+            let ok = bloodroot_index.service_result_ok(result)
+            let message = bloodroot_index.service_result_message(result)
+            if ok {
+                a.index_service_result_ok = true
+                a.index_service_until = a.now + 15_000u64
+                a.index_service_detail = if action == "install" {
+                    "Installed. Waiting for the Index service to start…"
+                } else { "Logon task removed. Waiting for the service to stop…" }
+            } else {
+                a.index_service_busy = false
+                a.index_service_detail = ""
+                if action == "install" { a.index_enabled = false } else { a.index_enabled = true }
+                a.save_preferences()
+                a.notice = if action == "install" { "Couldn’t start Bloodroot Index: ${message}" }
+                    else { "Couldn’t stop Bloodroot Index: ${message}" }
+            }
+            changed = true
+        }
+    }
+    if a.index_service_busy {
         if a.index_enabled && a.index_connected {
             a.index_service_busy = false
+            a.index_service_result_ok = false
+            a.index_service_detail = ""
             a.notice = "Bloodroot Index enabled."
             changed = true
         } else if !a.index_enabled && !a.index_connected {
             a.index_service_busy = false
+            a.index_service_result_ok = false
+            a.index_service_detail = ""
             a.notice = "Bloodroot Index disabled."
             changed = true
         } else if a.now >= a.index_service_until {
             a.index_service_busy = false
-            if a.index_enabled {
+            a.index_service_detail = ""
+            if a.index_service_result_ok {
+                a.notice = if a.index_enabled {
+                    "Bloodroot Index is installed, but the service hasn’t connected yet. Run: bloodroot index service status"
+                } else { "The logon task was removed, but the Index service is still running. Run: bloodroot index service stop" }
+            } else if a.index_enabled {
                 a.index_enabled = false
                 a.save_preferences()
                 a.notice = "Couldn’t start Bloodroot Index. The elevation prompt may have been cancelled."
@@ -389,6 +428,7 @@ pub fn Bloodroot.tick(mut a: Bloodroot, worker: Worker, client: IndexClient, sh:
                 a.save_preferences()
                 a.notice = "Couldn’t stop Bloodroot Index. The elevation prompt may have been cancelled."
             }
+            a.index_service_result_ok = false
             changed = true
         }
     }
@@ -493,6 +533,8 @@ pub fn Bloodroot.poll_index(mut a: Bloodroot, client: IndexClient, mut changed: 
                     a.index_pending = false
                     a.index_error = ""
                     a.index_hits = response.hits.clone()
+                    a.sort_index_hits()
+                    a.index_scroll = 0.0
                     a.index_limited = response.limited
                     a.index_took_ms = response.took_ms
                     a.index_content_files = response.content_files
@@ -550,7 +592,7 @@ pub fn Bloodroot.poll_index(mut a: Bloodroot, client: IndexClient, mut changed: 
         } else {
             a.index_pending = true
             a.index_error = ""
-            client.submit(.Query { gen: a.index_gen, query: text.clone(), limit: 100u64, auto_start: false })
+            client.submit(.Query { gen: a.index_gen, query: text.clone(), limit: 500u64, auto_start: false })
         }
         changed = true
     }
@@ -560,7 +602,7 @@ pub fn Bloodroot.poll_index(mut a: Bloodroot, client: IndexClient, mut changed: 
         a.index_refresh_at = now
         a.index_gen += 1u64
         a.index_pending = true
-        client.submit(.Query { gen: a.index_gen, query: a.index_query.trim().clone(), limit: 100u64, auto_start: false })
+        client.submit(.Query { gen: a.index_gen, query: a.index_query.trim().clone(), limit: 500u64, auto_start: false })
         changed = true
     }
     if a.index_status_at == 0u64 { a.index_status_at = now + 50u64 }
@@ -569,6 +611,27 @@ pub fn Bloodroot.poll_index(mut a: Bloodroot, client: IndexClient, mut changed: 
         client.submit(.Status { auto_start: false })
     }
     changed
+}
+
+pub fn Bloodroot.sort_index_hits(mut a: Bloodroot) {
+    if !a.index_excludes.is_empty() {
+        let kept: Vec<IndexHit> = []
+        for i in 0..a.index_hits.len() {
+            if !index_path_excluded(a.index_hits[i].path, a.index_excludes) {
+                kept.push(a.index_hits[i].clone())
+            }
+        }
+        a.index_hits = move kept
+    }
+    match a.index_sort {
+        1u8 => a.index_hits.sort_by { x, y =>
+            let order = std.text.lower(display_name(x.path)).cmp(std.text.lower(display_name(y.path)))
+            if order is .Equal { std.text.lower(x.path).cmp(std.text.lower(y.path)) } else { order }
+        },
+        2u8 => a.index_hits.sort_by { x, y => y.size.cmp(x.size) },
+        3u8 => a.index_hits.sort_by { x, y => y.modified.cmp(x.modified) },
+        _ => a.index_hits.sort_by { x, y => std.text.lower(x.path).cmp(std.text.lower(y.path)) },
+    }
 }
 
 impl ui.App<UiMsg> for Bloodroot {

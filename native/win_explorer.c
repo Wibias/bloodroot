@@ -158,6 +158,31 @@ static int ensure_pdb(const wchar_t* state_dir, const wchar_t* pdb_name, const w
     return 1;
 }
 
+static int read_hook_config(const wchar_t* path, BloodrootHookConfigLocal* cfg) {
+    HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                              NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE) return 0;
+    DWORD got = 0;
+    BOOL ok = ReadFile(file, cfg, sizeof(*cfg), &got, NULL);
+    CloseHandle(file);
+    return ok && got == sizeof(*cfg) && cfg->magic == BROOT_HOOK_CONFIG_MAGIC &&
+           cfg->version == BROOT_HOOK_CONFIG_VERSION && cfg->rva_get_size != 0u &&
+           cfg->rva_prepare != 0u && cfg->rva_do != 0u && cfg->rva_item_get != 0u &&
+           cfg->rva_get_item_prop != 0u;
+}
+
+// A cached hook-config.bin is valid as long as it names the installed
+// windows.storage.dll. Skipping symbol loading here keeps repeat toggles fast;
+// only a first enable or a Windows update needs the PDB download.
+static int hook_config_current(const wchar_t* config_path) {
+    wchar_t dll_path[1024], pdb_name[256] = {0}, guid_age[128] = {0};
+    uint32_t timestamp = 0, image_size = 0;
+    if (!read_storage_info(dll_path, 1024, pdb_name, 256, guid_age, 128, &timestamp, &image_size)) return 0;
+    BloodrootHookConfigLocal cfg;
+    if (!read_hook_config(config_path, &cfg)) return 0;
+    return cfg.timestamp == timestamp && cfg.image_size == image_size;
+}
+
 static int resolve_symbol(HANDLE process, HMODULE module, const wchar_t* name, uint64_t* rva) {
     wchar_t buf[sizeof(SYMBOL_INFOW) + 4096];
     memset(buf, 0, sizeof(buf));
@@ -206,8 +231,21 @@ int __declspec(dllexport) bloodroot_explorer_extract_dll(const char* path_utf8, 
                     DWORD written = 0;
                     BOOL wrote = WriteFile(file, data, size, &written, NULL);
                     CloseHandle(file);
-                    if (wrote && written == size && MoveFileExW(tmp, path, MOVEFILE_REPLACE_EXISTING)) ok = 1;
-                    else DeleteFileW(tmp);
+                    if (wrote && written == size) {
+                        if (MoveFileExW(tmp, path, MOVEFILE_REPLACE_EXISTING)) {
+                            ok = 1;
+                        } else {
+                            // A loaded hook DLL cannot be overwritten, but Windows
+                            // allows renaming it aside so the new version can be
+                            // placed without restarting Explorer first.
+                            wchar_t old[1300];
+                            if (_snwprintf_s(old, 1300, _TRUNCATE, L"%ls.old", path) >= 0) {
+                                MoveFileExW(path, old, MOVEFILE_REPLACE_EXISTING);
+                                if (MoveFileExW(tmp, path, MOVEFILE_REPLACE_EXISTING)) ok = 1;
+                            }
+                        }
+                    }
+                    if (!ok) DeleteFileW(tmp);
                 }
             }
         }
@@ -225,6 +263,7 @@ int __declspec(dllexport) bloodroot_explorer_prepare(const char* state_dir_utf8,
     wchar_t explorer_dir[1024], config_path[1200], pdb_path[1400];
     if (!join_path(explorer_dir, 1024, state, L"ExplorerColumn")) goto done;
     if (!join_path(config_path, 1200, explorer_dir, L"hook-config.bin")) goto done;
+    if (hook_config_current(config_path)) { result = 1; goto done; }
     if (!read_storage_info(dll_path, 1024, pdb_name, 256, guid_age, 128, &timestamp, &image_size)) goto done;
     if (!ensure_pdb(state, pdb_name, guid_age, pdb_path, 1400)) goto done;
     HMODULE mod = LoadLibraryExW(dll_path, NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);

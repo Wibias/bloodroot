@@ -119,7 +119,7 @@ priv fn find_duplicate_groups(tree: Tree, min_size: u64) -> Vec<DupGroup> needs 
     groups
 }
 
-pub fn cmd_duplicates(args: Vec<str>) -> u8 needs { Platform, std.sys.Stdio, WinListSys } {
+pub fn cmd_duplicates(args: Vec<str>) -> u8 needs { Platform, std.sys.Stdio, WinListSys, std.tasks.Tasks } {
     let path = ""
     let path_given = false
     let min_size: u64 = 1u64
@@ -231,7 +231,7 @@ test "duplicate parser understands size suffixes" {
 }
 
 test "duplicate finder reports identical files and ignores unique or empty files" {
-    provide { std.sys.Host, std.os.Libc, UserHome("C:/Users/Public"), RealTime, WinListSys } {
+    provide { std.sys.Host, std.os.Libc, UserHome("C:/Users/Public"), RealTime, WinListSys, std.tasks.PoolTasks } {
         let temp = std.r#test.TempDir.with_prefix("bloodroot-dup")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let root = normalize_path(temp.path())

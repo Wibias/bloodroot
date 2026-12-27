@@ -14,7 +14,7 @@ blood test tools/path-classifier
 
 `eval` fits the classifier on 80,000 synthetic paths for four epochs, quantizes the weights and reads them back. It reports accuracy on 10,000 generated paths and on the hand-labelled examples, including a separate result for paths absent from training. Both datasets use fictional examples. The generator reserves the hand-labelled names plus about a fifth of the vocabulary for testing. The timing includes feature extraction and prediction with decoded weights.
 
-`train` fits the same model and replaces `src/classify_model.blood`. Rebuild Bloodroot to ship the change. Review the evaluation and tests before committing the generated file. Floating-point rounding can change individual quantized weights across toolchains.
+`train` fits the same model and replaces `src/classify_model.blood`. Run `python scripts/embed-model.py` to repack the compressed native weights, then rebuild Bloodroot to ship the change. Review the evaluation and tests before committing the generated file. Floating-point rounding can change individual quantized weights across toolchains.
 
 ## Format
 

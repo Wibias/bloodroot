@@ -21,6 +21,12 @@ Windows system files.
   functions used for folder sizes into `hook-config.bin`. The hook validates
   the loaded `windows.storage.dll` timestamp and image size against that
   configuration before installing any detour.
+- **Fast repeat toggles.** Before loading symbols, Bloodroot checks whether an
+  existing `hook-config.bin` already matches the installed
+  `windows.storage.dll` timestamp and image size. Matching configs skip the
+  PDB load, so only the first enable or a Windows update needs the longer
+  preparation. The Settings card notes that first-time setup can take a few
+  seconds while symbols download.
 - **Per-user watcher.** Enabling starts a hidden `bloodroot.exe
   explorer-column watch` process and registers a per-user HKCU Run entry
   (`BloodrootExplorerColumn`). The watcher injects the DLL only into

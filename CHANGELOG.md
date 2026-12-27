@@ -1,5 +1,156 @@
 # Changelog
 
+## 0.11.1 - 2026-12-26
+
+### Fixed
+
+- **Bloodroot Index could not be enabled from Settings.** The hidden
+  `schtasks.exe` calls passed verbs without the leading slash (`Create`,
+  `Run`, `End`, `Delete`, `Query`), so Windows rejected the elevated
+  task setup with `Invalid argument/option` after the UAC prompt, and status
+  queries always reported “not installed”. All service actions now use
+  `/Create`, `/Run`, `/End`, `/Delete` and `/Query`; an install whose
+  start step fails removes the half-created task again.
+- **Index Settings feedback.** The service helper writes a completion record
+  with action, status and error message. Settings now moves from “Starting…”
+  to the actual outcome, reports cancellation or task errors immediately, and
+  no longer relies on a 30 s silent timeout to show failure.
+- **Slow Explorer folder-size toggles.** Re-enabling the hook reloaded the
+  Microsoft PDB symbols on every toggle. `bloodroot_explorer_prepare` now
+  validates an existing `hook-config.bin` against the installed
+  `windows.storage.dll` and returns immediately when it is current. First-time
+  enable and Windows updates still download symbols once; later toggles are
+  fast.
+- **Explorer folder-size status text.** The Settings card now explains that the
+  first enable can take a few seconds while Microsoft symbols download, and the
+  status line reports that first-time setup or Explorer attachment in progress.
+- **Index search results.** The Index page now requests up to 500 hits and
+  virtualizes the list, adds **Path / Name / Size / Newest** sorting, and keeps
+  up to six persistent per-user excluded folder trees (`index-excludes`) with
+  an in-app folder picker and removable chips. Excluded paths are filtered
+  before display and sorting; changing an exclusion reruns the active query.
+- **Direct MFT Explore scan.** Scanning an NTFS drive root in an elevated
+  process now builds the Explore snapshot directly from the MFT with two
+  read-only passes: directory nodes are created parent-before-child, then files
+  (including zero-byte extra hard-link names and one counted primary) are
+  attached, directory sizes/items aggregate bottom-up and children are sorted
+  by size. Subfolders, non-NTFS volumes, standard-user sessions and MFT open
+  failures transparently use the existing Walk path. A synthetic MFT harness
+  verified nested folders, hardlinks, orphan filtering, child order and totals.
+- **MFT Explore tree kinds were inverted.** The direct MFT reader wrote
+  directory nodes with tree kind 1 and file nodes with kind 0, but the tree
+  store defines kind 0 as directory and kind 1 as file. A live elevated scan
+  therefore showed folders as files and reported only one folder on a full
+  drive. Both writer calls now match the Walk writer, and the harness checks
+  node kinds explicitly.
+- **MFT files with `$DATA` in extension records.** Files whose unnamed `$DATA`
+  attribute lives in an extension record (for example `pagefile.sys` and
+  System Volume Information files) fell back to the often-zero `$FILE_NAME`
+  size. The parser now reads resident or non-resident `$ATTRIBUTE_LIST`
+  data, fetches the referenced extension record and resolves the unnamed
+  `$DATA` real size. A live probe on `C:\` recovered 186.8 GB of file sizes
+  (primary bytes 627.56 → 814.41 GB), including `pagefile.sys` at
+  49,724,448,768 bytes; `D:\` gained 4.09 GB.
+- **Parallel Walk fallback.** The directory walk keeps its single tree writer,
+  live-progress mutex and hardlink-seen set in deterministic order, but
+  prefetches sibling child-directory listings through `std.tasks.par_map` when
+  a directory has more than one child folder. Errors from prefetched listings
+  still produce the same unreadable records and continue scanning the other
+  branches.
+
+### Build and performance
+
+- **Release build size.** CI and release now build with
+  `--release --opt z --lto full` instead of an unoptimized default build.
+  Native C helpers compile with `-O2`.
+  Together with the compressed path model, the postbuilt portable EXE
+  shrank from 4,858,880 bytes to 2,976,256 bytes (about 38.8% smaller).
+- **Compressed path model.** The 589,824 weight bytes (786,448 Base64
+  characters in source) are stored as a 108,610-byte XPRESS stream in the
+  native image and decompressed once on first classification.
+  `WinModelSys` scores sparse feature indices directly into nine float32
+  totals, removing per-feature Base64 decoding. The Blood source stays
+  canonical; `scripts/embed-model.py --check` guards the packed data in CI
+  and release.
+- **Faster MFT parsing and Explore MFT passes.** MFT records now get
+  update-sequence fixup in a stack buffer instead of a heap allocation per
+  record, unused/extension records are rejected before the copy,
+  `$DATA` and `$FILE_NAME` attributes are collected in one scan, ASCII names
+  use a direct UTF-8 fast path, and the Explore directory/file passes consume
+  kind-filtered MFT batches that stop on the first `$FILE_NAME` of the wrong
+  kind. The volume handle is rewound between passes instead of reopened,
+  raw MFT reads use 4 MiB windows instead of 1 MiB, and file-parent lookups
+  use a hash map. A synthetic parser benchmark over 1024 mixed records
+  measured about 1.9x faster unfiltered parsing and 2.9x faster two-pass
+  filtered parsing with byte-identical output; this measures parser CPU, not
+  a live elevated MFT wall-clock run.
+- **Scan documentation and comparison.** README now documents the direct MFT
+  Explore scan, its failure/fallback rules, the parallel Walk reader,
+  verification limits, the measured WizTree 4.35 comparison, the implemented
+  parser optimizations and remaining MFT headroom, plus the version/tag
+  release workflow. The outdated test count was corrected to 69 and Explore
+  scanning is no longer listed as a Settings toggle.
+
+### Verified
+
+- `blood check src`, `blood lint src` (only the existing `github_at`
+  advice), `blood test` (69/69, including native-vs-Base64 classifier
+  equivalence), `node scripts/sync-version.mjs --check`
+  (0.11.1), Windows build/postbuild and `postbuild.py --check` pass.
+- Non-elevated drive-root scan on `E:/` fell back to Walk and returned the
+  same 3 files, 1 folder and 33,554,520 bytes as the pre-MFT binary. The
+  synthetic MFT C harness passed nested-folder, hardlink, orphan and
+  root-total assertions (4 files, 4 dirs, 35 bytes), including tree kinds,
+  directory/file filtering and the single-open/rewind flow.
+- Synthetic parser equivalence and CPU benchmark (old vs new, 1024 generated
+  raw records covering ASCII and Unicode names, hard links, POSIX directory
+  pairs, resident and non-resident `$DATA`, unused/extension/no-name records):
+  unfiltered output was byte-identical, and old all-parse filtered to
+  directories/files matched the new filtered passes exactly (171 dir
+  entries, 684 file entries, matching hashes). 200 iterations took
+  16.95 ms → 8.79 ms unfiltered and 34.45 ms → 11.81 ms for the two
+  filtered passes (1.9x and 2.9x; parser CPU only, no disk I/O).
+- Warm `scan C:\Program Files --json --depth 0 --top 1` comparison: sequential
+  Walk took 3.08-3.59 s, parallel-prefetch Walk 2.26-2.73 s (about 25-30%
+  faster) with identical 350,337 files, 35,718 folders, 91,411,135,514 bytes
+  and 8 errors.
+- Warm `scan C:\Program Files --json --depth 0 --top 1` produced identical
+  results across both builds: 350,337 files, 35,718 folders, 91,411,135,514
+  bytes, 8 errors, in about 2.9 s.
+- Local 0.11.1 Walk comparison on `C:\Program Files` (3 runs after warm-up,
+  5 ms RSS sampling): Bloodroot median 2.09 s and 43.4 MB peak working set;
+  WizTree 4.35 non-admin folder export median 1.76 s and 214.3 MB. This is a
+  folder Walk-vs-API comparison.
+- Live elevated MFT benchmark (UAC-confirmed, 16 logical CPUs, 3 measured runs
+  after warm-up, 5 ms RSS sampling, `bloodroot.exe scan <drive> --json --depth
+  0 --top 1` vs WizTree 4.35 `/exportfolders=1 /exportfiles=0`):
+  - `D:\` (1.86 TB NTFS, 8.75M nodes): Bloodroot median **9.59 s** (internal
+    MFT scan 8.30 s), **814 MB** peak working set, 7,663,790 files /
+    1,086,869 folders / 1,165.5 GB; WizTree median 13.21 s, 3,252 MB,
+    7,716,236 files / 1,086,874 folders / 1,187.8 GB. Bloodroot about 1.38x
+    faster at one quarter of the memory.
+  - `C:\` (930 GB NTFS, 5.25M nodes): Bloodroot median **14.22 s** (internal
+    MFT scan 13.14 s), **469 MB** peak, 4,500,228 files / 751,218 folders /
+    804.3 GB; WizTree median **11.96 s**, 2,168 MB, 4,612,787 files /
+    762,521 folders / 854.2 GB. WizTree about 1.19x faster; Bloodroot used
+    about one fifth of the memory.
+  - Totals differ by design: Bloodroot counts unique file bytes once (extra
+    hard-link names are zero-byte nodes), skips NTFS metadata and
+    orphan/unreachable records, and resolves attribute-list data extents.
+    A raw MFT probe on `C:\` found 6,224 unreachable directories, 7,964
+    orphan-parent file entries and 4,090 files under unreachable directories;
+    `D:\` had none. `pagefile.sys` is reported at its real
+    49,724,448,768 bytes.
+- The Index exclusion parser/normalizer has a boundary test (sibling prefix
+  `Private2` is not hidden by `Private`, drive-root exclusions work).
+- Cached `explorer-column prepare` measured 1.10 s before the fast path and
+  0.033 s after it; a second prepare in a fresh state directory measured
+  0.016 s after the first cold setup.
+- `schtasks` syntax check: the corrected `/Create` command reaches the
+  expected permission check instead of failing with
+  `Invalid argument/option - 'Create'`; the elevated UAC confirmation itself
+  requires an interactive desktop and was not automated in this session.
+
 ## 0.11.0 - 2026-12-26
 
 ### Added

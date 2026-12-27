@@ -18,7 +18,7 @@ test "linked git file parsing accepts forward and backward separators" {
 }
 
 test "live snapshot totals count folders below LIVE_DEPTH once" {
-    provide { std.sys.Host, std.os.Libc, UserHome("C:/Users/Public"), RealTime, WinListSys } {
+    provide { std.sys.Host, std.os.Libc, UserHome("C:/Users/Public"), RealTime, WinListSys, std.tasks.PoolTasks } {
         let temp = std.r#test.TempDir.with_prefix("bloodroot-live")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let root = normalize_path(temp.path())
@@ -42,7 +42,7 @@ test "live snapshot totals count folders below LIVE_DEPTH once" {
 }
 
 test "hard-linked files count their bytes once" {
-    provide { std.sys.Host, std.os.Libc, UserHome("C:/Users/Public"), RealTime, WinListSys } {
+    provide { std.sys.Host, std.os.Libc, UserHome("C:/Users/Public"), RealTime, WinListSys, std.tasks.PoolTasks } {
         let temp = std.r#test.TempDir.with_prefix("bloodroot-links")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let root = normalize_path(temp.path())
@@ -60,7 +60,7 @@ test "hard-linked files count their bytes once" {
 }
 
 test "drive roots keep their separator after normalization" {
-    provide { std.sys.Host, std.os.Libc, UserHome("C:/Users/Public"), RealTime, WinListSys, WinDiskSys } {
+    provide { std.sys.Host, std.os.Libc, UserHome("C:/Users/Public"), RealTime, WinListSys, WinDiskSys, std.tasks.PoolTasks } {
         match absolute_folder("C:/") {
             .Ok(root) => assert root == "C:/",
             .Err(_) => assert false,
@@ -77,7 +77,7 @@ test "drive roots keep their separator after normalization" {
 }
 
 test "bulk directory listing carries sizes and file ids" {
-    provide { std.sys.Host, std.os.Libc, UserHome("C:/Users/Public"), RealTime, WinListSys } {
+    provide { std.sys.Host, std.os.Libc, UserHome("C:/Users/Public"), RealTime, WinListSys, std.tasks.PoolTasks } {
         let temp = std.r#test.TempDir.with_prefix("bloodroot-list")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let root = normalize_path(temp.path())
@@ -106,7 +106,7 @@ test "bulk directory listing carries sizes and file ids" {
 }
 
 test "trash paths resolve below a drive root that keeps its trailing separator" {
-    provide { std.sys.Host, std.os.Libc, UserHome("C:/Users/Public"), RealTime, WinListSys } {
+    provide { std.sys.Host, std.os.Libc, UserHome("C:/Users/Public"), RealTime, WinListSys, std.tasks.PoolTasks } {
         let temp = std.r#test.TempDir.with_prefix("bloodroot-trash")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let root = normalize_path(temp.path())
@@ -140,7 +140,7 @@ test "trash paths resolve below a drive root that keeps its trailing separator" 
 }
 
 test "scan nodes keep the folder and file modification time" {
-    provide { std.sys.Host, std.os.Libc, UserHome("C:/Users/Public"), RealTime, WinListSys } {
+    provide { std.sys.Host, std.os.Libc, UserHome("C:/Users/Public"), RealTime, WinListSys, std.tasks.PoolTasks } {
         let temp = std.r#test.TempDir.with_prefix("bloodroot-mtime")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let root = normalize_path(temp.path())
@@ -156,7 +156,7 @@ test "scan nodes keep the folder and file modification time" {
 }
 
 test "disk-backed snapshots reopen and keep mutations private" {
-    provide { std.sys.Host, std.os.Libc, UserHome("C:/Users/Public"), RealTime, WinListSys } {
+    provide { std.sys.Host, std.os.Libc, UserHome("C:/Users/Public"), RealTime, WinListSys, std.tasks.PoolTasks } {
         let temp = std.r#test.TempDir.with_prefix("bloodroot-disk-tree")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let root = normalize_path(temp.path())

@@ -111,7 +111,7 @@ uint64_t bloodroot_ntfs_open(const uint16_t* root, size_t root_len, int32_t* err
     if ((uint32_t)run_count > BROOT_MAX_RUNS) { if (err) *err = ERROR_NOT_SUPPORTED; free(runs); CloseHandle(h); return 0u; }
     NtfsHandle* nh = (NtfsHandle*)calloc(1, sizeof(NtfsHandle));
     if (!nh) { if (err) *err = ERROR_NOT_ENOUGH_MEMORY; free(runs); CloseHandle(h); return 0u; }
-    size_t chunk_cap = 1024u * 1024u;
+    size_t chunk_cap = 4u * 1024u * 1024u;
     chunk_cap -= chunk_cap % cluster;
     if (chunk_cap < cluster) chunk_cap = cluster;
     nh->chunk = (uint8_t*)malloc(chunk_cap);
@@ -137,6 +137,16 @@ void bloodroot_ntfs_close(uint64_t handle) {
     free(nh);
 }
 
+void bloodroot_ntfs_rewind(uint64_t handle) {
+    NtfsHandle* nh = (NtfsHandle*)(uintptr_t)handle;
+    if (!nh) return;
+    nh->next_record = 0u;
+    nh->chunk_valid = 0;
+    nh->chunk_start = 0u;
+    nh->chunk_len = 0u;
+    nh->last_error = 0;
+}
+
 int32_t bloodroot_ntfs_info(uint64_t handle, BloodrootNtfsInfo* out) {
     NtfsHandle* nh = (NtfsHandle*)(uintptr_t)handle;
     if (!nh || out == NULL) return ERROR_INVALID_PARAMETER;
@@ -148,7 +158,7 @@ int32_t bloodroot_ntfs_info(uint64_t handle, BloodrootNtfsInfo* out) {
     return 0;
 }
 
-// Reads the next 1 MiB window of the $MFT stream starting at the cluster that
+// Reads the next 4 MiB window of the $MFT stream starting at the cluster that
 // contains stream_offset. The window never crosses a data run.
 int ntfs_load_chunk(NtfsHandle* nh, uint64_t stream_offset) {
     uint64_t vcn = stream_offset / nh->cluster;

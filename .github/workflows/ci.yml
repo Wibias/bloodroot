@@ -43,6 +43,8 @@ jobs:
             'C:\Program Files\LLVM\bin\clang.exe'
           } else { (Get-Command clang.exe).Source }
           node scripts/sync-version.mjs --check
+          python scripts/embed-model.py --check
+          if ($LASTEXITCODE -ne 0) { throw 'Compressed path model is stale' }
           blood --version
           blood pkg fetch
           if ($LASTEXITCODE -ne 0) { throw 'blood pkg fetch failed' }
@@ -55,7 +57,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           pwsh -NoProfile -File scripts/build-explorer-hook.ps1
           if ($LASTEXITCODE -ne 0) { throw 'Explorer hook build failed' }
-          blood build bloodroot.main -o dist/bloodroot.exe
+          blood build bloodroot.main -o dist/bloodroot.exe --release --opt z --lto full
           if ($LASTEXITCODE -ne 0) { throw 'Blood build failed' }
           python scripts/postbuild.py dist/bloodroot.exe
           if ($LASTEXITCODE -ne 0) { throw 'Postbuild failed' }
