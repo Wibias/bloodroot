@@ -51,6 +51,10 @@ pub fn Tree.meta(tree: Tree, ix: u64) -> TreeMeta needs { WinListSys } {
 }
 
 pub fn Tree.size(tree: Tree, ix: u64) -> u64 needs { WinListSys } { tree.meta(ix).size }
+pub fn Tree.alloc_bytes(tree: Tree, ix: u64) -> u64 needs { WinListSys } {
+    if tree.disk is .Some(d) { return WinListSys.tree_allocated(d.handle, ix) }
+    0u64
+}
 pub fn Tree.items(tree: Tree, ix: u64) -> u64 needs { WinListSys } { tree.meta(ix).items }
 pub fn Tree.child_count(tree: Tree, ix: u64) -> u64 needs { WinListSys } { tree.meta(ix).child_count.to_u64() }
 

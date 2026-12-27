@@ -6,6 +6,7 @@ namespace bloodroot
 pub struct CachedNode {
     name: str
     size: u64
+    alloc: u64
     items: u64
     modified: u64
     kind: Kind
@@ -36,7 +37,7 @@ priv fn ViewCache.ensure(mut cache: ViewCache, tree: Tree, ix: u64) needs { WinL
         if cache.nodes.get_view(i).is_some() { break }
         let m = tree.meta(i)
         cache.nodes.insert(i, CachedNode {
-            name: tree.name(i), size: m.size, items: m.items, modified: m.modified,
+            name: tree.name(i), size: m.size, alloc: tree.alloc_bytes(i), items: m.items, modified: m.modified,
             kind: match m.kind { 0u32 => .Dir, 1u32 => .File, _ => .Other },
             parent: if m.parent < 0i64 { .None } else { .Some(m.parent.to_u64()) },
             child_count: m.child_count.to_u64(),
@@ -90,6 +91,10 @@ pub fn ViewCache.name(cache: ViewCache, ix: u64) -> str {
 
 pub fn ViewCache.size(cache: ViewCache, ix: u64) -> u64 {
     if cache.nodes.get_view(ix) is .Some(n) { n.size } else { 0u64 }
+}
+
+pub fn ViewCache.alloc_bytes(cache: ViewCache, ix: u64) -> u64 {
+    if cache.nodes.get_view(ix) is .Some(n) { n.alloc } else { 0u64 }
 }
 
 pub fn ViewCache.items(cache: ViewCache, ix: u64) -> u64 {

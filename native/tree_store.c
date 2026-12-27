@@ -785,6 +785,28 @@ int32_t bloodroot_tree_writer_set_size_items(uint64_t handle, uint32_t ix, uint6
     return 0;
 }
 
+// Allocated bytes are packed into the unused flags/reserved bytes of a v3
+// node in 512-byte units (48 bits = 128 TiB), keeping old snapshots readable
+// with allocated = 0 (not recorded).
+int32_t bloodroot_tree_writer_set_allocated(uint64_t handle, uint32_t ix, uint64_t allocated) {
+    BrWriter* w = (BrWriter*)(uintptr_t)handle;
+    if (!w || w->magic != BR_WRITER_MAGIC || !w->nodes || (uint64_t)ix >= w->node_count) return -1;
+    uint64_t units = (allocated + 511u) / 512u;
+    if (units > 0x0000FFFFFFFFFFFFULL) units = 0x0000FFFFFFFFFFFFULL;
+    BrNode* n = (BrNode*)(w->nodes + (uint64_t)ix * sizeof(BrNode));
+    n->reserved = (uint32_t)(units & 0xFFFFFFFFULL);
+    n->flags = (uint16_t)(units >> 32u);
+    return 0;
+}
+
+uint64_t bloodroot_tree_allocated(uint64_t handle, uint64_t ix) {
+    BrTree* t = (BrTree*)(uintptr_t)handle;
+    if (!t || t->magic != BR_HANDLE_MAGIC || ix >= t->header.node_count) return 0u;
+    const BrNode* n = &t->nodes[ix];
+    uint64_t units = (uint64_t)n->reserved | ((uint64_t)n->flags << 32u);
+    return units * 512u;
+}
+
 int32_t bloodroot_tree_writer_unreadable(uint64_t handle, const uint8_t* path, size_t path_len,
     uint32_t whole, uint64_t errors) {
     BrWriter* w = (BrWriter*)(uintptr_t)handle;

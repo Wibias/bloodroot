@@ -347,6 +347,12 @@ pub fn Bloodroot.action(mut a: Bloodroot, sh: ui.Window, msg: UiMsg) needs { UiS
             a.notice = if next { "Folder MFT scan enabled. Scanning a folder now asks once for elevation." }
                 else { "Folder MFT scan disabled. Subfolders use the parallel Walk scan." }
         }
+        .ToggleAllocated => {
+            a.show_allocated = !a.show_allocated
+            a.save_preferences()
+            a.notice = if a.show_allocated { "Outline shows allocated size (cluster-rounded estimate)." }
+                else { "Outline shows logical size." }
+        }
         .ToggleIndex => {
             toggle_index_service(mut a, !a.index_enabled)
         }
