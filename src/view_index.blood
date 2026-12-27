@@ -105,12 +105,15 @@ pub fn Bloodroot.index_page(a: Bloodroot, mut v: ui.View<UiMsg>) {
             }
         }
         v.stack("index-status", ui.Box { h: .Fixed(46.0) }) { mut v =>
-            caption(mut v, "drives", 30.0, 12.0, w - 250.0, 24.0, status, 12.5, false,
+            caption(mut v, "drives", 30.0, 12.0, w - 390.0, 24.0, status, 12.5, false,
                 if a.index_connected { p.second } else if a.index_enabled { p.warn } else { p.dim }, .Left)
             if !a.index_connected {
                 button(mut v, "start", w - 204.0, 3.0, 176.0, 34.0, if a.index_enabled { "Index settings" } else { "Turn on Index" },
                     if a.index_service_busy { .Idle } else if a.index_enabled { .Panel(.Settings) } else { .IndexStart }, p, p.button)
             } else {
+                if !a.index_hits.is_empty() {
+                    button(mut v, "copy-paths", w - 326.0, 3.0, 152.0, 34.0, "Copy paths", .IndexCopyAll, p, p.base)
+                }
                 button(mut v, "rebuild", w - 164.0, 3.0, 136.0, 34.0, "Rebuild index", .IndexRebuild, p, p.base)
             }
         }
@@ -145,7 +148,7 @@ pub fn Bloodroot.index_page(a: Bloodroot, mut v: ui.View<UiMsg>) {
                     else if a.index_pending { "Searching indexed drives…" } else { "No results yet" }
                 let sub = if !a.index_enabled { "Turn it on once above. It prepares one index per drive in the background and reuses it for every search." }
                     else if !a.index_connected { "Turn Bloodroot Index off and on in Settings, or run: bloodroot index service start" }
-                    else { "Try ext:rs, modified:>=2025-01-01, age:>30d, size:>100mb, content:todo, or /report.*2026/i." }
+                    else { "Try ext:rs, modified:>=2025-01-01, infolder:C:/Users, depth:2, wfn:report.pdf, size:>100mb, content:todo, or /report.*2026/i." }
                 v.stack("index-empty", ui.Box.fill()) { mut v =>
                     caption(mut v, "title", 0.0, 80.0, w - 56.0, 30.0, title, 20.0, true, p.text, .Center)
                     caption(mut v, "sub", 0.0, 118.0, w - 56.0, 24.0, sub, 13.0, false, p.dim, .Center)

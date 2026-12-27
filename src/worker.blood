@@ -6,7 +6,7 @@ namespace bloodroot
 priv struct WatchRoot { id: u64, path: str }
 priv struct Work { id: u64, action: Operation }
 priv enum Operation {
-    Scan { path: str, save_dir: str }
+    Scan { path: str, save_dir: str, mft_folders: bool = false }
     Refresh { root: str, stale: Vec<Stale>, startup: bool }
     Admin { job: AdminJob, startup: bool }
     Trash { paths: Vec<str> }
@@ -76,7 +76,7 @@ pub fn Worker.send_update(w: Worker, id: u64, move result: Update) {
 
 pub fn Worker.perform(w: Worker, id: u64, move action: Operation) -> Update needs { AdminServices, WinListSys } {
     match move action {
-        .Scan { path, save_dir } => {
+        .Scan { path, save_dir, mft_folders } => {
             w.progress.with { mut p => p = Progress {} }
             w.cancelled.store(false, .Release)
             // A new generation may have cancelled us between dequeue and reset.
@@ -84,7 +84,7 @@ pub fn Worker.perform(w: Worker, id: u64, move action: Operation) -> Update need
             w.active.store(id, .Release)
             let tree: Tree = Tree {}
             let used_helper = false
-            if !save_dir.is_empty() && mft_drive_root(path)
+            if !save_dir.is_empty() && (mft_drive_root(path) || mft_folders)
                 && !bloodroot_index.ipc_is_elevated_shared()
                 && bloodroot_index.ipc_volume_fs(path) == "NTFS" {
                 let exe = bloodroot_index.ipc_current_exe()
@@ -102,7 +102,7 @@ pub fn Worker.perform(w: Worker, id: u64, move action: Operation) -> Update need
                 }
             }
             if !used_helper {
-                tree = scan_progress_to(path, w.progress, w.cancelled, .Live, save_dir)
+                tree = scan_progress_to(path, w.progress, w.cancelled, .Live, save_dir, mft_folders)
             }
             w.active.store(0, .Release)
             let early = w.progress.with { mut p =>

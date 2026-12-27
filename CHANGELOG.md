@@ -7,6 +7,9 @@
 - **MFT scans for arbitrary NTFS folders.** `bloodroot scan PATH --mft` in an elevated process resolves `PATH` component by component through the MFT directory table (case-insensitive, including non-ASCII names) and builds only that subtree's snapshot. It is opt-in because the whole drive MFT is read even for a small folder; a non-elevated CLI falls back to the parallel Walk reader.
 - **Automatic UAC elevation for drive-root GUI scans.** When the normal window scans a local NTFS drive root without elevation, the worker launches a hidden elevated helper (`--mft-helper ROOT SAVE_DIR`) through ShellExecuteEx `runas`. The helper writes the normal disk-backed snapshot, the original window loads it and computes findings. Cancelling or failing the prompt falls back to the parallel Walk scanner.
 - **One-click Index activation.** **Index search** and the **Dashboard** now start **Bloodroot Index** directly (same single UAC prompt and service setup as Settings). The feature remains opt-in and never starts silently; an already-enabled but offline service still links to Settings for repair.
+- **Folder MFT scan setting.** Settings now has a per-user **Folder MFT scan** switch. When enabled, local NTFS subfolders also scan through the direct MFT reader (using the hidden elevated helper with one UAC prompt when needed); when off, subfolders keep the fast parallel Walk path. Drive roots always use MFT.
+- **Everything-style query filters.** Added `parent:`/`infolder:`, `depth:`, `empty:`, `startwith:`/`sw:`, `endwith:`/`ew:`, `wfn:`/`wholefilename:` and the `dm:` alias for `modified:`.
+- **Larger result list and Copy paths.** Index search now returns up to 2000 hits instead of 500 and adds a **Copy paths** action for the current hit list.
 
 ### Changed
 
@@ -14,7 +17,7 @@
 
 ### Verified
 
-- `blood check src`, `blood lint src` (only the existing `github_at` advice), `blood test` (69/69), `node scripts/sync-version.mjs --check` (0.12.0), release build/postbuild and `postbuild.py --check` pass.
+- `blood check src`, `blood lint src` (only the existing `github_at` advice), `blood test` (70/70, including the extended query filters), `node scripts/sync-version.mjs --check` (0.12.0), release build/postbuild and `postbuild.py --check` pass.
 - Elevated MFT subtree scan of `D:\codex-worktrees\bloodroot-ui-fixes\src` returned the exact same result as the non-elevated Walk scan: 1,529,271 bytes, 84 files, 0 folders, 0 errors. The elevated `--mft-helper` run on the same folder exited 0 and wrote a 195 KB snapshot; on `D:\` it wrote a 679,562,350-byte snapshot in about 11.9 s.
 - End-to-end GUI test with an isolated state directory: a non-elevated window scanning `D:\` raised UAC, ran the hidden elevated helper, and produced `last-scan.bin` (679,562,350 bytes) for the normal window to load.
 - Non-elevated `scan PATH --mft` falls back to Walk and still returns the same totals.

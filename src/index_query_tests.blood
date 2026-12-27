@@ -53,6 +53,31 @@ priv fn test_match_content(query: str, m: SearchMeta, content: str) -> bool {
     q.matches(m, bytes.view_of(), true)
 }
 
+test "extended everything-style name, folder, depth and empty filters" {
+    let report = test_meta("Report.PDF", "C:/Users/me/Docs/Report.PDF", 1200u64, false, "C:")
+    let zero = test_meta("zero.txt", "C:/zero.txt", 0u64, false, "C:")
+    assert test_match_meta("infolder:C:/Users/me", report)
+    assert test_match_meta("parent:\"C:\\Users\\me\"", report)
+    assert test_match_meta("infolder:c:/users/me/", report)
+    assert !test_match_meta("infolder:C:/Users/other", report)
+    assert !test_match_meta("infolder:C:/Users/m", report)
+    assert test_match_meta("depth:4", report)
+    assert !test_match_meta("depth:3", report)
+    assert test_match_meta("empty:false", report)
+    assert test_match_meta("empty:true", zero)
+    assert !test_match_meta("empty:true", report)
+    assert test_match_meta("startwith:rep", report)
+    assert test_match_meta("sw:Report.", report)
+    assert test_match_meta("endwith:.pdf", report)
+    assert test_match_meta("ew:T.PDF", report)
+    assert test_match_meta("wfn:report.pdf", report)
+    assert test_match_meta("wholefilename:Report.*", report)
+    assert !test_match_meta("wfn:report", report)
+    assert test_match_meta("startwith:/^rep/", report)
+    assert test_err("empty:maybe").len() > 0u64
+    assert test_err("depth:abc").len() > 0u64
+}
+
 test "empty and malformed queries are rejected" {
     assert test_err("").len() > 0u64
     assert test_err("   \t\n ").len() > 0u64

@@ -194,7 +194,7 @@ The Index is built into the same `bloodroot.exe`. It is an Everything-style inst
 | --- | --- |
 | **Service** | **Opt-in.** Turn it on once directly in **Index search**, on the **Dashboard**, or in **Settings** (one Windows elevation prompt): this runs the same setup as `bloodroot index service install`, registers the per-user `BloodrootIndex` logon task with highest privileges and starts it now. Turning it off stops the service and removes the logon task. The Settings card reports install progress and the specific failure reason (for example a cancelled prompt or task error). The window never starts the service silently. CLI `service start` / `stop` / `status` / `uninstall` remain available. The local pipe is `\.\pipe\BloodrootIndex.v1` (owner-only, remote clients rejected). |
 | **Window** | **Index search** sends debounced queries, shows drive state (MFT + USN or walk snapshot), **Reveal**, **Copy path**, **Save search** and up to six saved-search chips stored in `%LOCALAPPDATA%\Bloodroot\index-filters`. While Index is off or offline the page points to **Settings** instead of starting a background process. |
-| **Results** | Up to 500 hits are shown in a virtualized list, sorted by **Path**, **Name**, **Size** or **Newest**. Up to six excluded folder trees can be added with **Exclude folder…** and removed as chips; matching Index hits are hidden from every search. |
+| **Results** | Up to 2000 hits are shown in a virtualized list, sorted by **Path**, **Name**, **Size** or **Newest**, with **Copy paths** for all visible hits. Up to six excluded folder trees can be added with **Exclude folder…** and removed as chips; matching Index hits are hidden from every search. |
 | **Drive modes** | The MFT/USN path needs NTFS and elevation. `index build --walk` works without elevation but produces a manual snapshot that cannot be USN-updated. `build`, `update` and `watch` request UAC when needed; a cancelled prompt or non-NTFS drive falls back clearly. |
 | **Multi-drive search** | One `.bri` file per drive in `%LOCALAPPDATA%\Bloodroot\index\<drive>.bri`. Omitting `DRIVE` searches all saved indexes and merges hits; the service searches all loaded drives in memory. |
 | **Verification** | `index verify C:` compares top-level folder totals with a real directory scan and reports `MISMATCH`/`MISSING` (exit 1). `index info` and `index status` show counts, source, journal tracking and per-drive state. |
@@ -208,8 +208,14 @@ Implicit AND between terms, `OR` / `|`, parentheses, `-` or `!` negation, quoted
 | `name:` `path:` | `name:report` `path:projects` | Match filename or full path |
 | `ext:` `type:` `drive:` | `ext:rs` `type:file` `drive:C` | Extension, file/dir type, drive |
 | `size:` | `size:>10mb` | `>`, `>=`, `<`, `<=`, `=` with b/kb/mb/gb/tb |
-| `modified:` | `modified:>=2025-01-01` | Calendar day, local time |
+| `modified:` `dm:` | `modified:>=2025-01-01` `dm:>=2025-01-01` | Calendar day, local time |
 | `age:` | `age:>30d` | Relative: `s`, `m`, `h`, `d`, `w` |
+| `parent:` `infolder:` | `infolder:C:/Users/me` `parent:"C:\\Users\\me"` | Path must equal or be inside this folder |
+| `depth:` | `depth:2` | Exact path depth below the drive root |
+| `empty:` | `empty:true` | Empty files (and `empty:false` for non-empty files) |
+| `startwith:` `sw:` | `startwith:report` | Name starts with the text (also accepts a regex like `/^rep/`) |
+| `endwith:` `ew:` | `endwith:.pdf` | Name ends with the text (or regex) |
+| `wfn:` `wholefilename:` | `wfn:report.pdf` `wholefilename:report.*` | Whole filename, exact or glob |
 | `content:` | `content:todo` or `content:/regex/` | Read-only content search: max 2 MiB per file and 64 MiB per query; skips directories; reports files read |
 
 Index format v3 stores modification dates; v2 files still load with unknown dates and are rewritten on the next build/update. Index entries record names, size, type, parent references and modification time. Hard links are recorded by every non-DOS `$FILE_NAME`: each path is searchable without double-counting bytes.
@@ -229,13 +235,14 @@ Index format v3 stores modification dates; v2 files still load with unknown date
 
 Everything on **Settings** (gear icon) is **off by default**, reversible and per-user. Explorer opt-ins write only HKCU and `%LOCALAPPDATA%\Bloodroot`; Bloodroot Index asks once for elevation when you turn it on because its logon task runs with highest privileges.
 
-Explore scanning has no Settings toggle: drive-root scans automatically offer UAC for the MFT reader, subfolders use parallel Walk, and elevated CLI `scan PATH --mft` opts into arbitrary-folder MFT scanning, as described under [Explore scans](#explore-scans-mft-and-parallel-walk).
+**Folder MFT scan** in Settings opts into MFT scanning for every local NTFS folder; with it off, subfolders use parallel Walk and drive roots still offer UAC for the MFT reader. Elevated CLI `scan PATH --mft` opts in per command, as described under [Explore scans](#explore-scans-mft-and-parallel-walk).
 
 | Setting | What it does | How it is removed |
 | --- | --- | --- |
 | **Explorer context menu** | Adds **Open in Bloodroot** for folders, drives and folder backgrounds. The command points at the current `bloodroot.exe` with its embedded icon. | Turn off in Settings or uninstall; removes only those exact HKCU keys. |
 | **Explorer folder sizes** | Opt-in Windows 11 x64 hook that fills Explorer's native **Size** column for folders. Embeds a hook DLL (built with vendored MinHook, BSD-2-Clause) in `bloodroot.exe`, downloads the matching Microsoft public PDB once per Windows build from `msdl.microsoft.com`, validates the loaded `windows.storage.dll` before detouring, and calculates sizes asynchronously on a bounded low-priority worker. The first enable can take a few seconds while symbols download; later toggles reuse a matching cached hook config and are fast. | Turn off stops the watcher and disables detours; uninstaller also cleans `ExplorerColumn` and cached symbols. |
-| **Bloodroot Index** | Turns on the built-in background index service: one index per local drive, MFT + USN updates when elevated, read-only walk snapshots otherwise. Off means no background process, no logon task and no automatic start from Index search. | Turn off in Settings; stops the service and removes the `BloodrootIndex` logon task. CLI equivalents: `bloodroot index service install`, `uninstall`, `start` and `stop`. |
+| **Folder MFT scan** | Opt-in switch for the Explore scan. On: every local NTFS folder scan uses the direct MFT reader (launching the elevated helper with one UAC prompt when the window is not elevated); off: subfolders use the parallel Walk scan. Drive roots always use MFT for the GUI. | Turn off in Settings; read-only scanner, no background process. |
+| **Bloodroot Index** | Turns on the built-in background index service: one index per local drive, MFT + USN updates when elevated, read-only walk snapshots otherwise. Off means no background process, no logon task and no automatic start. | Turn off in Settings; stops the service and removes the `BloodrootIndex` logon task. CLI equivalents: `bloodroot index service install`, `uninstall`, `start` and `stop`. |
 
 <details>
 <summary>Explorer folder-size details and limits</summary>
@@ -353,7 +360,7 @@ python scripts/postbuild.py dist/bloodroot.exe
 - **No console windows.** Bloodroot is a GUI-subsystem executable and runs its helpers hidden: the PowerShell-backed folder picker and Recycle Bin actions, Index task setup (`schtasks`) and Index maintenance children never open a visible console or PowerShell window.
 - **Background file-watch events** do not rewrite the live tree on Windows. Use **Rescan** or restart to pick up external changes.
 - **Index limits.** The MFT/USN path needs NTFS and elevation. Starting `serve` by hand unelevated skips pending drives until Rebuild unless `--all` was passed. Walk-built indexes are manual snapshots.
-- **Explore scan limits.** The GUI requests UAC only for local NTFS drive roots; subfolders use the parallel Walk path unless an elevated CLI runs `scan PATH --mft`. Arbitrary-folder MFT scans still read the whole drive MFT, so tiny folders are faster with Walk. CI covers the synthetic MFT parser and scan harness plus the Walk path; live elevated MFT runs on `C:\` and `D:\` were measured manually and are documented above. Sizes are logical file sizes and hard links count once.
+- **Explore scan limits.** The GUI requests UAC for local NTFS drive roots and, when **Folder MFT scan** is enabled, for local NTFS subfolders too. Arbitrary-folder MFT scans still read the whole drive MFT, so tiny folders are faster with Walk. CI covers the synthetic MFT parser and scan harness plus the Walk path; live elevated MFT runs on `C:\` and `D:\` were measured manually and are documented above. Sizes are logical file sizes and hard links count once.
 - **Not merged or not included.** Leech's animated layered path cutaway and age/category range filter are not merged; Blocks 3D is Bloodroot's own overview. Replacing Explorer's search box is not included. macOS packaging, APFS tests and AppKit code are not part of this repository.
 - **Restored scans and dates.** Files and folders carry last-write time from the same directory listing; Outline and details show `Modified …`, and older saved scans without timestamps show "not recorded" until rescanned.
 

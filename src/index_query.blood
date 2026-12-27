@@ -28,6 +28,12 @@ priv const QF_SIZE: u8 = 5u8
 priv const QF_CONTENT: u8 = 6u8
 priv const QF_MTIME: u8 = 7u8
 priv const QF_AGE: u8 = 8u8
+priv const QF_PARENT: u8 = 9u8
+priv const QF_DEPTH: u8 = 10u8
+priv const QF_EMPTY: u8 = 11u8
+priv const QF_START: u8 = 12u8
+priv const QF_END: u8 = 13u8
+priv const QF_WHOLE: u8 = 14u8
 
 priv const QM_PLAIN: u8 = 0u8
 priv const QM_GLOB: u8 = 1u8
@@ -909,7 +915,7 @@ priv fn q_leaf(field: u8, mode: u8) -> QLeaf {
 }
 
 priv fn q_add_leaf(mut p: QParser, leaf: QLeaf) -> u64 {
-    if leaf.field == QF_PATH { p.uses_path = true }
+    if leaf.field == QF_PATH || leaf.field == QF_PARENT || leaf.field == QF_DEPTH { p.uses_path = true }
     if leaf.field == QF_CONTENT { p.uses_content = true }
     let li = p.leaves.len()
     p.leaves.push(leaf)
@@ -947,8 +953,14 @@ priv fn q_field_prefix(p: QParser) -> i32 {
     else if name == "drive" { 4i32 }
     else if name == "size" { 5i32 }
     else if name == "content" { 6i32 }
-    else if name == "modified" || name == "mtime" || name == "date" { 7i32 }
+    else if name == "modified" || name == "mtime" || name == "date" || name == "dm" { 7i32 }
     else if name == "age" { 8i32 }
+    else if name == "parent" || name == "infolder" { 9i32 }
+    else if name == "depth" { 10i32 }
+    else if name == "empty" { 11i32 }
+    else if name == "startwith" || name == "sw" { 12i32 }
+    else if name == "endwith" || name == "ew" { 13i32 }
+    else if name == "wfn" || name == "wholefilename" { 14i32 }
     else { -1i32 }
 }
 
@@ -1227,6 +1239,44 @@ priv fn parse_age_spec(text: str) -> Option<SizeSpec> {
 }
 
 priv fn q_finish_field(mut p: QParser, field: u8, val: str, quoted: bool) -> u64 {
+    if field == QF_PARENT {
+        let path = std.text.lower(val).replace("\\", "/")
+        while path.len() > 3u64 && path.ends_with("/") { path = path[0..path.len() - 1u64].clone() }
+        if path.is_empty() { q_fail(mut p, "folder filter needs a path"); return 0u64 }
+        let leaf = q_leaf(QF_PARENT, QM_PLAIN)
+        leaf.text = q_add_text(mut p, path)
+        return q_add_leaf(mut p, leaf)
+    }
+    if field == QF_DEPTH {
+        let n = parse_dec_u64(val, 0u64, val.len()) ?? {
+            q_fail(mut p, "depth needs a whole number")
+            0u64
+        }
+        if p.failed { return 0u64 }
+        let leaf = q_leaf(QF_DEPTH, QM_SIZE)
+        leaf.op = QOP_EQ
+        leaf.size = n
+        return q_add_leaf(mut p, leaf)
+    }
+    if field == QF_EMPTY {
+        let low = std.text.lower(val)
+        let wanted = if low == "1" || low == "true" || low == "yes" || low == "on" { true }
+            else if low == "0" || low == "false" || low == "no" || low == "off" { false }
+            else { q_fail(mut p, "empty must be true/false, yes/no or 1/0"); return 0u64 }
+        let leaf = q_leaf(QF_EMPTY, QM_TYPE)
+        leaf.type_dir = wanted
+        return q_add_leaf(mut p, leaf)
+    }
+    if field == QF_START || field == QF_END || field == QF_WHOLE {
+        let leaf = q_leaf(field, QM_PLAIN)
+        if field == QF_WHOLE && !quoted && qp_has_wildcard(val) {
+            leaf.mode = QM_GLOB
+            leaf.text = q_add_text(mut p, val)
+        } else {
+            leaf.text = q_add_text(mut p, std.text.lower(val))
+        }
+        return q_add_leaf(mut p, leaf)
+    }
     if field == QF_NAME || field == QF_PATH || field == QF_EXT {
         let leaf = q_leaf(field, QM_PLAIN)
         if !quoted && qp_has_wildcard(val) {
@@ -1321,7 +1371,8 @@ priv fn q_parse_field(mut p: QParser, field: u8) -> u64 {
         if p.failed { return 0u64 }
         return q_finish_field(mut p, field, val, true)
     }
-    if c == '/' && (field == QF_NAME || field == QF_PATH || field == QF_CONTENT) {
+    if c == '/' && (field == QF_NAME || field == QF_PATH || field == QF_CONTENT
+        || field == QF_START || field == QF_END || field == QF_WHOLE) {
         let ridx = q_parse_regex_token(mut p)
         if p.failed { return 0u64 }
         let leaf = q_leaf(field, QM_REGEX)
@@ -1561,6 +1612,57 @@ priv fn size_matches(op: u8, size: u64, target: u64) -> bool {
     else { size <= target }
 }
 
+priv fn path_within_lower(path: str, folder: str) -> bool {
+    let low = std.text.lower(path)
+    if low == folder { return true }
+    if !low.starts_with(folder) { return false }
+    if folder.ends_with("/") { return true }
+    low.byte(folder.len()) == '/'
+}
+
+priv fn path_depth(path: str) -> u64 {
+    let n = path.len
+    let i: u64 = 2u64
+    let depth: u64 = 0u64
+    let in_seg = false
+    while i < n {
+        let c = path.byte(i)
+        if c == '/' || c == '\\' {
+            in_seg = false
+        } else if !in_seg {
+            depth += 1u64
+            in_seg = true
+        }
+        i += 1u64
+    }
+    depth
+}
+
+priv fn eval_name_edge(q: Query, leaf: QLeaf, name: str) -> u8 {
+    if leaf.mode == QM_REGEX {
+        let bytes = std.bytes.of_str(name)
+        if regex_matches_bytes(q.regexes[leaf.regex], bytes.view_of()) { return TV_TRUE }
+        return TV_FALSE
+    }
+    let low = std.text.lower(name)
+    if leaf.mode == QM_GLOB {
+        let bytes = std.bytes.of_str(name)
+        if glob_match(q.texts[leaf.text], bytes.view_of()) { return TV_TRUE }
+        return TV_FALSE
+    }
+    let needle = q.texts[leaf.text]
+    if leaf.field == QF_START {
+        if low.starts_with(needle) { return TV_TRUE }
+        return TV_FALSE
+    }
+    if leaf.field == QF_END {
+        if low.ends_with(needle) { return TV_TRUE }
+        return TV_FALSE
+    }
+    if low == needle { return TV_TRUE }
+    TV_FALSE
+}
+
 priv fn eval_leaf(q: Query, leaf: QLeaf, m: SearchMeta, content: [u8], has_content: bool) -> u8 {
     if leaf.field == QF_NAME { return eval_text_match(q, leaf, m.name) }
     if leaf.field == QF_PATH { return eval_text_match(q, leaf, m.path) }
@@ -1604,6 +1706,22 @@ priv fn eval_leaf(q: Query, leaf: QLeaf, m: SearchMeta, content: [u8], has_conte
         let age = q.now.saturating_sub(m.modified)
         if size_matches(leaf.op, age, leaf.size) { return TV_TRUE }
         return TV_FALSE
+    }
+    if leaf.field == QF_PARENT {
+        if path_within_lower(m.path, q.texts[leaf.text]) { return TV_TRUE }
+        return TV_FALSE
+    }
+    if leaf.field == QF_DEPTH {
+        if size_matches(leaf.op, path_depth(m.path), leaf.size) { return TV_TRUE }
+        return TV_FALSE
+    }
+    if leaf.field == QF_EMPTY {
+        if m.is_dir { return TV_FALSE }
+        if (m.size == 0u64) == leaf.type_dir { return TV_TRUE }
+        return TV_FALSE
+    }
+    if leaf.field == QF_START || leaf.field == QF_END || leaf.field == QF_WHOLE {
+        return eval_name_edge(q, leaf, m.name)
     }
     if leaf.field == QF_CONTENT {
         if m.is_dir { return TV_FALSE }

@@ -262,6 +262,17 @@ pub fn Bloodroot.action(mut a: Bloodroot, sh: ui.Window, msg: UiMsg) needs { UiS
                 a.copy_text(sh, path, "Copied $short")
             }
         }
+        .IndexCopyAll => {
+            if !a.index_hits.is_empty() {
+                let text = ""
+                for hit in a.index_hits {
+                    if !text.is_empty() { text.push("\n") }
+                    text.push(hit.path.clone())
+                }
+                let count = a.index_hits.len()
+                a.copy_text(sh, text, "Copied ${count} paths")
+            }
+        }
         .IndexStart => {
             if a.index_enabled {
                 a.nav.panel = .Settings
@@ -327,6 +338,14 @@ pub fn Bloodroot.action(mut a: Bloodroot, sh: ui.Window, msg: UiMsg) needs { UiS
                 a.notice = "Couldn’t start the Explorer folder-sizes helper."
             }
             a.explorer_column_check_at = a.now + 300u64
+        }
+        .ToggleMftFolders => {
+            let next = !a.mft_folders
+            a.mft_folders = next
+            a.session.mft_folders = next
+            a.save_preferences()
+            a.notice = if next { "Folder MFT scan enabled. Scanning a folder now asks once for elevation." }
+                else { "Folder MFT scan disabled. Subfolders use the parallel Walk scan." }
         }
         .ToggleIndex => {
             toggle_index_service(mut a, !a.index_enabled)
