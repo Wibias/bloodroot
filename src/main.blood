@@ -9,6 +9,11 @@ priv fn is_index_command(name: str) -> bool {
 
 priv fn dispatch(args: Vec<str>) -> u8 needs { UiServices, AdminServices, WinListSys, WinIconSys, WinDiskSys, WinExplorerSys, std.tasks.Tasks, bloodroot_index.WinListSys, bloodroot_index.NtfsSys, bloodroot_index.WinIpcSys, bloodroot_index.WinAdminSys } {
     let first = args.get_cloned(0) ?? ""
+    if first == "--mft-helper" {
+        let rest: Vec<str> = []
+        for i in 1..args.len() { rest.push(args[i].clone()) }
+        return mft_helper(rest)
+    }
     if first == "index" {
         let rest: Vec<str> = []
         for i in 1..args.len() { rest.push(args[i].clone()) }

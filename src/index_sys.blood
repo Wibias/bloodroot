@@ -109,6 +109,9 @@ pub shareable extern service WinIpcSys {
     fn run_hidden_out(exe: [u16], params: [u16], mut out: [u8]) -> i32 = "bloodroot_ipc_run_hidden_out";
     fn recycle(path: [u16]) -> i32 = "bloodroot_recycle_path";
     fn exe_path(mut out: [u8]) -> i32 = "bloodroot_ipc_exe_path";
+    fn elevated() -> i32 = "bloodroot_ipc_elevated";
+    fn runas(exe: [u16], params: [u16]) -> i32 = "bloodroot_ipc_runas";
+    fn volume_fs(path: [u16], mut out: [u8]) -> i32 = "bloodroot_ipc_volume_fs";
 }
 
 pub shareable extern service WinAdminSys {
@@ -143,6 +146,34 @@ pub fn ipc_runas(exe: str, params: str) -> i32 needs { WinAdminSys } {
     let exe_units: [u16] = wide_exe.view_of()
     let param_units: [u16] = wide_params.view_of()
     WinAdminSys.runas(exe_units, param_units)
+}
+
+pub fn ipc_is_elevated_shared() -> bool needs { WinIpcSys } { WinIpcSys.elevated() != 0 }
+
+pub fn ipc_runas_shared(exe: str, params: str) -> i32 needs { WinIpcSys } {
+    let wide_exe = std.utf16.utf8_to_utf16(exe)
+    let wide_params = std.utf16.utf8_to_utf16(params)
+    let exe_units: [u16] = wide_exe.view_of()
+    let param_units: [u16] = wide_params.view_of()
+    WinIpcSys.runas(exe_units, param_units)
+}
+
+pub fn ipc_volume_fs(path: str) -> str needs { WinIpcSys } {
+    let wide = std.utf16.utf8_to_utf16(path)
+    let units: [u16] = wide.view_of()
+    let out: Vec<u8> = Vec.filled(128u64, 0u8)
+    let dst: [u8] = out.slice_mut(0u64, 128u64)
+    let n = WinIpcSys.volume_fs(units, mut dst)
+    if n <= 0 { return "" }
+    std.text.from_utf8_lossy(dst[0..n.to_u64()])
+}
+
+pub fn ipc_current_exe() -> str needs { WinIpcSys } {
+    let out: Vec<u8> = Vec.filled(4096u64, 0u8)
+    let dst: [u8] = out.slice_mut(0u64, 4096u64)
+    let n = WinIpcSys.exe_path(mut dst)
+    if n <= 0 || n.to_u64() > 4096u64 { return "" }
+    normalize_path(std.text.from_utf8_lossy(dst[0..n.to_u64()]))
 }
 
 // Run a helper with CREATE_NO_WINDOW and wait for its exit code. `exe` and

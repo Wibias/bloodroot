@@ -4,7 +4,7 @@ namespace bloodroot_index
 // queries never resolve paths for non-matches; content searches read at most
 // 2 MiB per file and 64 MiB per query so a search cannot stall the service.
 
-pub const SEARCH_MAX_LIMIT: u64 = 500u64
+pub const SEARCH_MAX_LIMIT: u64 = 2000u64
 pub const SEARCH_CONTENT_FILE_CAP: u64 = 2_097_152u64
 pub const SEARCH_CONTENT_TOTAL_CAP: u64 = 67_108_864u64
 
@@ -26,7 +26,7 @@ pub struct SearchAcc {
 }
 
 pub fn search_collect_cap(limit: u64) -> u64 {
-    std.num.min(std.num.max(limit * 4u64, 64u64), 4000u64)
+    std.num.min(std.num.max(limit * 4u64, 64u64), 8000u64)
 }
 
 pub fn search_acc_new(max_collect: u64) -> SearchAcc { SearchAcc { max_collect } }

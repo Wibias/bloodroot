@@ -120,6 +120,13 @@ pub fn load_scan_from(dir: str) -> Option<SavedScan> needs { Platform, WinListSy
     })
 }
 
+pub fn load_saved_tree(dir: str) -> Tree needs { Platform, WinListSys } {
+    match load_scan_from(dir) {
+        .Some(saved) => saved.tree,
+        .None => Tree {},
+    }
+}
+
 pub fn save_scan(s: Session) needs { Platform, std.sys.Env, WinListSys } {
     if s.scanning { return }
     let never = std.sync.Atomic.new(false)

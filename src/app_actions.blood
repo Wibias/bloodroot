@@ -262,7 +262,25 @@ pub fn Bloodroot.action(mut a: Bloodroot, sh: ui.Window, msg: UiMsg) needs { UiS
                 a.copy_text(sh, path, "Copied $short")
             }
         }
-        .IndexStart => { a.nav.panel = .Settings; a.notice = "Turn on Bloodroot Index in Settings." }
+        .IndexCopyAll => {
+            if !a.index_hits.is_empty() {
+                let text = ""
+                for hit in a.index_hits {
+                    if !text.is_empty() { text.push("\n") }
+                    text.push(hit.path.clone())
+                }
+                let count = a.index_hits.len()
+                a.copy_text(sh, text, "Copied ${count} paths")
+            }
+        }
+        .IndexStart => {
+            if a.index_enabled {
+                a.nav.panel = .Settings
+                a.notice = "Bloodroot Index is offline. Check its service in Settings."
+            } else {
+                toggle_index_service(mut a, true)
+            }
+        }
         .IndexRebuild => { a.index_rebuild_requested = true; a.index_error = "" }
         .IndexSaveFilter => {
             let query = a.index_query.trim()
@@ -321,26 +339,16 @@ pub fn Bloodroot.action(mut a: Bloodroot, sh: ui.Window, msg: UiMsg) needs { UiS
             }
             a.explorer_column_check_at = a.now + 300u64
         }
+        .ToggleMftFolders => {
+            let next = !a.mft_folders
+            a.mft_folders = next
+            a.session.mft_folders = next
+            a.save_preferences()
+            a.notice = if next { "Folder MFT scan enabled. Scanning a folder now asks once for elevation." }
+                else { "Folder MFT scan disabled. Subfolders use the parallel Walk scan." }
+        }
         .ToggleIndex => {
-            if !a.index_service_busy {
-                let next = !a.index_enabled
-                bloodroot_index.clear_service_result()
-                if index_service_spawn(next) {
-                    a.index_enabled = next
-                    a.index_service_busy = true
-                    a.index_service_until = a.now + 90_000u64
-                    a.index_service_result_ok = false
-                    a.index_service_detail = if next { "Starting… confirm the Windows elevation prompt." }
-                        else { "Stopping and removing the logon task…" }
-                    a.index_error = ""
-                    a.save_preferences()
-                    a.notice = if next { "Enabling Bloodroot Index… confirm the Windows prompt." }
-                        else { "Disabling Bloodroot Index…" }
-                    a.index_status_at = a.now + 250u64
-                } else {
-                    a.notice = "Couldn’t start the Index service helper."
-                }
-            }
+            toggle_index_service(mut a, !a.index_enabled)
         }
     }
     if a.session.collector_version != version {
@@ -348,6 +356,26 @@ pub fn Bloodroot.action(mut a: Bloodroot, sh: ui.Window, msg: UiMsg) needs { UiS
             a.save_undo(prior)
         } else { a.nav.undo = .None }
         a.nav.collector_scroll = std.num.min(a.nav.collector_scroll, a.collector_max())
+    }
+}
+
+priv fn toggle_index_service(mut a: Bloodroot, next: bool) needs { UiServices } {
+    if a.index_service_busy { return }
+    bloodroot_index.clear_service_result()
+    if index_service_spawn(next) {
+        a.index_enabled = next
+        a.index_service_busy = true
+        a.index_service_until = a.now + 90_000u64
+        a.index_service_result_ok = false
+        a.index_service_detail = if next { "Starting… confirm the Windows elevation prompt." }
+            else { "Stopping and removing the logon task…" }
+        a.index_error = ""
+        a.save_preferences()
+        a.notice = if next { "Enabling Bloodroot Index… confirm the Windows prompt." }
+            else { "Disabling Bloodroot Index…" }
+        a.index_status_at = a.now + 250u64
+    } else {
+        a.notice = "Couldn’t start the Index service helper."
     }
 }
 

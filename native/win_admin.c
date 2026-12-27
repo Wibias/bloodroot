@@ -18,6 +18,7 @@ int32_t bloodroot_admin_elevated(void) {
 }
 
 static wchar_t* bloodroot_wide(const uint16_t* text, size_t len);
+int32_t bloodroot_volume_fs(const uint16_t* path, size_t len, uint8_t* out, size_t cap);
 
 // Move one file or folder to the Windows Recycle Bin without spawning a
 // PowerShell process. Returns 0 on success, otherwise a shell error code.
@@ -79,6 +80,18 @@ int32_t bloodroot_admin_runas(const uint16_t* exe, size_t exe_len, const uint16_
     free(wexe);
     free(wparams);
     return result;
+}
+
+int32_t bloodroot_ipc_elevated(void) {
+    return bloodroot_admin_elevated();
+}
+
+int32_t bloodroot_ipc_runas(const uint16_t* exe, size_t exe_len, const uint16_t* params, size_t params_len) {
+    return bloodroot_admin_runas(exe, exe_len, params, params_len);
+}
+
+int32_t bloodroot_ipc_volume_fs(const uint16_t* path, size_t len, uint8_t* out, size_t cap) {
+    return bloodroot_volume_fs(path, len, out, cap);
 }
 
 int32_t bloodroot_drive_type(const uint16_t* path, size_t len) {

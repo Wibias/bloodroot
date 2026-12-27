@@ -172,7 +172,7 @@ priv fn Bloodroot.dash_stats(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32) {
         let connected = a.index_connected
         let i_value = if connected { "Running" } else if a.index_enabled { "Offline" } else { "Off" }
         let i_sub = if !connected {
-                if a.index_enabled { "Index service not running" } else { "Opt-in in Settings" }
+                if a.index_enabled { "Index service not running" } else { "Opt-in · turn on here" }
             }
             else if drives == 0 { "No drives indexed yet" }
             else if drives == 1 { "1 drive · ${format_count(indexed_files)} files indexed" }
@@ -181,9 +181,9 @@ priv fn Bloodroot.dash_stats(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32) {
                 if a.index_elevated { "Elevated · live USN updates" } else { "Standard user · walk snapshots" }
             } else if a.index_enabled { "Waiting for the Index service" }
             else { "Runs in the background when enabled" }
-        let i_action: UiMsg = if connected { .Page(.Index) } else { .Panel(.Settings) }
+        let i_action: UiMsg = if connected { .Page(.Index) } else if a.index_enabled { .Panel(.Settings) } else { .IndexStart }
         let i_action_label = if connected { "Open Index search  →" }
-            else if a.index_enabled { "Index settings  →" } else { "Turn on in Settings  →" }
+            else if a.index_enabled { "Index settings  →" } else { "Turn on Index  →" }
         dash_stat(mut v, "dash-index", cw, 150.0, DashStat { label: "INDEX", value: i_value, sub: i_sub,
             detail: i_detail, ink: if connected { p.safe } else if a.index_enabled { p.warn } else { p.dim },
             action_label: i_action_label, action: i_action, primary: !connected }, p)
