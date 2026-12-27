@@ -8,7 +8,7 @@ namespace bloodroot
 pub enum SideIcon {
     Dashboard, Explore, Findings, Collector, Search, Disks, Disk, Home,
     Desktop, Documents, Downloads, Music, Pictures, Videos, Code, Library,
-    Folder, FolderPlus,
+    Folder, FolderPlus, Sun, Moon, Sidebar,
 }
 
 priv const SIDE_ICON_BOX: f32 = 20.0
@@ -169,6 +169,23 @@ priv fn side_art(mut c: ui.canvas.Ctx, icon: SideIcon, ink: ui.Color) {
             side_line(mut c, 4.2, 8.6, 5.4, 8.6, thin)
             side_line(mut c, 9.4, 6.0, 10.6, 6.0, thin)
             side_line(mut c, 14.6, 8.6, 15.8, 8.6, thin)
+        }
+        .Sun => {
+            c.arc(ui.canvas.Pt.new(10.0, 10.0), 3.1, 0.0, SIDE_TAU, st)
+            for i in 0..8u64 {
+                let angle = i.to_f32() * SIDE_TAU / 8.0
+                side_line(mut c, 10.0 + std.f32.cos(angle) * 5.4, 10.0 + std.f32.sin(angle) * 5.4,
+                    10.0 + std.f32.cos(angle) * 7.3, 10.0 + std.f32.sin(angle) * 7.3, st)
+            }
+        }
+        .Moon => {
+            c.arc(ui.canvas.Pt.new(10.0, 10.0), 6.0, 0.82, 5.463, st)
+            c.quad_bezier(ui.canvas.Pt.new(14.08, 5.57), ui.canvas.Pt.new(11.7, 10.0), ui.canvas.Pt.new(14.08, 14.43), st)
+        }
+        .Sidebar => {
+            side_round_rect(mut c, 2.8, 3.8, 14.4, 12.4, 2.0, st)
+            side_line(mut c, 7.4, 3.8, 7.4, 16.2, st)
+            side_line(mut c, 4.7, 7.0, 5.5, 7.0, thin)
         }
         .Folder => side_folder(mut c, st)
         .FolderPlus => {

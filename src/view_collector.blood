@@ -185,12 +185,10 @@ priv fn Bloodroot.collector_item(a: Bloodroot, mut v: ui.View<UiMsg>, ix: u64, p
                     }
                 }
             }
-        } else if moved_row {
-            box_at(mut v, "done-bg", 0.0, 0.0, width, COLLECTOR_ROW - 1.0, fill(mut v, p.panel, 8.0))
         }
         if trashing && !moved_row { row_motes(mut v, width, a.now, pos) }
         mark(mut v, 52.0, COLLECTOR_ROW - 1.0, width - 52.0, 1.0, p.line, 0.0)
-        if !trashing { hot_area(mut v, "details", 0.0, 3.0, width - 225.0, 60.0, p.base, p.panel, .Panel(.Details(ix))) }
+        if !trashing { hot_area(mut v, "details", 0.0, 3.0, width - 225.0, 60.0, 0u32, p.hover, .Panel(.Details(ix))) }
         glyph(mut v, "glyph", 7.0, 17.0, 32.0, item_symbol_cached(s.view, ix), 23.0, if moved_row && !active { p.muted } else { a.item_ink(ix) })
         caption(mut v, "name", 53.0, 9.0, text_w, 24.0, name, 15.0, true, name_ink, .Left)
         caption(mut v, "path", 53.0, 33.0, text_w, 22.0, path, 12.0, false, path_ink, .Left)
@@ -236,13 +234,14 @@ priv fn Bloodroot.collector_item(a: Bloodroot, mut v: ui.View<UiMsg>, ix: u64, p
 pub fn Bloodroot.empty_page(a: Bloodroot, mut v: ui.View<UiMsg>, title: str, lines: (str, str), icon: str, label: str, action: UiMsg) {
     let p = a.ink()
     let w = a.content_width()
-    let top = std.num.max((a.content_height() - 318.0) * 0.43, 10.0)
+    let _ = icon
+    let top = std.num.max((a.content_height() - 218.0) * 0.44, 18.0)
     v.stack("empty", ui.Box.fill()) { mut v =>
-        storage_stack(mut v, "graphic", (w - 231.0) * 0.5, top, 140.0, icon, p)
-        heading_caption(mut v, "title", 20.0, top + 158.0, w - 40.0, 33.0, title, 21.0, true, p.text, .Center)
-        caption(mut v, "purpose", 20.0, top + 200.0, w - 40.0, 22.0, lines.0, 14.0, false, p.dim, .Center)
-        caption(mut v, "hint", 20.0, top + 223.0, w - 40.0, 22.0, lines.1, 14.0, false, p.dim, .Center)
-        button(mut v, "browse", w * 0.5 - 90.0, top + 266.0, 180.0, 38.0, label, action, p, p.button)
+        mark(mut v, w * 0.5 - 20.0, top, 40.0, 3.0, p.accent, 1.5)
+        heading_caption(mut v, "title", 20.0, top + 18.0, w - 40.0, 36.0, title, 25.0, true, p.text, .Center)
+        prose_text(mut v, "purpose", 20.0, top + 62.0, w - 40.0, 24.0, lines.0, 14.0, false, p.dim, .Center)
+        prose_text(mut v, "hint", 20.0, top + 88.0, w - 40.0, 24.0, lines.1, 14.0, false, p.dim, .Center)
+        button(mut v, "browse", w * 0.5 - 90.0, top + 132.0, 180.0, 38.0, label, action, p, p.button)
     }
 }
 

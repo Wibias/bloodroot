@@ -170,7 +170,7 @@ pub fn Bloodroot.draw_window(a: Bloodroot, mut v: ui.View<UiMsg>) {
     let w = v.width()
     let h = v.height()
     let p = a.ink()
-    v.stack("bloodroot", ui.Box { h: .Fill, style: fill(mut v, p.base, 0.0) }) { mut v =>
+    v.stack("bloodroot", ui.Box { h: .Fill, style: backdrop_style(mut v, p) }) { mut v =>
         if a.nav.panel == .Closed { a.keys(mut v) }
         v.row("workspace", ui.Box.fill()) { mut v =>
             a.sidebar(mut v)
@@ -243,13 +243,15 @@ priv fn Bloodroot.trash_dialog(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, h: f
     let detail = "These items will move to the Windows Recycle Bin. You can restore them there until the bin is emptied. Nothing will be permanently deleted now."
     v.stack("trash-modal", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0x050505, 0.46)) }) }) { mut v =>
         v.stack("trash-sheet", point_box(x, y, dlg_w, dlg_h)) { mut v =>
-            let card = v.style(ui.Style { bg: .Some(ui_rgb(p.panel)), radius: 12.0, border_w: 1.0,
-                border: .Some(ui_rgb(p.line)), shadow_alpha: 0.35, shadow_blur: 26.0, shadow_dy: 8.0, blocks_input: true })
+            let card = v.style(ui.Style {
+                gradient: .Some(ui.Gradient { from: ui_rgb(p.panel_top), to: ui_rgb(p.panel), vertical: true }),
+                border_w: 1.0, border: .Some(ui_rgb(p.line)),
+                shadow_alpha: 0.35, shadow_blur: 26.0, shadow_dy: 8.0, blocks_input: true,
+            })
             v.rect("card", ui.Box { w: .Fixed(dlg_w), h: .Fixed(dlg_h), style: card })
-            box_at(mut v, "tile", 24.0, 24.0, 44.0, 44.0, fill(mut v, p.selected, 11.0))
-            glyph(mut v, "icon", 33.0, 33.0, 26.0, "tray", 20.0, p.accent)
-            caption(mut v, "title", 84.0, 20.0, dlg_w - 108.0, 32.0, "Move to the Recycle Bin?", 20.0, true, p.text, .Left)
-            caption(mut v, "summary", 84.0, 54.0, dlg_w - 108.0, 22.0, "$items · $selected $lead", 13.0, true, p.second, .Left)
+            mark(mut v, 24.0, 22.0, 3.0, 40.0, p.accent, 1.5)
+            caption(mut v, "title", 40.0, 20.0, dlg_w - 64.0, 32.0, "Move to the Recycle Bin?", 20.0, true, p.text, .Left)
+            caption(mut v, "summary", 40.0, 54.0, dlg_w - 64.0, 22.0, "$items · $selected $lead", 13.0, true, p.second, .Left)
             paragraph(mut v, detail, 24.0, 96.0, dlg_w - 48.0, 3, p)
             mark(mut v, 24.0, dlg_h - 78.0, dlg_w - 48.0, 1.0, p.line, 0.0)
             button(mut v, "cancel", 24.0, dlg_h - 62.0, 118.0, 38.0, "Cancel", .DismissTrashPrompt, p, p.base)
@@ -271,8 +273,11 @@ priv fn Bloodroot.close_dialog(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, h: f
     let detail = "The current item finishes before Bloodroot closes. Items already moved stay in the Recycle Bin; remaining items stay in Collector."
     v.stack("close-modal", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0x050505, 0.42)) }) }) { mut v =>
         v.stack("close-sheet", point_box(x, y, dlg_w, dlg_h)) { mut v =>
-            let card = v.style(ui.Style { bg: .Some(ui_rgb(p.panel)), radius: 12.0, border_w: 1.0,
-                border: .Some(ui_rgb(p.line)), shadow_alpha: 0.35, shadow_blur: 26.0, shadow_dy: 8.0, blocks_input: true })
+            let card = v.style(ui.Style {
+                gradient: .Some(ui.Gradient { from: ui_rgb(p.panel_top), to: ui_rgb(p.panel), vertical: true }),
+                border_w: 1.0, border: .Some(ui_rgb(p.line)),
+                shadow_alpha: 0.35, shadow_blur: 26.0, shadow_dy: 8.0, blocks_input: true,
+            })
             v.rect("card", ui.Box { w: .Fixed(dlg_w), h: .Fixed(dlg_h), style: card })
             glyph(mut v, "icon", 24.0, 23.0, 22.0, "exclamationmark.circle", 17.0, p.warn)
             caption(mut v, "title", 56.0, 18.0, dlg_w - 80.0, 32.0, "Moving to the Recycle Bin", 19.0, true, p.text, .Left)
@@ -297,7 +302,7 @@ priv fn Bloodroot.top_bar(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32) {
         mark(mut v, 0.0, TOOLBAR - 1.0, w, 1.0, p.line, 0.0)
         mark(mut v, start + 71.0, y + 8.0, 1.0, 16.0, p.line, 0.0)
         if a.nav.collapsed {
-            icon_button(mut v, "show", 82.0, y, "sidebar.left", .ToggleSidebar, p, p.base, p.dim, .Sidebar)
+            vector_icon_button(mut v, "show", 82.0, y, .Sidebar, .ToggleSidebar, p, p.base, p.dim, .Sidebar)
         }
         icon_button(mut v, "back", start, y, "chevron.left", back, p, p.base, p.second, .Back)
         icon_button(mut v, "forward", start + 31.0, y, "chevron.right", forward, p, p.base, p.second, .Forward)
@@ -314,9 +319,9 @@ priv fn Bloodroot.top_bar(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32) {
                 let label = if pct > 0u64 { "Scanning ${pct}%  →" } else { "Scanning…  →" }
                 button(mut v, "scan-now", w - 322.0, y, 180.0, 32.0, label, .ScanView, p, p.base)
             }
-            icon_button(mut v, "open", w - 126.0, y, "folder.badge.plus", .Open, p, p.base, p.second, .Picker)
+            vector_icon_button(mut v, "open", w - 126.0, y, .FolderPlus, .Open, p, p.base, p.second, .Picker)
         }
         icon_button(mut v, "settings", w - 90.0, y, "gearshape", .Panel(.Settings), p, p.base, p.second, .Settings)
-        icon_button(mut v, "theme", w - 54.0, y, if a.nav.dark { "sun.max" } else { "moon" }, .Theme, p, p.base, p.second, .Theme)
+        vector_icon_button(mut v, "theme", w - 54.0, y, if a.nav.dark { .Sun } else { .Moon }, .Theme, p, p.base, p.second, .Theme)
     }
 }

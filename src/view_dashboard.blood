@@ -12,13 +12,13 @@ priv struct DashStat {
 }
 
 priv fn dash_stat(mut v: ui.View<UiMsg>, key: str, w: f32, h: f32, stat: DashStat, p: Palette) {
-    let style = v.style(ui.Style { bg: .Some(ui_rgb(p.panel)), radius: 12.0, border_w: 1.0, border: .Some(ui_rgb(p.line)) })
-    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(h), style }) { mut v =>
-        caption(mut v, "label", 18.0, 14.0, w - 36.0, 17.0, stat.label, 11.0, true, p.dim, .Left)
-        caption(mut v, "value", 18.0, 31.0, w - 36.0, 36.0, stat.value, 24.0, true, stat.ink, .Left)
-        caption(mut v, "sub", 18.0, 68.0, w - 36.0, 20.0, stat.sub, 13.0, true, p.second, .Left)
-        caption(mut v, "detail", 18.0, 88.0, w - 36.0, 18.0, stat.detail, 11.5, false, p.dim, .Left)
-        button(mut v, "action", 18.0, h - 40.0, w - 36.0, 30.0, stat.action_label, stat.action, p, if stat.primary { p.button } else { p.base })
+    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+        mark(mut v, 0.0, 0.0, w, 1.0, p.line, 0.0)
+        caption(mut v, "label", 0.0, 12.0, w, 17.0, stat.label, 11.0, true, p.dim, .Left)
+        caption(mut v, "value", 0.0, 29.0, w, 36.0, stat.value, 24.0, true, stat.ink, .Left)
+        caption(mut v, "sub", 0.0, 66.0, w, 20.0, stat.sub, 13.0, true, p.second, .Left)
+        caption(mut v, "detail", 0.0, 86.0, w, 18.0, stat.detail, 11.5, false, p.dim, .Left)
+        text_action(mut v, "action", 0.0, h - 34.0, w, 26.0, stat.action_label, stat.action, p, stat.primary, .Left)
     }
 }
 
@@ -26,12 +26,12 @@ priv fn Bloodroot.dash_hero(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, h: f32)
     let p = a.ink()
     let s = a.session
     let ready = a.results()
-    let style = v.style(ui.Style { bg: .Some(ui_rgb(p.panel)), radius: 12.0, border_w: 1.0, border: .Some(ui_rgb(p.line)) })
-    v.stack("dash-hero", ui.Box { w: .Fixed(w), h: .Fixed(h), style }) { mut v =>
+    v.stack("dash-hero", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
         mark(mut v, 0.0, 20.0, 3.0, h - 40.0, p.accent, 1.5)
+        mark(mut v, 0.0, h - 1.0, w, 1.0, p.line, 0.0)
         if ready {
             caption(mut v, "overline", 24.0, 14.0, w - 360.0, 16.0, "CURRENT SCAN", 11.0, true, p.dim, .Left)
-            caption(mut v, "name", 24.0, 30.0, w - 370.0, 32.0, display_name(s.root), 22.0, true, p.text, .Left)
+            heading_caption(mut v, "name", 24.0, 30.0, w - 370.0, 32.0, display_name(s.root), 22.0, true, p.text, .Left)
             let path = fit_path(mut v, a.shorten(s.root), w - 390.0)
             caption(mut v, "path", 24.0, 64.0, w - 380.0, 18.0, path, 12.0, false, p.dim, .Left)
             let meta = "${file_count(a.dash_files)}   ·   ${format_size(a.dash_bytes)}"
@@ -47,7 +47,7 @@ priv fn Bloodroot.dash_hero(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, h: f32)
             button(mut v, "rescan", rescan_x, h - 54.0, 104.0, 36.0, "Rescan", if s.trashing { .Idle } else { .Rescan }, p, p.base)
         } else {
             caption(mut v, "overline", 24.0, 14.0, w - 360.0, 16.0, "START HERE", 11.0, true, p.dim, .Left)
-            caption(mut v, "title", 24.0, 30.0, w - 380.0, 32.0, "Find what takes up space", 22.0, true, p.text, .Left)
+            heading_caption(mut v, "title", 24.0, 30.0, w - 380.0, 32.0, "Find what takes up space", 22.0, true, p.text, .Left)
             caption(mut v, "copy-1", 24.0, 68.0, w - 380.0, 20.0, "Choose a disk or folder and Bloodroot maps every gigabyte as it scans.", 13.0, false, p.dim, .Left)
             caption(mut v, "copy-2", 24.0, 90.0, w - 380.0, 20.0, "Saved scans reopen here in the dashboard. Nothing is deleted automatically.", 13.0, false, p.dim, .Left)
             let open_x = w - 24.0 - 184.0
@@ -61,10 +61,10 @@ priv fn Bloodroot.dash_hero(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, h: f32)
 
 priv fn Bloodroot.dash_folders(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, h: f32) {
     let p = a.ink()
-    let style = v.style(ui.Style { bg: .Some(ui_rgb(p.panel)), radius: 12.0, border_w: 1.0, border: .Some(ui_rgb(p.line)) })
-    v.stack("dash-folders", ui.Box { w: .Fixed(w), h: .Fixed(h), style }) { mut v =>
-        caption(mut v, "title", 18.0, 12.0, w - 200.0, 16.0, "LARGEST FOLDERS", 11.0, true, p.dim, .Left)
-        caption(mut v, "hint", w - 178.0, 12.0, 160.0, 16.0, "share of this scan", 11.0, false, p.muted, .Right)
+    v.stack("dash-folders", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+        mark(mut v, 0.0, 0.0, w, 1.0, p.line, 0.0)
+        caption(mut v, "title", 0.0, 14.0, w - 200.0, 16.0, "LARGEST FOLDERS", 11.0, true, p.dim, .Left)
+        caption(mut v, "hint", w - 178.0, 14.0, 160.0, 16.0, "share of this scan", 11.0, false, p.muted, .Right)
         if a.dash_names.is_empty() {
             caption(mut v, "empty", 18.0, 92.0, w - 36.0, 22.0, "No subfolders in this scan.", 13.0, false, p.dim, .Center)
         } else {
@@ -75,7 +75,7 @@ priv fn Bloodroot.dash_folders(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, h: f
                 let name = a.dash_names[k]
                 let size = a.dash_sizes[k]
                 let y = 36.0 + k.to_f32() * 34.0
-                hot_area(mut v, "row-${k}", 8.0, y, w - 16.0, 32.0, p.panel, p.hover, .Visit(ix))
+                hot_area(mut v, "row-${k}", 0.0, y, w, 32.0, 0u32, p.hover, .Visit(ix))
                 glyph(mut v, "folder-${k}", 16.0, y + 7.0, 18.0, "folder", 13.0, p.accent)
                 caption(mut v, "name-${k}", 40.0, y + 1.0, w - 180.0, 20.0, name, 13.5, true, p.text, .Left)
                 caption(mut v, "size-${k}", w - 132.0, y + 1.0, 112.0, 20.0, format_size(size), 13.0, true, p.second, .Right)
@@ -93,11 +93,10 @@ priv fn Bloodroot.dash_folders(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, h: f
 
 priv fn Bloodroot.dash_storage(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, h: f32) {
     let p = a.ink()
-    let style = v.style(ui.Style { bg: .Some(ui_rgb(p.panel)), radius: 12.0, border_w: 1.0, border: .Some(ui_rgb(p.line)) })
-    v.stack("dash-storage", ui.Box { w: .Fixed(w), h: .Fixed(h), style }) { mut v =>
-        caption(mut v, "title", 18.0, 12.0, w - 150.0, 16.0, "STORAGE", 11.0, true, p.dim, .Left)
-        hot_area(mut v, "all-disks", w - 132.0, 5.0, 116.0, 28.0, p.panel, p.hover, .Disks)
-        caption(mut v, "all-disks-label", w - 128.0, 9.0, 108.0, 20.0, "All disks  →", 11.5, true, p.accent, .Right)
+    v.stack("dash-storage", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+        mark(mut v, 0.0, 0.0, w, 1.0, p.line, 0.0)
+        caption(mut v, "title", 0.0, 14.0, w - 150.0, 16.0, "STORAGE", 11.0, true, p.dim, .Left)
+        text_action(mut v, "all-disks", w - 132.0, 7.0, 132.0, 28.0, "All disks  →", .Disks, p, true, .Right)
         if a.disks.is_empty() {
             paragraph(mut v, "Volume usage appears when Windows reports your drives. Open All disks to load them.", 18.0, 48.0, w - 36.0, 2, p)
             button(mut v, "open-disks", 18.0, h - 48.0, w - 36.0, 32.0, "Open All disks", .Disks, p, p.base)
@@ -108,7 +107,7 @@ priv fn Bloodroot.dash_storage(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, h: f
                 let used = d.total.saturating_sub(d.free)
                 let share = used.to_f32() / std.num.max(1, d.total).to_f32()
                 let y = 42.0 + k.to_f32() * 68.0
-                glyph(mut v, "disk-icon-${k}", 18.0, y + 2.0, 20.0, "internaldrive", 14.0, p.dim)
+                sidebar_icon(mut v, 18.0, y + 2.0, .Disk, p.dim)
                 caption(mut v, "disk-name-${k}", 44.0, y, w - 168.0, 22.0, d.name, 14.0, true, p.text, .Left)
                 let pct = (share * 100.0).round().to_u64()
                 caption(mut v, "disk-pct-${k}", w - 110.0, y, 92.0, 22.0, "${pct}% used", 12.0, false, p.dim, .Right)
@@ -131,10 +130,10 @@ priv fn Bloodroot.dash_storage(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, h: f
 priv fn Bloodroot.dash_stats(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32) {
     let p = a.ink()
     let s = a.session
-    let cw = (w - 32.0) / 3.0
+    let cw = (w - 56.0) / 3.0
     let items = a.summary_for(0)
     let count = items.indices.len()
-    v.row("dash-stats", ui.Box { h: .Fixed(150.0), gap: 16.0 }) { mut v =>
+    v.row("dash-stats", ui.Box { h: .Fixed(150.0), gap: 28.0 }) { mut v =>
         if !a.results() {
             dash_stat(mut v, "dash-findings", cw, 150.0, DashStat { label: "FINDINGS", value: "—", sub: "No scan yet",
                 detail: "Scan a folder to find cleanup items", ink: p.dim, action_label: "Waiting for a scan",
@@ -203,14 +202,14 @@ pub fn Bloodroot.dashboard(a: Bloodroot, mut v: ui.View<UiMsg>) {
             a.heading(mut v, "Dashboard", detail, 0.0)
         }
         v.scroll("dash-scroll", ui.Box.fill()) { mut v =>
-            v.col("dash-body", ui.Box { gap: 16.0, pad: ui.Insets { left: 28.0, right: 28.0, top: 18.0, bottom: 24.0 } }) { mut v =>
+            v.col("dash-body", ui.Box { gap: 24.0, pad: ui.Insets { left: 28.0, right: 28.0, top: 18.0, bottom: 24.0 } }) { mut v =>
                 let inner = w - 56.0
                 a.dash_hero(mut v, inner, 150.0)
                 a.dash_stats(mut v, inner)
                 if ready {
-                    let lw = ((inner - 16.0) * 0.56).round()
-                    let rw = inner - 16.0 - lw
-                    v.row("dash-bottom", ui.Box { h: .Fixed(212.0), gap: 16.0 }) { mut v =>
+                    let lw = ((inner - 44.0) * 0.56).round()
+                    let rw = inner - 44.0 - lw
+                    v.row("dash-bottom", ui.Box { h: .Fixed(212.0), gap: 44.0 }) { mut v =>
                         a.dash_folders(mut v, lw, 212.0)
                         a.dash_storage(mut v, rw, 212.0)
                     }

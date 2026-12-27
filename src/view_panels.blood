@@ -2,7 +2,7 @@ namespace bloodroot
 
 priv fn Bloodroot.panel_title(a: Bloodroot, mut v: ui.View<UiMsg>, title: str, w: f32) {
     let p = a.ink()
-    caption(mut v, "title", 24.0, 16.0, w - 82.0, 33.0, title, 20.0, true, p.text, .Left)
+    heading_caption(mut v, "title", 24.0, 16.0, w - 82.0, 33.0, title, 20.0, true, p.text, .Left)
     icon_button(mut v, "close", w - 47.0, 16.0, "xmark", .Panel(.Closed), p, p.base, p.dim, .Close)
 }
 
@@ -94,7 +94,7 @@ priv fn Bloodroot.path_panel(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, h: f32
                     let ix = chain[chain.len() - 1 - i]
                     let ink = if i == 0 { p.accent } else { p.text }
                     v.stack("crumb-$ix", ui.Box.fixed(w - 28.0, 42.0)) { mut v =>
-                        hot_area(mut v, "open", 0.0, 0.0, w - 28.0, 42.0, if i == 0 { p.selected } else { p.base }, p.hover, .Crumb(ix))
+                        hot_area(mut v, "open", 0.0, 0.0, w - 28.0, 42.0, if i == 0 { p.selected } else { 0u32 }, p.hover, .Crumb(ix))
                         glyph(mut v, "folder", 10.0, 10.0, 22.0, "folder", 15.0, ink)
                         caption(mut v, "path", 40.0, 0.0, w - 84.0, 42.0, a.shorten(s.view_shown_path(ix)), 13.0, i == 0, ink, .Left)
                     }
@@ -133,7 +133,7 @@ priv fn Bloodroot.search_panel(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, h: f
             }
         }
         let y = 139.0 + (i - start).to_f32() * 50.0
-        hot_area(mut v, "select-$i", 16.0, y, w - 32.0, 49.0, if i == q.cursor { p.selected } else { p.base }, p.hover, .Choose(i))
+        hot_area(mut v, "select-$i", 16.0, y, w - 32.0, 49.0, if i == q.cursor { p.selected } else { 0u32 }, p.hover, .Choose(i))
         glyph(mut v, "icon-$i", 28.0, y + 13.0, 22.0, icon, 16.0, p.accent)
         caption(mut v, "name-$i", 61.0, y + 4.0, w - 94.0, 21.0, title, 14.0, true, p.text, .Left)
         let path = fit_path(mut v, detail, w - 94.0)
@@ -147,10 +147,10 @@ priv fn Bloodroot.settings_panel(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, h:
     a.panel_title(mut v, "Settings", w)
     let on = a.explorer_menu
     v.stack("explorer-integration", point_box(24.0, 58.0, room, 100.0)) { mut v =>
-        box_at(mut v, "card", 0.0, 0.0, room, 100.0, fill(mut v, p.panel, 10.0))
+        mark(mut v, 0.0, 99.0, room, 1.0, p.line, 0.0)
         glyph(mut v, "icon", 16.0, 16.0, 26.0, "folder", 19.0, if on { p.accent } else { p.dim })
-        caption(mut v, "name", 54.0, 10.0, room - 164.0, 28.0, "Explorer context menu", 16.0, true, p.text, .Left)
-        button(mut v, "toggle-button", room - 108.0, 10.0, 92.0, 32.0, if on { "Turn off" } else { "Turn on" }, .ToggleExplorer, p, if on { p.base } else { p.button })
+        caption(mut v, "name", 54.0, 10.0, room - 180.0, 28.0, "Explorer context menu", 16.0, true, p.text, .Left)
+        text_action(mut v, "toggle-button", room - 116.0, 8.0, 116.0, 32.0, if on { "Turn off" } else { "Turn on" }, .ToggleExplorer, p, !on, .Right)
         paragraph(mut v, "Adds \"Open in Bloodroot\" to folder, drive and folder-background right-click menus. Per-user only and no administrator rights are required.", 54.0, 38.0, room - 76.0, 3, p)
     }
     let column_on = a.explorer_column
@@ -158,10 +158,10 @@ priv fn Bloodroot.settings_panel(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, h:
         if column_on { "On · opt-in Explorer hook" } else { "Off · Opt-in only" }
     } else { a.explorer_column_status.clone() }
     v.stack("explorer-column", point_box(24.0, 168.0, room, 122.0)) { mut v =>
-        box_at(mut v, "card", 0.0, 0.0, room, 122.0, fill(mut v, p.panel, 10.0))
+        mark(mut v, 0.0, 121.0, room, 1.0, p.line, 0.0)
         glyph(mut v, "icon", 16.0, 16.0, 26.0, "list.bullet", 19.0, if column_on { p.accent } else { p.dim })
-        caption(mut v, "name", 54.0, 10.0, room - 164.0, 28.0, "Explorer folder sizes", 16.0, true, p.text, .Left)
-        button(mut v, "toggle-button", room - 108.0, 10.0, 92.0, 32.0, if column_on { "Turn off" } else { "Turn on" }, .ToggleExplorerColumn, p, if column_on { p.base } else { p.button })
+        caption(mut v, "name", 54.0, 10.0, room - 180.0, 28.0, "Explorer folder sizes", 16.0, true, p.text, .Left)
+        text_action(mut v, "toggle-button", room - 116.0, 8.0, 116.0, 32.0, if column_on { "Turn off" } else { "Turn on" }, .ToggleExplorerColumn, p, !column_on, .Right)
         paragraph(mut v, "Shows recursive folder sizes in Explorer's Size column via a per-user hook. The first enable may take a few seconds while Microsoft symbols download; later toggles are fast.", 54.0, 38.0, room - 76.0, 3, p)
         caption(mut v, "status", 54.0, 94.0, room - 76.0, 20.0, column_status, 11.5, false, if column_on { p.accent } else { p.muted }, .Left)
     }
@@ -178,10 +178,10 @@ priv fn Bloodroot.settings_panel(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, h:
     } else if a.index_connected { "Off · an Index service is already running" }
     else { "Off · no background service or logon task" }
     v.stack("index-service", point_box(24.0, 300.0, room, 122.0)) { mut v =>
-        box_at(mut v, "card", 0.0, 0.0, room, 122.0, fill(mut v, p.panel, 10.0))
+        mark(mut v, 0.0, 121.0, room, 1.0, p.line, 0.0)
         glyph(mut v, "icon", 16.0, 16.0, 26.0, "magnifyingglass", 19.0, if index_on { p.accent } else { p.dim })
-        caption(mut v, "name", 54.0, 10.0, room - 164.0, 28.0, "Bloodroot Index", 16.0, true, p.text, .Left)
-        button(mut v, "toggle-button", room - 108.0, 10.0, 92.0, 32.0, index_label, if index_busy { .Idle } else { .ToggleIndex }, p, if index_on { p.base } else { p.button })
+        caption(mut v, "name", 54.0, 10.0, room - 180.0, 28.0, "Bloodroot Index", 16.0, true, p.text, .Left)
+        text_action(mut v, "toggle-button", room - 116.0, 8.0, 116.0, 32.0, index_label, if index_busy { .Idle } else { .ToggleIndex }, p, !index_on, .Right)
         paragraph(mut v, "Indexes local drives for instant search and live USN updates. On registers the highest-privilege logon task (one Windows prompt) and starts it; Off stops and removes it.", 54.0, 38.0, room - 76.0, 3, p)
         caption(mut v, "status", 54.0, 94.0, room - 76.0, 20.0, index_status, 11.5, false,
             if index_on || index_busy { p.accent } else if a.index_connected { p.warn } else { p.muted }, .Left)
@@ -190,10 +190,10 @@ priv fn Bloodroot.settings_panel(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, h:
     let folder_status = if folder_mft { "On · NTFS folders scan through the MFT (UAC prompt once if needed)" }
         else { "Off · subfolders use the parallel Walk scan" }
     v.stack("folder-mft", point_box(24.0, 432.0, room, 122.0)) { mut v =>
-        box_at(mut v, "card", 0.0, 0.0, room, 122.0, fill(mut v, p.panel, 10.0))
+        mark(mut v, 0.0, 121.0, room, 1.0, p.line, 0.0)
         glyph(mut v, "icon", 16.0, 16.0, 26.0, "folder", 19.0, if folder_mft { p.accent } else { p.dim })
-        caption(mut v, "name", 54.0, 10.0, room - 164.0, 28.0, "Folder MFT scan", 16.0, true, p.text, .Left)
-        button(mut v, "toggle-button", room - 108.0, 10.0, 92.0, 32.0, if folder_mft { "Turn off" } else { "Turn on" }, .ToggleMftFolders, p, if folder_mft { p.base } else { p.button })
+        caption(mut v, "name", 54.0, 10.0, room - 180.0, 28.0, "Folder MFT scan", 16.0, true, p.text, .Left)
+        text_action(mut v, "toggle-button", room - 116.0, 8.0, 116.0, 32.0, if folder_mft { "Turn off" } else { "Turn on" }, .ToggleMftFolders, p, !folder_mft, .Right)
         paragraph(mut v, "Scans any local NTFS folder through the MFT instead of walking it. Reads the whole drive MFT, so it suits huge folders; small folders are faster with Walk.", 54.0, 38.0, room - 76.0, 3, p)
         caption(mut v, "status", 54.0, 96.0, room - 76.0, 20.0, folder_status, 11.5, false, if folder_mft { p.accent } else { p.muted }, .Left)
     }
@@ -231,8 +231,10 @@ pub fn Bloodroot.panel(a: Bloodroot, mut v: ui.View<UiMsg>) {
     v.on_click(.Panel(.Closed))
     v.decorative()
     v.stack("panel-at", point_box(x, y, w, h)) { mut v =>
-        let style = v.style(ui.Style { bg: .Some(ui_rgb(p.base)), radius: 10.0, border_w: 1.0,
-            border: .Some(ui_rgb(p.line)), shadow_alpha: 0.18, shadow_blur: 22.0, blocks_input: true })
+        let style = v.style(ui.Style {
+            gradient: .Some(ui.Gradient { from: ui_rgb(p.panel_top), to: ui_rgb(p.base), vertical: true }),
+            border_w: 1.0, border: .Some(ui_rgb(p.line)), shadow_alpha: 0.26, shadow_blur: 26.0, blocks_input: true,
+        })
         v.stack("sheet", ui.Box { w: .Fixed(w), h: .Fixed(h), style }) { mut v =>
             v.describe_dialog()
             v.key(.Escape, ui.Mods {}, .Panel(.Closed))
@@ -267,7 +269,7 @@ pub fn Bloodroot.panel(a: Bloodroot, mut v: ui.View<UiMsg>) {
                         let current = by == a.by
                         let name = match by { .Folder => "Folder", .Kind => "File kind", .Safety => "Safety" }
                         let top = 57.0 + i.to_f32() * 39.0
-                        hot_area(mut v, "choose-$i", 12.0, top, w - 24.0, 37.0, if current { p.selected } else { p.base }, p.hover, .Colour(by))
+                        hot_area(mut v, "choose-$i", 12.0, top, w - 24.0, 37.0, if current { p.selected } else { 0u32 }, p.hover, .Colour(by))
                         caption(mut v, "name-$i", 26.0, top, w - 68.0, 37.0, name, 14.0, current, if current { p.accent } else { p.text }, .Left)
                         if current { glyph(mut v, "check", w - 46.0, top + 9.0, 19.0, "checkmark", 13.0, p.accent) }
                     }
