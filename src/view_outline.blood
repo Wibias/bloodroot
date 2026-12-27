@@ -58,7 +58,10 @@ priv fn Bloodroot.table_header(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, cols
             hot_area(mut v, "by-count", cols.share_x - 74.0, 5.0, 70.0, 31.0, p.base, p.panel, .Sort(if order == .Files { .Fewest } else { .Files }))
             caption(mut v, "files", cols.share_x - 74.0, 0.0, 62.0, TABLE_HEAD, if order == .Files { "Files ↓" } else if order == .Fewest { "Files ↑" } else { "Files" }, 12.5, true, p.dim, .Right)
         }
-        if cols.share { caption(mut v, "share", cols.share_x, 0.0, 62.0, TABLE_HEAD, "Share", 12.5, true, p.dim, .Left) }
+        if cols.share {
+            hot_area(mut v, "by-alloc", cols.share_x - 8.0, 5.0, 78.0, 31.0, p.base, p.panel, .ToggleAllocated)
+            caption(mut v, "share", cols.share_x, 0.0, 62.0, TABLE_HEAD, if a.show_allocated { "Allocated" } else { "Share" }, 12.5, true, p.dim, .Left)
+        }
         hot_area(mut v, "by-size", cols.size_x, 5.0, 93.0, 31.0, p.base, p.panel, .Sort(if order == .Size { .Smallest } else { .Size }))
         caption(mut v, "size", cols.size_x, 0.0, 74.0, TABLE_HEAD, "Size", 12.5, true, p.dim, .Right)
         if sizes { glyph(mut v, "size-sort", w - 34.0, 14.0, 14.0, if order == .Size { "chevron.down" } else { "chevron.up" }, 9.0, p.dim) }
@@ -100,9 +103,14 @@ priv fn Bloodroot.file_row(a: Bloodroot, mut v: ui.View<UiMsg>, row: TreeRow, w:
     v.stack("item-$ix", ui.Box { h: .Fixed(ROW_H), style: fill(mut v, bg, 7.0) }) { mut v =>
         if depth > 0 { mark(mut v, dx - 7.0, 0.0, 1.0, ROW_H, if chosen { p.muted } else { p.line }, 0.0) }
         if columns.share {
-            let share = unit_interval(size.to_f32() / std.num.max(1, s.view.size(s.focus)).to_f32())
-            mark(mut v, columns.share_x - 12.0, 17.0, 61.0, 4.0, if chosen { p.track } else { p.control }, 2.0)
-            if size > 0 { mark(mut v, columns.share_x - 12.0, 17.0, std.num.max(2.0, 61.0 * share), 4.0, shade, 2.0) }
+            if a.show_allocated {
+                let alloc = s.view.alloc_bytes(ix)
+                caption(mut v, "alloc", columns.share_x - 12.0, 0.0, 72.0, ROW_H, if alloc == 0u64 { "–" } else { format_size(alloc) }, 12.5, chosen, if chosen { ink } else { p.dim }, .Right)
+            } else {
+                let share = unit_interval(size.to_f32() / std.num.max(1, s.view.size(s.focus)).to_f32())
+                mark(mut v, columns.share_x - 12.0, 17.0, 61.0, 4.0, if chosen { p.track } else { p.control }, 2.0)
+                if size > 0 { mark(mut v, columns.share_x - 12.0, 17.0, std.num.max(2.0, 61.0 * share), 4.0, shade, 2.0) }
+            }
         }
         glyph(mut v, "icon", dx + 18.0, 9.0, 20.0, item_symbol_cached(s.view, ix), 14.0, shade)
         caption(mut v, "name", dx + 43.0, 0.0, columns.name_end - 56.0 - dx - pad, ROW_H, name.clone(), 14.0, chosen, ink, .Left)

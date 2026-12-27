@@ -40,6 +40,7 @@ pub fn Bloodroot.load_preferences(mut a: Bloodroot) needs { Platform, std.sys.En
             "explorer-menu" => a.explorer_menu = true
             "explorer-column" => a.explorer_column = true
             "mft-folders" => { a.mft_folders = true; a.session.mft_folders = true }
+            "allocated" => a.show_allocated = true
             "index-enabled" => a.index_enabled = true
             _ => {}
         }
@@ -55,6 +56,7 @@ pub fn Bloodroot.save_preferences(a: Bloodroot) needs { Platform, std.sys.Env } 
     if a.explorer_menu { prefs.push("\nexplorer-menu") }
     if a.explorer_column { prefs.push("\nexplorer-column") }
     if a.mft_folders { prefs.push("\nmft-folders") }
+    if a.show_allocated { prefs.push("\nallocated") }
     if a.index_enabled { prefs.push("\nindex-enabled") }
     std.sys.Fs.make_dir_all(dir) ?? return
     std.sys.write_text(join_rel(dir, "appearance"), prefs) ?? return

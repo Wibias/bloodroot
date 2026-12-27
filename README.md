@@ -68,7 +68,7 @@ The top bar holds history back/forward, breadcrumbs, **Scan details**, **Rescan*
 
 **Orbit** is the main Explore layout: the proportional map sits beside the expandable folder tree and the selection bar. The heading offers **Orbit** and **Outline**, and **Color by** switches between folder hierarchy, file kind and cleanup safety. All three projections share the same 12-ink folder palette, including while a scan is still running: sibling folders rotate hues and deeper levels lighten slightly instead of collapsing into one flat wash.
 
-**Outline** replaces the map with a dense table showing Name, Share and Size, plus a **Modified** date column when the window has room. Sorting, row expansion and the folder inspector remain available.
+**Outline** replaces the map with a dense table showing Name, Share and Size, plus a **Modified** date column when the window has room. Click the **Share / Allocated** column header to switch that column between share bars and cluster-rounded allocated bytes. Sorting, row expansion and the folder inspector remain available.
 
 | Projection | Shortcut | Strength |
 | --- | --- | --- |
@@ -354,7 +354,7 @@ python scripts/postbuild.py dist/bloodroot.exe
 
 ### Windows details and current limits
 
-- **Logical sizes.** Sizes are logical file sizes, not NTFS cluster allocation or deduplicated clone accounting. Deletion estimates are approximate. Hard-linked files share one copy of their bytes and are counted once by file id.
+- **Logical and allocated sizes.** Sizes are logical file sizes, not NTFS cluster allocation or deduplicated clone accounting. The optional **Allocated** Outline column shows a cluster-rounded allocation estimate (hard links once); it is not NTFS compression, sparse or clone aware. Deletion estimates are approximate. Hard-linked files share one copy of their bytes and are counted once by file id.
 - **Saved scans.** A finished scan is written to a compact disk-backed snapshot at `%LOCALAPPDATA%\Bloodroot\last-scan.bin` and memory-mapped on reopen. Older v1/v2 snapshots convert once on load. Moves to the Recycle Bin use private copy-on-write mappings and never rewrite the saved snapshot.
 - **Renderer memory.** Bloodroot defaults to the WARP CPU rasterizer to keep memory low: about 30 MB active private working set for an empty window, about 42 MB with an 8.6M-node C: snapshot. `BLOODROOT_USE_GPU=1` (or `BLOOD_UI_FORCE_WARP=0`) selects hardware D3D12: animations move off the CPU but about 75–80 MB of GPU driver state stays alive.
 - **No console windows.** Bloodroot is a GUI-subsystem executable and runs its helpers hidden: the PowerShell-backed folder picker and Recycle Bin actions, Index task setup (`schtasks`) and Index maintenance children never open a visible console or PowerShell window.

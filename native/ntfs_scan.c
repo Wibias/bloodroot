@@ -23,6 +23,8 @@ extern int64_t bloodroot_ntfs_mft_next_filtered(uint64_t handle, uint8_t* out, s
 extern uint64_t bloodroot_tree_writer_node(uint64_t handle, const uint8_t* name, size_t name_len,
     uint32_t kind, uint32_t parent, uint64_t size, uint64_t items, uint64_t modified);
 extern int32_t bloodroot_tree_writer_set_size_items(uint64_t handle, uint32_t ix, uint64_t size, uint64_t items);
+extern int32_t bloodroot_tree_writer_set_allocated(uint64_t handle, uint32_t ix, uint64_t allocated);
+extern int32_t bloodroot_ntfs_info(uint64_t handle, BloodrootNtfsInfo* out);
 extern int32_t bloodroot_tree_writer_finish_dir(uint64_t handle, uint32_t ix, uint64_t size, uint64_t items,
     const uint64_t* kids, size_t count);
 
@@ -61,14 +63,24 @@ typedef struct {
     uint32_t* dir_parent;
     uint64_t* dir_size;
     uint64_t* dir_items;
+    uint64_t* dir_alloc;
     uint64_t* node_sizes;
     size_t node_cap;
     uint32_t dir_nodes;
     uint64_t files;
     uint64_t bytes;
+    uint64_t cluster;
 } MftScan;
 
 static uint64_t* g_edge_sort_sizes = NULL;
+
+static uint64_t mft_alloc_bytes(uint64_t size, uint64_t cluster) {
+    if (size == 0u) return 0u;
+    if (cluster < 512u) cluster = 4096u;
+    uint64_t rounded = (size + cluster - 1u) / cluster;
+    if (rounded > UINT64_MAX / cluster) return size;
+    return rounded * cluster;
+}
 
 static int ensure_node_cap(MftScan* s, size_t need) {
     if (need <= s->node_cap) return 1;
@@ -367,9 +379,12 @@ static int emit_files(MftScan* s, uint64_t volume, size_t* created_dirs) {
                         }
                         uint32_t ix = (uint32_t)ix64;
                         s->node_sizes[ix] = size;
+                        uint64_t alloc = e[5] == 0u ? mft_alloc_bytes(size, s->cluster) : 0u;
+                        if (bloodroot_tree_writer_set_allocated(s->writer, ix, alloc) != 0) { ok = 0; break; }
                         s->files += 1u;
                         s->bytes += size;
                         s->dir_size[parent_ix] += size;
+                        s->dir_alloc[parent_ix] += alloc;
                         s->dir_items[parent_ix] += 1u;
                         if (!add_edge(s, parent_ix, ix)) { ok = 0; break; }
                     }
@@ -438,9 +453,14 @@ int32_t bloodroot_ntfs_scan_tree(uint64_t writer, const uint16_t* root, size_t r
     s.dir_parent = (uint32_t*)malloc(slots * sizeof(uint32_t));
     s.dir_size = (uint64_t*)calloc(slots, sizeof(uint64_t));
     s.dir_items = (uint64_t*)calloc(slots, sizeof(uint64_t));
-    if (!s.head || !s.tail || !s.dir_parent || !s.dir_size || !s.dir_items || !ensure_node_cap(&s, slots)) {
+    s.dir_alloc = (uint64_t*)calloc(slots, sizeof(uint64_t));
+    if (!s.head || !s.tail || !s.dir_parent || !s.dir_size || !s.dir_items || !s.dir_alloc || !ensure_node_cap(&s, slots)) {
         goto cleanup;
     }
+    BloodrootNtfsInfo vinfo;
+    memset(&vinfo, 0, sizeof(vinfo));
+    s.cluster = (bloodroot_ntfs_info(volume, &vinfo) == 0 && vinfo.bytes_per_cluster >= 512u)
+        ? vinfo.bytes_per_cluster : 4096u;
     if (!dir_map_build(&s)) goto cleanup;
     for (size_t i = 0u; i < slots; i++) {
         s.head[i] = UINT32_MAX;
@@ -466,11 +486,13 @@ int32_t bloodroot_ntfs_scan_tree(uint64_t writer, const uint16_t* root, size_t r
         if (parent < s.dir_nodes) {
             s.dir_size[parent] += s.dir_size[i];
             s.dir_items[parent] += s.dir_items[i];
+            s.dir_alloc[parent] += s.dir_alloc[i];
         }
     }
     for (uint32_t i = 0u; i < s.dir_nodes; i++) s.node_sizes[i] = s.dir_size[i];
     for (uint32_t i = 0u; i < s.dir_nodes; i++) {
         if (bloodroot_tree_writer_set_size_items(s.writer, i, s.dir_size[i], s.dir_items[i]) != 0) goto cleanup;
+        if (bloodroot_tree_writer_set_allocated(s.writer, i, s.dir_alloc[i]) != 0) goto cleanup;
     }
     g_edge_sort_sizes = s.node_sizes;
     uint64_t* kids = NULL;
@@ -494,7 +516,7 @@ int32_t bloodroot_ntfs_scan_tree(uint64_t writer, const uint16_t* root, size_t r
     uint64_t stats[4] = { s.files, (uint64_t)(s.dir_nodes > 0u ? s.dir_nodes - 1u : 0u), s.dir_size[0], 0u };
     memcpy(out, stats, sizeof(stats));
     free(s.edges);
-    free(s.head); free(s.tail); free(s.dir_map); free(s.dir_parent); free(s.dir_size); free(s.dir_items); free(s.node_sizes);
+    free(s.head); free(s.tail); free(s.dir_map); free(s.dir_parent); free(s.dir_size); free(s.dir_items); free(s.dir_alloc); free(s.node_sizes);
     free(dirs);
     free(names.bytes);
     g_edge_sort_sizes = NULL;
@@ -504,7 +526,7 @@ cleanup:
     if (volume) bloodroot_ntfs_close(volume);
     g_edge_sort_sizes = NULL;
     free(s.edges); free(s.head); free(s.tail); free(s.dir_map); free(s.dir_parent);
-    free(s.dir_size); free(s.dir_items); free(s.node_sizes);
+    free(s.dir_size); free(s.dir_items); free(s.dir_alloc); free(s.node_sizes);
     free(dirs);
     free(names.bytes);
     return touched ? -2 : -1;

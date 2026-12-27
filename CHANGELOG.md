@@ -10,6 +10,7 @@
 - **Folder MFT scan setting.** Settings now has a per-user **Folder MFT scan** switch. When enabled, local NTFS subfolders also scan through the direct MFT reader (using the hidden elevated helper with one UAC prompt when needed); when off, subfolders keep the fast parallel Walk path. Drive roots always use MFT.
 - **Everything-style query filters.** Added `parent:`/`infolder:`, `depth:`, `empty:`, `startwith:`/`sw:`, `endwith:`/`ew:`, `wfn:`/`wholefilename:` and the `dm:` alias for `modified:`.
 - **Larger result list and Copy paths.** Index search now returns up to 2000 hits instead of 500 and adds a **Copy paths** action for the current hit list.
+- **Allocated-size Outline view.** Outline's Share column header now toggles to an **Allocated** column showing cluster-rounded allocated bytes (files, folders and totals). New snapshots record allocated bytes without changing the snapshot version; older snapshots show “–” until rescanned. The value is an estimate and does not model NTFS compression, sparse files or clones.
 
 ### Changed
 

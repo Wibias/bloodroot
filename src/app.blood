@@ -19,7 +19,7 @@ pub enum UiMsg {
     Query(str), Choose(u64), SearchStep(bool), Shortcut(u64)
     , IndexQuery(str), IndexReveal(u64), IndexCopy(u64), IndexStart, IndexRebuild,
     CancelScan, ScanView, Visit(u64), DismissClosePrompt, ConfirmCloseAfterCurrent, ConfirmTrash, DismissTrashPrompt, ToggleExplorer,
-    IndexSaveFilter, IndexApplyFilter(u64), IndexRemoveFilter(u64), IndexCopyAll, ToggleExplorerColumn, ToggleMftFolders, ToggleIndex,
+    IndexSaveFilter, IndexApplyFilter(u64), IndexRemoveFilter(u64), IndexCopyAll, ToggleExplorerColumn, ToggleMftFolders, ToggleAllocated, ToggleIndex,
     IndexSort(u8), IndexScroll(f32), IndexExcludePick, IndexRemoveExclude(u64)
 }
 
@@ -72,6 +72,7 @@ pub struct Bloodroot {
     explorer_menu: bool = false
     explorer_column: bool = false
     mft_folders: bool = false
+    show_allocated: bool = false
     explorer_column_status: str = ""
     explorer_column_check_at: u64 = 0
     index_saved: Vec<str> = []
