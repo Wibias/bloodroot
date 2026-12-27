@@ -1,0 +1,93 @@
+namespace bloodroot_index
+
+// Extra folder roots for the Index service (non-NTFS volumes and network
+// shares). Stored in machine ProgramData so a SYSTEM service and an elevated
+// administrator see the same configuration.
+
+pub fn index_folders_path() -> str needs { std.sys.Env } {
+    let base = std.sys.Env.var("ProgramData") ?? "C:/ProgramData"
+    join_rel(normalize_path(base), "Bloodroot/index-folders")
+}
+
+pub fn is_drive_root(root: str) -> bool {
+    let t = root.trim().replace("\\", "/")
+    if t.len < 2u64 || t.len > 3u64 || t.byte(1u64) != ':' { return false }
+    let c = t.byte(0u64)
+    ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'))
+}
+
+pub fn load_index_folders() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let out: Vec<str> = []
+    let text = std.sys.Fs.read_text(index_folders_path()) ?? return out
+    for line in text.split("\n") {
+        let item = normalize_path(line.trim())
+        if !item.is_empty() && !is_drive_root(item) && !out.contains(item) { out.push(item) }
+    }
+    out
+}
+
+priv fn save_index_folders(folders: Vec<str>) -> bool needs { std.sys.Env, std.sys.Fs } {
+    let path = index_folders_path()
+    let dir = std.path.parent(path) ?? return false
+    std.sys.Fs.make_dir_all(dir) ?? return false
+    let text = ""
+    for f in folders {
+        if !text.is_empty() { text.push("\n") }
+        text.push(f)
+    }
+    if !text.is_empty() { text.push("\n") }
+    std.sys.write_text(path, text) ?? return false
+    true
+}
+
+pub fn cmd_folder(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, WinAdminSys, WinIpcSys } {
+    let action = args.get_cloned(0u64) ?? "list"
+    if action == "list" {
+        let out = ""
+        for f in load_index_folders() { out.push("${f}\n") }
+        if out.is_empty() { out = "(no folder indexes configured)\n" }
+        let _ = std.sys.Stdio.write_out_or_broken_pipe(out) ?? false
+        return 0u8
+    }
+    if action != "add" && action != "remove" {
+        std.sys.Stdio.eprintln("bloodroot index: folder needs add, remove or list")
+        return 2u8
+    }
+    let raw = args.get_cloned(1u64) ?? ""
+    if raw.is_empty() {
+        std.sys.Stdio.eprintln("bloodroot index: folder ${action} needs a path")
+        return 2u8
+    }
+    let elevated = false
+    for a in args { if a == "--elevated" { elevated = true } }
+    if !elevated && !ipc_is_elevated() {
+        let exe = current_exe()
+        if exe.is_empty() { std.sys.Stdio.eprintln("bloodroot index: couldn't resolve this executable"); return 1u8 }
+        let params = "index folder ${action} \"${raw}\" --elevated"
+        let rc = ipc_runas(exe, params)
+        if rc == 0 { return 0u8 }
+        if rc == -1223 { std.sys.Stdio.eprintln("bloodroot index: elevation was cancelled"); return 1u8 }
+        std.sys.Stdio.eprintln("bloodroot index: folder ${action} failed (${rc})")
+        return 1u8
+    }
+    let path = normalize_path(raw)
+    if path.len > 3u64 && path.ends_with("/") { path = path[0..path.len - 1u64].clone() }
+    if action == "add" {
+        let stat = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => { std.sys.Stdio.eprintln("bloodroot index: folder not found: ${path}"); return 1u8 } }
+        if stat.kind != .Dir { std.sys.Stdio.eprintln("bloodroot index: not a folder: ${path}"); return 1u8 }
+    }
+    let folders = load_index_folders()
+    let next: Vec<str> = []
+    let exists = false
+    for f in folders {
+        if f == path { exists = true; if action == "add" { next.push(f.clone()) } }
+        else { next.push(f.clone()) }
+    }
+    if action == "add" && !exists { next.push(path.clone()) }
+    if !save_index_folders(next) {
+        std.sys.Stdio.eprintln("bloodroot index: couldn't save folder configuration")
+        return 1u8
+    }
+    std.sys.Stdio.eprintln("bloodroot index: folder ${action} saved (${path}); restart the Index service to apply")
+    0u8
+}

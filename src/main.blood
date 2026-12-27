@@ -52,6 +52,10 @@ pub fn main() -> u8 {
         attach_parent_console()
         let home = normalize_path(std.sys.Env.var("USERPROFILE") ?? std.sys.Env.var("HOME") ?? "")
         let args = std.os.args()
+        if (args.get_cloned(0) ?? "") == "--service-host" {
+            let rc = bloodroot_index.WinIpcSys.service_host()
+            return if rc == 0i32 { 0u8 } else { 1u8 }
+        }
         provide { UserHome(move home) } {
             provide { RealTime } { dispatch(args) }
         }

@@ -17,17 +17,32 @@ pub fn index_dir() -> Option<str> needs { std.sys.Env } {
     .Some(join_rel(join_rel(normalize_path(base), "Bloodroot"), "index"))
 }
 
+@overflow(wrap)
+@overflow(wrap)
 pub fn index_file_name(root: str) -> str {
-    let letter = ""
-    for i in 0..root.len() {
-        let c = root.byte(i)
-        if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
-            letter.push(root[i..i + 1u64])
+    let t = root.trim().replace("\\", "/")
+    if t.len >= 2u64 && t.len <= 3u64 && t.byte(1u64) == ':' {
+        let c = t.byte(0u64)
+        if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') {
+            let letter = t[0..1u64].clone()
+            return "${std.text.lower(letter)}.bri"
         }
-        if c == ':' || c == '/' { break }
     }
-    if letter.is_empty() { letter = "root" }
-    "${std.text.lower(letter)}.bri"
+    let low = std.text.lower(t)
+    let h: u64 = 1469598103934665603u64
+    for i in 0..low.len {
+        h ^= low.byte(i).to_u64()
+        h *= 1099511628211u64
+    }
+    let hex = ""
+    let digits = "0123456789abcdef"
+    let shift: i32 = 60i32
+    while shift >= 0i32 {
+        let nibble = (h >> shift.to_u64()) & 15u64
+        hex.push(digits[nibble..nibble + 1u64].clone())
+        shift -= 4i32
+    }
+    "folder-${hex}.bri"
 }
 
 pub fn index_path(root: str) -> Option<str> needs { std.sys.Env } {

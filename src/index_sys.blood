@@ -112,6 +112,12 @@ pub shareable extern service WinIpcSys {
     fn elevated() -> i32 = "bloodroot_ipc_elevated";
     fn runas(exe: [u16], params: [u16]) -> i32 = "bloodroot_ipc_runas";
     fn volume_fs(path: [u16], mut out: [u8]) -> i32 = "bloodroot_ipc_volume_fs";
+    fn service_host() -> i32 = "bloodroot_service_host";
+    fn service_install() -> i32 = "bloodroot_service_install";
+    fn service_uninstall() -> i32 = "bloodroot_service_uninstall";
+    fn service_start() -> i32 = "bloodroot_service_start";
+    fn service_stop() -> i32 = "bloodroot_service_stop";
+    fn service_state() -> i32 = "bloodroot_service_state";
 }
 
 pub shareable extern service WinAdminSys {
