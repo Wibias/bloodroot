@@ -18,9 +18,15 @@ pub fn index_dir() -> Option<str> needs { std.sys.Env } {
 }
 
 @overflow(wrap)
-@overflow(wrap)
 pub fn index_file_name(root: str) -> str {
     let t = root.trim().replace("\\", "/")
+    if t.len == 1u64 {
+        let c0 = t.byte(0u64)
+        if (c0 >= 'A' && c0 <= 'Z') || (c0 >= 'a' && c0 <= 'z') {
+            let letter0 = t[0..1u64].clone()
+            return "${std.text.lower(letter0)}.bri"
+        }
+    }
     if t.len >= 2u64 && t.len <= 3u64 && t.byte(1u64) == ':' {
         let c = t.byte(0u64)
         if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') {
