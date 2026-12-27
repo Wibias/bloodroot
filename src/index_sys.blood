@@ -109,6 +109,11 @@ pub shareable extern service WinIpcSys {
     fn run_hidden_out(exe: [u16], params: [u16], mut out: [u8]) -> i32 = "bloodroot_ipc_run_hidden_out";
     fn recycle(path: [u16]) -> i32 = "bloodroot_recycle_path";
     fn exe_path(mut out: [u8]) -> i32 = "bloodroot_ipc_exe_path";
+    fn http_listen(port: u32) -> i64 = "bloodroot_http_listen";
+    fn http_accept(server: i64, timeout_ms: i32) -> i64 = "bloodroot_http_accept";
+    fn http_recv(handle: i64, mut out: [u8]) -> i64 = "bloodroot_http_recv";
+    fn http_send(handle: i64, data: [u8]) -> i64 = "bloodroot_http_send";
+    fn http_close(handle: i64) = "bloodroot_http_close";
     fn elevated() -> i32 = "bloodroot_ipc_elevated";
     fn runas(exe: [u16], params: [u16]) -> i32 = "bloodroot_ipc_runas";
     fn volume_fs(path: [u16], mut out: [u8]) -> i32 = "bloodroot_ipc_volume_fs";
