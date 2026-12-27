@@ -65,28 +65,27 @@ pub fn Bloodroot.scanning(a: Bloodroot, mut v: ui.View<UiMsg>) {
         button(mut v, "cancel", w - 114.0, 29.0, 85.0, 36.0, "Cancel", .CancelScan, p, p.base)
     }
     if s.tree.is_empty() {
-        mft_scan_stage(mut v, w, a.explore_height(), a.now, s.fraction, s.stage, p)
+        // The stage already shows the phase, percentage and path context, so
+        // it owns the full height without a duplicate footer meter below it.
+        mft_scan_stage(mut v, w, a.content_height(), a.now, s.fraction, s.stage, p)
     } else {
         a.chart_view(mut v)
-    }
-    v.stack("progress", ui.Box { h: .Fixed(FOOTER), style: fill(mut v, p.panel, 0.0) }) { mut v =>
-        mark(mut v, 0.0, 0.0, w, 1.0, p.line, 0.0)
-        if s.expected_items.is_some() || s.expected.is_some() || s.tree.is_empty() { meter(mut v, 28.0, 17.0, w - 56.0, s.fraction, p) }
-        let status = if s.tree.is_empty() && !s.stage.is_empty() {
-                let base = s.stage.clone()
-                if s.fraction > 0.001 { "${base}   ·   ${(s.fraction * 100.0).round().to_u64()}%" } else { base }
-            } else if s.expected_items.is_some() { "${(s.fraction * 100.0).round().to_u64()}% scanned" } else { "Reading folders…" }
-        if !s.eta_text.is_empty() { status.push("   ·   ${s.eta_text}") }
-        let preview = !s.findings.is_empty()
-        let reserve: f32 = if preview { std.num.min(320.0, w * 0.48) } else { 0.0 }
-        caption(mut v, "status", 28.0, 27.0, w - 56.0 - reserve, 22.0, status, 13.0, true, p.text, .Left)
-        if preview {
-            let first = s.findings[0]
-            let early = "Found ${first.title}   ·   ${format_size(first.allocated)}"
-            caption(mut v, "finding", w - reserve - 28.0, 27.0, reserve, 22.0, early, 13.0, true, p.accent, .Right)
+        v.stack("progress", ui.Box { h: .Fixed(FOOTER), style: fill(mut v, p.panel, 0.0) }) { mut v =>
+            mark(mut v, 0.0, 0.0, w, 1.0, p.line, 0.0)
+            if s.expected_items.is_some() || s.expected.is_some() { meter(mut v, 28.0, 17.0, w - 56.0, s.fraction, p) }
+            let status = if s.expected_items.is_some() { "${(s.fraction * 100.0).round().to_u64()}% scanned" } else { "Reading folders…" }
+            if !s.eta_text.is_empty() { status.push("   ·   ${s.eta_text}") }
+            let preview = !s.findings.is_empty()
+            let reserve: f32 = if preview { std.num.min(320.0, w * 0.48) } else { 0.0 }
+            caption(mut v, "status", 28.0, 27.0, w - 56.0 - reserve, 22.0, status, 13.0, true, p.text, .Left)
+            if preview {
+                let first = s.findings[0]
+                let early = "Found ${first.title}   ·   ${format_size(first.allocated)}"
+                caption(mut v, "finding", w - reserve - 28.0, 27.0, reserve, 22.0, early, 13.0, true, p.accent, .Right)
+            }
+            let path = fit_path(mut v, a.shorten(s.current), w - 56.0)
+            draw_text(mut v, "current", 28.0, 49.0, w - 56.0, 20.0, path, 12.0, false, ui_rgb(p.dim), .Left)
         }
-        let path = fit_path(mut v, a.shorten(s.current), w - 56.0)
-        draw_text(mut v, "current", 28.0, 49.0, w - 56.0, 20.0, path, 12.0, false, ui_rgb(p.dim), .Left)
     }
 }
 
