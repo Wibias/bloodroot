@@ -25,6 +25,7 @@ pub struct Session {
     current: str = ""
     eta_text: str = ""
     fraction: f32 = 0.0
+    stage: str = ""
     revision: u64 = 0
     out_of_date: bool = false
     mft_folders: bool = false
@@ -269,6 +270,14 @@ pub fn Session.poll(mut s: Session, worker: Worker) -> bool needs { Platform, st
         if worker.active.load(.Acquire) == s.generation {
             let _ = worker.progress.try_with { mut p =>
                 if !p.live.is_empty() { s.snapshot(mut p, now) }
+                else {
+                    s.files = p.files
+                    s.bytes = p.bytes
+                    s.dirs = p.dirs
+                    s.current = p.current.clone()
+                    s.stage = p.stage.clone()
+                    s.fraction = std.num.clamp(p.progress_percent, 0.0, 1.0)
+                }
             }
         }
         return true

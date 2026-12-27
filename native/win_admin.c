@@ -17,6 +17,16 @@ int32_t bloodroot_admin_elevated(void) {
     return (ok && elevation.TokenIsElevated != 0u) ? 1 : 0;
 }
 
+// Large scans keep their finished tree in a file-backed mapping. After the
+// worker has walked it to build findings, return those clean cache pages to
+// the OS standby list instead of leaving hundreds of MB resident while idle.
+int32_t bloodroot_admin_trim_working_set(void) {
+    if (!SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1)) {
+        return -(int32_t)GetLastError();
+    }
+    return 0;
+}
+
 static wchar_t* bloodroot_wide(const uint16_t* text, size_t len);
 int32_t bloodroot_volume_fs(const uint16_t* path, size_t len, uint8_t* out, size_t cap);
 
@@ -92,6 +102,59 @@ int32_t bloodroot_ipc_runas(const uint16_t* exe, size_t exe_len, const uint16_t*
 
 int32_t bloodroot_ipc_volume_fs(const uint16_t* path, size_t len, uint8_t* out, size_t cap) {
     return bloodroot_volume_fs(path, len, out, cap);
+}
+
+int32_t bloodroot_ipc_env_set(const uint16_t* name, size_t nlen, const uint16_t* value, size_t vlen) {
+    wchar_t* wn = bloodroot_wide(name, nlen);
+    wchar_t* wv = bloodroot_wide(value, vlen);
+    if (!wn || !wv) { free(wn); free(wv); return 0; }
+    BOOL ok = SetEnvironmentVariableW(wn, wv);
+    free(wn); free(wv);
+    return ok ? 1 : 0;
+}
+
+int64_t bloodroot_ipc_spawn_as(const uint16_t* exe, size_t exe_len, const uint16_t* params, size_t params_len) {
+    wchar_t* wexe = bloodroot_wide(exe, exe_len);
+    wchar_t* wparams = bloodroot_wide(params, params_len);
+    if (!wexe || !wparams) { free(wexe); free(wparams); return -(int64_t)ERROR_NOT_ENOUGH_MEMORY; }
+    SHELLEXECUTEINFOW sei;
+    for (size_t i = 0u; i < sizeof(sei); i++) ((uint8_t*)&sei)[i] = 0u;
+    sei.cbSize = (DWORD)sizeof(sei);
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+    sei.lpVerb = L"runas";
+    sei.lpFile = wexe;
+    sei.lpParameters = params_len > 0u ? wparams : NULL;
+    sei.nShow = SW_HIDE;
+    int64_t result = 0;
+    if (!ShellExecuteExW(&sei)) {
+        DWORD err = GetLastError();
+        result = -(int64_t)(err ? err : 1u);
+    } else if (sei.hProcess == NULL) {
+        result = -(int64_t)ERROR_GEN_FAILURE;
+    } else {
+        result = (int64_t)(uintptr_t)sei.hProcess;
+    }
+    free(wexe);
+    free(wparams);
+    return result;
+}
+
+int32_t bloodroot_ipc_wait_handle(int64_t handle, int32_t timeout_ms) {
+    if (handle <= 0) return -1;
+    DWORD r = WaitForSingleObject((HANDLE)(uintptr_t)handle, timeout_ms < 0 ? INFINITE : (DWORD)timeout_ms);
+    return r == WAIT_OBJECT_0 ? 1 : (r == WAIT_TIMEOUT ? 0 : -1);
+}
+
+int32_t bloodroot_ipc_exit_handle(int64_t handle) {
+    if (handle <= 0) return -1;
+    DWORD code = 1u;
+    if (!GetExitCodeProcess((HANDLE)(uintptr_t)handle, &code)) return -1;
+    return (int32_t)code;
+}
+
+int32_t bloodroot_ipc_close_handle(int64_t handle) {
+    if (handle <= 0) return 0;
+    return CloseHandle((HANDLE)(uintptr_t)handle) ? 0 : -1;
 }
 
 int32_t bloodroot_drive_type(const uint16_t* path, size_t len) {

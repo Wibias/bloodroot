@@ -2,9 +2,13 @@ namespace bloodroot
 
 /// Hidden helper launched elevated by the GUI worker. It performs the MFT
 /// scan into the normal disk-backed snapshot and exits.
-pub fn mft_helper(args: Vec<str>) -> u8 needs { Platform, WinListSys, std.tasks.Tasks } {
+pub fn mft_helper(args: Vec<str>) -> u8 needs { Platform, WinListSys, std.tasks.Tasks, bloodroot_index.WinIpcSys } {
     let root = args.get_cloned(0) ?? ""
     let save_dir = args.get_cloned(1) ?? ""
+    let progress_path = args.get_cloned(2) ?? ""
+    if !progress_path.is_empty() {
+        let _ = bloodroot_index.ipc_env_set_shared("BLOODROOT_MFT_PROGRESS", progress_path)
+    }
     if root.is_empty() || save_dir.is_empty() { return 2u8 }
     let progress = std.sync.Mutex.new(Progress {})
     let cancelled = std.sync.Atomic.new(false)

@@ -32,7 +32,7 @@ int32_t bloodroot_ntfs_volume(const uint16_t* root, size_t root_len, BloodrootNt
     if (!GetVolumeInformationW(rootp, NULL, 0, NULL, NULL, NULL, fs, 32)) return (int32_t)GetLastError();
     if (_wcsicmp(fs, L"NTFS") != 0) return -1;
     out->is_ntfs = 1u;
-    HANDLE h = CreateFileW(vol, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    HANDLE h = CreateFileW(vol, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
     if (h == INVALID_HANDLE_VALUE) return (int32_t)GetLastError();
     NTFS_VOLUME_DATA_BUFFER vd;
     DWORD got = 0;
@@ -60,7 +60,7 @@ uint64_t bloodroot_ntfs_open(const uint16_t* root, size_t root_len, int32_t* err
     wchar_t fs[32];
     if (!GetVolumeInformationW(rootp, NULL, 0, NULL, NULL, NULL, fs, 32)) { if (err) *err = (int32_t)GetLastError(); return 0u; }
     if (_wcsicmp(fs, L"NTFS") != 0) { if (err) *err = -1; return 0u; }
-    HANDLE h = CreateFileW(vol, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    HANDLE h = CreateFileW(vol, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
     if (h == INVALID_HANDLE_VALUE) { if (err) *err = (int32_t)GetLastError(); return 0u; }
     NTFS_VOLUME_DATA_BUFFER vd;
     DWORD got = 0;
@@ -111,7 +111,7 @@ uint64_t bloodroot_ntfs_open(const uint16_t* root, size_t root_len, int32_t* err
     if ((uint32_t)run_count > BROOT_MAX_RUNS) { if (err) *err = ERROR_NOT_SUPPORTED; free(runs); CloseHandle(h); return 0u; }
     NtfsHandle* nh = (NtfsHandle*)calloc(1, sizeof(NtfsHandle));
     if (!nh) { if (err) *err = ERROR_NOT_ENOUGH_MEMORY; free(runs); CloseHandle(h); return 0u; }
-    size_t chunk_cap = 4u * 1024u * 1024u;
+    size_t chunk_cap = 16u * 1024u * 1024u;
     chunk_cap -= chunk_cap % cluster;
     if (chunk_cap < cluster) chunk_cap = cluster;
     nh->chunk = (uint8_t*)malloc(chunk_cap);
@@ -158,8 +158,9 @@ int32_t bloodroot_ntfs_info(uint64_t handle, BloodrootNtfsInfo* out) {
     return 0;
 }
 
-// Reads the next 4 MiB window of the $MFT stream starting at the cluster that
-// contains stream_offset. The window never crosses a data run.
+// Reads the next chunk window (16 MiB by default) of the $MFT stream starting
+// at the cluster that contains stream_offset. The window never crosses a data
+// run; larger reads plus FILE_FLAG_SEQUENTIAL_SCAN keep sequential MFT I/O hot.
 int ntfs_load_chunk(NtfsHandle* nh, uint64_t stream_offset) {
     uint64_t vcn = stream_offset / nh->cluster;
     nh->chunk_valid = 0;

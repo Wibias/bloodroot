@@ -78,6 +78,7 @@ shareable extern service WinListSys {
     fn seen_add(handle: u64, file_id: u64) -> i32 = "bloodroot_seen_add";
     fn seen_free(handle: u64) = "bloodroot_seen_free";
     fn renderer_defaults() = "bloodroot_renderer_defaults";
+    fn trim_working_set() = "bloodroot_admin_trim_working_set";
 }
 
 /// Lists one folder with sizes and file ids in a single pass. The scratch

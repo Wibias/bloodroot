@@ -392,9 +392,15 @@ priv fn from_tree_min(tree: Tree, bases: Bases, min_size: u64) -> Vec<Finding> n
     for _ in 0..BUILD_KINDS.len() { build_nodes.push([]) }
     let worktrees: Vec<u64> = []
     let stack: Vec<u64> = []
+    let visited: u64 = 0u64
     if project_root_allowed(tree, bases) { stack.push(0) }
     // Descending into a dependency or build tree would count nested projects twice.
     while (try stack.pop()).ok() is .Some(ix) {
+        visited += 1u64
+        // The scan tree is file-backed; release its clean cache pages while
+        // walking millions of folders instead of keeping the whole snapshot
+        // resident in the window process until findings finish.
+        if visited % 50000u64 == 0u64 { WinListSys.trim_working_set() }
         let beside = dir_marks(tree, ix)
         for child in tree.children(ix) {
             let cname = tree.name(child)

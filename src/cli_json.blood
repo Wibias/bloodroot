@@ -25,7 +25,10 @@ priv struct ScanHeader {
 priv fn folder_count(tree: Tree) -> u64 needs { WinListSys } {
     let dirs: Vec<u64> = [0]
     let count: u64 = 0
+    let visited: u64 = 0
     while (try dirs.pop()).ok() is .Some(i) {
+        visited += 1u64
+        if visited % 50000u64 == 0u64 { WinListSys.trim_working_set() }
         for child in tree.children(i) {
             if tree.kind(child) == .Dir {
                 count += 1

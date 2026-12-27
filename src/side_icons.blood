@@ -1,0 +1,225 @@
+namespace bloodroot
+
+// One stroke vocabulary for the sidebar. The pinned UI package only knows a
+// handful of SF Symbol names; unknown folder kinds used to collapse into a
+// bullet. Drawing the icons here keeps every Workspace and Locations row
+// readable and visually consistent.
+@derive(Copy, Eq)
+pub enum SideIcon {
+    Dashboard, Explore, Findings, Collector, Search, Disks, Disk, Home,
+    Desktop, Documents, Downloads, Music, Pictures, Videos, Code, Library,
+    Folder, FolderPlus,
+}
+
+priv const SIDE_ICON_BOX: f32 = 20.0
+priv const SIDE_PI: f32 = 3.1415927
+priv const SIDE_HALF_PI: f32 = 1.5707963
+priv const SIDE_TAU: f32 = 6.2831853
+
+priv fn side_stroke(ink: ui.Color, width: f32) -> ui.canvas.StrokeStyle {
+    ui.canvas.StrokeStyle { width, ink, caps: ui.CAP_ROUND }
+}
+
+priv fn side_line(mut c: ui.canvas.Ctx, x0: f32, y0: f32, x1: f32, y1: f32, st: ui.canvas.StrokeStyle) {
+    c.line(ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x1, y1), st)
+}
+
+priv fn side_dot(mut c: ui.canvas.Ctx, x: f32, y: f32, r: f32, ink: ui.Color) {
+    c.tri_solid(ui.canvas.Pt.new(x, y - r), ui.canvas.Pt.new(x + r, y), ui.canvas.Pt.new(x, y + r), ink, 0)
+    c.tri_solid(ui.canvas.Pt.new(x, y - r), ui.canvas.Pt.new(x, y + r), ui.canvas.Pt.new(x - r, y), ink, 0)
+}
+
+priv fn side_round_rect(mut c: ui.canvas.Ctx, x: f32, y: f32, w: f32, h: f32, r: f32, st: ui.canvas.StrokeStyle) {
+    let x1 = x + w
+    let y1 = y + h
+    side_line(mut c, x + r, y, x1 - r, y, st)
+    side_line(mut c, x + r, y1, x1 - r, y1, st)
+    side_line(mut c, x, y + r, x, y1 - r, st)
+    side_line(mut c, x1, y + r, x1, y1 - r, st)
+    c.arc(ui.canvas.Pt.new(x + r, y + r), r, SIDE_PI, SIDE_PI + SIDE_HALF_PI, st)
+    c.arc(ui.canvas.Pt.new(x1 - r, y + r), r, SIDE_PI + SIDE_HALF_PI, SIDE_TAU, st)
+    c.arc(ui.canvas.Pt.new(x1 - r, y1 - r), r, 0.0, SIDE_HALF_PI, st)
+    c.arc(ui.canvas.Pt.new(x + r, y1 - r), r, SIDE_HALF_PI, SIDE_PI, st)
+}
+
+priv fn side_folder(mut c: ui.canvas.Ctx, st: ui.canvas.StrokeStyle) {
+    side_line(mut c, 2.8, 16.2, 2.8, 5.4, st)
+    side_line(mut c, 2.8, 5.4, 7.8, 5.4, st)
+    side_line(mut c, 7.8, 5.4, 9.4, 7.3, st)
+    side_line(mut c, 9.4, 7.3, 17.2, 7.3, st)
+    side_line(mut c, 17.2, 7.3, 17.2, 16.2, st)
+    side_line(mut c, 17.2, 16.2, 2.8, 16.2, st)
+}
+
+priv fn side_art(mut c: ui.canvas.Ctx, icon: SideIcon, ink: ui.Color) {
+    let st = side_stroke(ink, 1.55)
+    let thin = side_stroke(ink, 1.3)
+    let bold = side_stroke(ink, 1.85)
+    match icon {
+        .Dashboard => {}
+        .Explore => {
+            c.arc(ui.canvas.Pt.new(10.0, 10.0), 6.6, 0.0, SIDE_TAU, st)
+            side_line(mut c, 10.0, 4.2, 11.6, 10.0, st)
+            side_line(mut c, 11.6, 10.0, 10.0, 15.8, st)
+            side_line(mut c, 10.0, 15.8, 8.4, 10.0, st)
+            side_line(mut c, 8.4, 10.0, 10.0, 4.2, st)
+            side_dot(mut c, 10.0, 10.0, 1.2, ink)
+        }
+        .Findings => {
+            side_line(mut c, 10.0, 2.8, 11.6, 8.4, st)
+            side_line(mut c, 11.6, 8.4, 17.2, 10.0, st)
+            side_line(mut c, 17.2, 10.0, 11.6, 11.6, st)
+            side_line(mut c, 11.6, 11.6, 10.0, 17.2, st)
+            side_line(mut c, 10.0, 17.2, 8.4, 11.6, st)
+            side_line(mut c, 8.4, 11.6, 2.8, 10.0, st)
+            side_line(mut c, 2.8, 10.0, 8.4, 8.4, st)
+            side_line(mut c, 8.4, 8.4, 10.0, 2.8, st)
+            side_line(mut c, 15.0, 4.2, 17.2, 4.2, thin)
+            side_line(mut c, 16.1, 3.1, 16.1, 5.3, thin)
+        }
+        .Collector => {
+            side_line(mut c, 3.4, 4.4, 3.4, 15.2, st)
+            side_line(mut c, 3.4, 15.2, 16.6, 15.2, st)
+            side_line(mut c, 16.6, 15.2, 16.6, 4.4, st)
+            side_line(mut c, 3.4, 10.4, 7.0, 10.4, st)
+            side_line(mut c, 7.0, 10.4, 8.3, 12.4, st)
+            side_line(mut c, 8.3, 12.4, 11.7, 12.4, st)
+            side_line(mut c, 11.7, 12.4, 13.0, 10.4, st)
+            side_line(mut c, 13.0, 10.4, 16.6, 10.4, st)
+        }
+        .Search => {
+            c.arc(ui.canvas.Pt.new(8.8, 8.8), 4.9, 0.0, SIDE_TAU, st)
+            side_line(mut c, 12.5, 12.5, 16.8, 16.8, bold)
+        }
+        .Disks => {
+            side_round_rect(mut c, 2.8, 3.2, 14.4, 5.2, 1.6, st)
+            side_round_rect(mut c, 2.8, 11.6, 14.4, 5.2, 1.6, st)
+            side_line(mut c, 5.2, 5.8, 8.0, 5.8, thin)
+            side_line(mut c, 13.2, 5.8, 14.6, 5.8, bold)
+            side_line(mut c, 5.2, 14.2, 8.0, 14.2, thin)
+            side_line(mut c, 13.2, 14.2, 14.6, 14.2, bold)
+        }
+        .Disk => {
+            side_round_rect(mut c, 2.8, 5.6, 14.4, 8.8, 2.2, st)
+            side_line(mut c, 5.4, 10.0, 8.4, 10.0, thin)
+            side_line(mut c, 13.2, 10.0, 14.8, 10.0, bold)
+        }
+        .Home => {
+            side_line(mut c, 2.8, 9.6, 10.0, 3.4, st)
+            side_line(mut c, 10.0, 3.4, 17.2, 9.6, st)
+            side_line(mut c, 4.5, 8.3, 4.5, 16.4, st)
+            side_line(mut c, 4.5, 16.4, 15.5, 16.4, st)
+            side_line(mut c, 15.5, 16.4, 15.5, 8.3, st)
+            side_line(mut c, 8.3, 16.4, 8.3, 12.4, st)
+            side_line(mut c, 8.3, 12.4, 11.7, 12.4, st)
+            side_line(mut c, 11.7, 12.4, 11.7, 16.4, st)
+        }
+        .Desktop => {
+            side_round_rect(mut c, 2.6, 4.0, 14.8, 9.2, 1.8, st)
+            side_line(mut c, 10.0, 13.2, 10.0, 16.2, st)
+            side_line(mut c, 6.6, 16.4, 13.4, 16.4, st)
+        }
+        .Documents => {
+            side_line(mut c, 5.0, 2.8, 11.8, 2.8, st)
+            side_line(mut c, 11.8, 2.8, 15.2, 6.2, st)
+            side_line(mut c, 15.2, 6.2, 15.2, 17.2, st)
+            side_line(mut c, 15.2, 17.2, 5.0, 17.2, st)
+            side_line(mut c, 5.0, 17.2, 5.0, 2.8, st)
+            side_line(mut c, 11.8, 2.8, 11.8, 6.2, thin)
+            side_line(mut c, 11.8, 6.2, 15.2, 6.2, thin)
+            side_line(mut c, 7.6, 10.2, 12.6, 10.2, thin)
+            side_line(mut c, 7.6, 13.2, 12.6, 13.2, thin)
+        }
+        .Downloads => {
+            side_line(mut c, 10.0, 3.2, 10.0, 11.8, bold)
+            side_line(mut c, 6.7, 8.6, 10.0, 11.9, st)
+            side_line(mut c, 10.0, 11.9, 13.3, 8.6, st)
+            side_line(mut c, 3.2, 12.6, 3.2, 16.4, st)
+            side_line(mut c, 3.2, 16.4, 16.8, 16.4, st)
+            side_line(mut c, 16.8, 16.4, 16.8, 12.6, st)
+        }
+        .Music => {
+            c.arc(ui.canvas.Pt.new(7.7, 14.4), 2.5, 0.0, SIDE_TAU, st)
+            side_line(mut c, 10.2, 14.4, 10.2, 4.3, st)
+            c.quad_bezier(ui.canvas.Pt.new(10.2, 4.3), ui.canvas.Pt.new(15.6, 4.6), ui.canvas.Pt.new(14.9, 9.4), st)
+        }
+        .Pictures => {
+            side_round_rect(mut c, 2.8, 4.2, 14.4, 11.8, 1.8, st)
+            c.arc(ui.canvas.Pt.new(13.0, 7.6), 1.25, 0.0, SIDE_TAU, thin)
+            side_line(mut c, 4.8, 14.2, 8.2, 10.0, thin)
+            side_line(mut c, 8.2, 10.0, 11.0, 13.2, thin)
+            side_line(mut c, 11.0, 13.2, 12.8, 11.4, thin)
+            side_line(mut c, 12.8, 11.4, 15.3, 14.2, thin)
+        }
+        .Videos => {
+            side_round_rect(mut c, 2.8, 4.4, 14.4, 11.2, 2.0, st)
+            c.tri_solid(ui.canvas.Pt.new(8.3, 7.4), ui.canvas.Pt.new(13.1, 10.0), ui.canvas.Pt.new(8.3, 12.6), ink, 0)
+        }
+        .Code => {
+            side_line(mut c, 7.0, 6.4, 3.0, 10.0, st)
+            side_line(mut c, 3.0, 10.0, 7.0, 13.6, st)
+            side_line(mut c, 13.0, 6.4, 17.0, 10.0, st)
+            side_line(mut c, 17.0, 10.0, 13.0, 13.6, st)
+            side_line(mut c, 11.6, 4.8, 8.4, 15.2, st)
+        }
+        .Library => {
+            side_round_rect(mut c, 3.2, 6.2, 3.2, 10.0, 0.8, st)
+            side_round_rect(mut c, 8.4, 3.6, 3.2, 12.6, 0.8, st)
+            side_round_rect(mut c, 13.6, 6.2, 3.2, 10.0, 0.8, st)
+            side_line(mut c, 4.2, 8.6, 5.4, 8.6, thin)
+            side_line(mut c, 9.4, 6.0, 10.6, 6.0, thin)
+            side_line(mut c, 14.6, 8.6, 15.8, 8.6, thin)
+        }
+        .Folder => side_folder(mut c, st)
+        .FolderPlus => {
+            side_folder(mut c, st)
+            let plus = side_stroke(ink, 1.7)
+            side_line(mut c, 7.6, 11.8, 12.4, 11.8, plus)
+            side_line(mut c, 10.0, 9.4, 10.0, 14.2, plus)
+        }
+    }
+}
+
+pub fn sidebar_place_icon(name: str) -> SideIcon {
+    let key = std.text.lower(name)
+    if key == "desktop" { .Desktop }
+    else if key == "documents" || key == "dokumente" || key == "documente" { .Documents }
+    else if key == "downloads" { .Downloads }
+    else if key == "music" || key == "musik" { .Music }
+    else if key == "pictures" || key == "bilder" || key == "photos" { .Pictures }
+    else if key == "videos" || key == "movies" || key == "filme" { .Videos }
+    else if key == "projects" || key == "work" || key == "developer" || key == "development" || key == "code" || key == "repos" { .Code }
+    else if key == "library" || key == "libraries" || key == "bibliothek" || key == "bibliotheken" { .Library }
+    else { .Folder }
+}
+
+pub fn sidebar_icon(mut v: ui.View<UiMsg>, x: f32, y: f32, icon: SideIcon, color: u32) {
+    v.stack("side-icon", point_box(x, y, SIDE_ICON_BOX, SIDE_ICON_BOX)) { mut v =>
+        if icon == .Dashboard {
+            let ink = fill(mut v, color, 1.6)
+            box_at(mut v, "tile-a", 2.0, 2.0, 6.4, 6.4, ink)
+            box_at(mut v, "tile-b", 11.6, 2.0, 6.4, 6.4, ink)
+            box_at(mut v, "tile-c", 2.0, 11.6, 6.4, 6.4, ink)
+            box_at(mut v, "tile-d", 11.6, 11.6, 6.4, 6.4, ink)
+        } else {
+            v.canvas_static("art", ui.Size { w: SIDE_ICON_BOX, h: SIDE_ICON_BOX }) { mut c =>
+                side_art(mut c, icon, ui_rgb(color))
+            }
+        }
+    }
+}
+
+test "location icons cover known folder names, German names and the generic folder fallback" {
+    assert sidebar_place_icon("Desktop") == .Desktop
+    assert sidebar_place_icon("Documents") == .Documents
+    assert sidebar_place_icon("Dokumente") == .Documents
+    assert sidebar_place_icon("Downloads") == .Downloads
+    assert sidebar_place_icon("Music") == .Music
+    assert sidebar_place_icon("Pictures") == .Pictures
+    assert sidebar_place_icon("Videos") == .Videos
+    assert sidebar_place_icon("Movies") == .Videos
+    assert sidebar_place_icon("Projects") == .Code
+    assert sidebar_place_icon("Library") == .Library
+    assert sidebar_place_icon("Riot Games") == .Folder
+    assert sidebar_place_icon("") == .Folder
+}

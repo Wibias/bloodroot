@@ -74,6 +74,36 @@ pub fn Worker.send_update(w: Worker, id: u64, move result: Update) {
     let _ = w.updates.send(Reply { id, result })
 }
 
+priv fn poll_mft_progress(w: Worker, progress_path: str) needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(progress_path) ?? return
+    if text.trim().is_empty() { return }
+    let parts: Vec<str> = []
+    for p in text.trim().split("|") { parts.push(p.trim().clone()) }
+    if parts.len() < 5u64 { return }
+    let phase = std.num.parse_u64(parts[0]) ?? 0u64
+    let done = std.num.parse_u64(parts[1]) ?? 0u64
+    let total = std.num.parse_u64(parts[2]) ?? 0u64
+    let files = std.num.parse_u64(parts[3]) ?? 0u64
+    let bytes = std.num.parse_u64(parts[4]) ?? 0u64
+    let fraction: f32 = if phase >= 4u64 { 1.0 } else if phase == 3u64 { 0.96 }
+        else if total == 0u64 { 0.0 }
+        else if phase == 1u64 { 0.82 * (done.to_f64() / total.to_f64()).to_f32() }
+        else { 0.82 + 0.11 * (done.to_f64() / total.to_f64()).to_f32() }
+    let stage = match phase {
+        1u64 => "Reading the NTFS Master File Table…",
+        2u64 => "Walking file records…",
+        3u64 => "Building the folder tree…",
+        _ => "Finishing the snapshot…",
+    }
+    w.progress.with { mut p =>
+        p.files = files
+        p.bytes = bytes
+        p.stage = stage
+        p.current = "MFT scan in progress"
+        p.progress_percent = std.num.clamp(fraction, 0.0, 1.0)
+    }
+}
+
 pub fn Worker.perform(w: Worker, id: u64, move action: Operation) -> Update needs { AdminServices, WinListSys } {
     match move action {
         .Scan { path, save_dir, mft_folders } => {
@@ -89,9 +119,26 @@ pub fn Worker.perform(w: Worker, id: u64, move action: Operation) -> Update need
                 && bloodroot_index.ipc_volume_fs(path) == "NTFS" {
                 let exe = bloodroot_index.ipc_current_exe()
                 if !exe.is_empty() {
-                    w.progress.with { mut p => p.current = "Waiting for administrator approval…" }
-                    let params = "--mft-helper \"${path}\" \"${save_dir}\""
-                    let code = bloodroot_index.ipc_runas_shared(exe, params)
+                    w.progress.with { mut p =>
+                        p.current = "Waiting for administrator approval…"
+                        p.stage = "Waiting for administrator approval…"
+                    }
+                    let progress_path = join_rel(save_dir, "mft-progress.txt")
+                    let _ = try { std.sys.Fs.remove(progress_path)?; true } catch { std.sys.IoError { .. } => false }
+                    let params = "--mft-helper \"${path}\" \"${save_dir}\" \"${progress_path}\""
+                    let handle = bloodroot_index.ipc_spawn_as_shared(exe, params)
+                    let code = 1i32
+                    if handle > 0i64 {
+                        loop {
+                            let state = bloodroot_index.ipc_wait_handle_shared(handle, 80i32)
+                            poll_mft_progress(w, progress_path)
+                            if state != 0i32 {
+                                code = bloodroot_index.ipc_exit_handle_shared(handle)
+                                let _ = bloodroot_index.ipc_close_handle_shared(handle)
+                                break
+                            }
+                        }
+                    }
                     if code == 0 {
                         let loaded = load_saved_tree(save_dir)
                         if !loaded.is_empty() {
@@ -102,6 +149,7 @@ pub fn Worker.perform(w: Worker, id: u64, move action: Operation) -> Update need
                 }
             }
             if !used_helper {
+                w.progress.with { mut p => p = Progress {} }
                 tree = scan_progress_to(path, w.progress, w.cancelled, .Live, save_dir, mft_folders)
             }
             w.active.store(0, .Release)
@@ -112,6 +160,7 @@ pub fn Worker.perform(w: Worker, id: u64, move action: Operation) -> Update need
             }
             let findings = if w.cancelled.load(.Acquire) || tree.is_empty() { [] }
                 else { findings_after_scan(tree, early) }
+            if !tree.is_empty() { bloodroot_index.ipc_trim_working_set() }
             .Complete { tree, findings }
         }
         .Refresh { root, stale, startup } => {

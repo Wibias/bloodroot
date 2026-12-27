@@ -76,20 +76,6 @@ pub fn Bloodroot.refresh_places(mut a: Bloodroot) needs { WinListSys } {
     }
 }
 
-priv fn place_symbol(name: str) -> str {
-    match name {
-        "Library" => "books.vertical"
-        "Downloads" => "arrow.down.circle"
-        "Projects" | "Work" | "Developer" => "chevron.left.forwardslash.chevron.right"
-        "Movies" => "film"
-        "Music" => "music.note"
-        "Pictures" => "photo"
-        "Documents" => "doc"
-        "Desktop" => "desktopcomputer"
-        _ => "folder"
-    }
-}
-
 pub fn Bloodroot.volume_index(a: Bloodroot) -> u64 {
     let best: u64 = 0
     let length: u64 = 0
@@ -108,7 +94,7 @@ pub fn Bloodroot.over_collector(a: Bloodroot, x: f32, y: f32) -> bool {
     x >= 10.0 && x < a.sidebar_width() - 10.0 && y >= NAV_TOP + 3.0 * NAV_ROW && y < NAV_TOP + 4.0 * NAV_ROW
 }
 
-priv fn nav_item(mut v: ui.View<UiMsg>, key: str, y: f32, w: f32, name: str, icon: str,
+priv fn nav_item(mut v: ui.View<UiMsg>, key: str, y: f32, w: f32, name: str, icon: SideIcon,
     action: UiMsg, selected: bool, current: bool, count: u64, p: Palette) {
     let width = w - 26.0
     let ink = if action == .Idle { p.muted } else if selected { p.accent } else if current { p.text } else { p.second }
@@ -121,13 +107,7 @@ priv fn nav_item(mut v: ui.View<UiMsg>, key: str, y: f32, w: f32, name: str, ico
                 if selected { mark(mut v, 0.0, 8.0, 3.0, NAV_ROW - 16.0, p.accent, 1.5) }
             }
             let icon_ink = if current || selected { p.accent } else if action == .Idle { p.muted } else { p.dim }
-            if icon == "dash.grid" {
-                // Four small tiles read more clearly than a generic glyph at 15 px.
-                box_at(mut v, "tile-a", 11.5, 11.0, 6.0, 6.0, fill(mut v, icon_ink, 1.5))
-                box_at(mut v, "tile-b", 19.5, 11.0, 6.0, 6.0, fill(mut v, icon_ink, 1.5))
-                box_at(mut v, "tile-c", 11.5, 19.0, 6.0, 6.0, fill(mut v, icon_ink, 1.5))
-                box_at(mut v, "tile-d", 19.5, 19.0, 6.0, 6.0, fill(mut v, icon_ink, 1.5))
-            } else { glyph(mut v, "icon", 9.0, 8.0, 22.0, icon, 15.0, icon_ink) }
+            sidebar_icon(mut v, 10.0, 9.0, icon, icon_ink)
             let badge: f32 = if count > 0 { 39.0 } else { 15.0 }
             caption(mut v, "name", 40.0, 0.0, width - 40.0 - badge, NAV_ROW, name, 14.0, selected || current, ink, .Left)
             if count > 0 {
@@ -156,6 +136,7 @@ pub fn Bloodroot.sidebar(a: Bloodroot, mut v: ui.View<UiMsg>) {
     let drop = if a.grab is .Some(g) { g.dragging && a.over_collector(g.x, g.y) } else { false }
     v.stack("sidebar", ui.Box { w: .Fixed(w), h: .Fill, style: fill(mut v, p.side, 0.0) }) { mut v =>
         mark(mut v, w - 1.0, 0.0, 1.0, h, p.line, 0.0)
+        mark(mut v, 0.0, TOOLBAR - 1.0, w, 1.0, p.line, 0.0)
         // Brand mark: the same crimson blood drop and connected root system as
         // the app icon, so the window reads as Bloodroot before any scan.
         v.stack("brand", point_box(18.0, 14.0, 26.0, 26.0)) { mut v =>
@@ -203,7 +184,7 @@ pub fn Bloodroot.sidebar(a: Bloodroot, mut v: ui.View<UiMsg>) {
             let disk = a.disks[a.volume_index()]
             let free = disk.free.to_f32() / std.num.max(1, disk.total).to_f32()
             meter(mut v, 22.0, h - 42.0, w - 44.0, 1.0 - free, p)
-            glyph(mut v, "disk", 20.0, h - 71.0, 20.0, "internaldrive", 14.0, p.dim)
+            sidebar_icon(mut v, 20.0, h - 71.0, .Disk, p.dim)
             caption(mut v, "volume", 45.0, h - 73.0, w - 81.0, 24.0, disk.name, 13.0, true, p.text, .Left)
             caption(mut v, "free", 22.0, h - 34.0, w - 40.0, 20.0, "${format_size(disk.free)} available", 12.0, false, p.dim, .Left)
             glyph(mut v, "more", w - 36.0, h - 69.0, 16.0, "chevron.down", 10.0, p.dim)
@@ -217,28 +198,30 @@ pub fn Bloodroot.sidebar(a: Bloodroot, mut v: ui.View<UiMsg>) {
         icon_button(mut v, "toggle", w - 46.0, 13.0, "sidebar.left", .ToggleSidebar, p, p.side, p.dim, .Sidebar)
         caption(mut v, "workspace", 24.0, NAV_TOP - 26.0, w - 40.0, 22.0, "WORKSPACE", 11.0, true, p.dim, .Left)
         let dashboard_action: UiMsg = if s.scanning && !ready { .ScanView } else { .Page(.Dashboard) }
-        nav_item(mut v, "dashboard", NAV_TOP, w, "Dashboard", "dash.grid", dashboard_action,
+        nav_item(mut v, "dashboard", NAV_TOP, w, "Dashboard", .Dashboard, dashboard_action,
             page == .Dashboard && !(s.scanning && !ready), false, 0, p)
-        nav_item(mut v, "explore", NAV_TOP + NAV_ROW, w, "Explore", "safari", if ready { .Page(.Explore) } else if s.scanning { .ScanView } else if active { .Idle } else { .Open },
+        nav_item(mut v, "explore", NAV_TOP + NAV_ROW, w, "Explore", .Explore, if ready { .Page(.Explore) } else if s.scanning { .ScanView } else if active { .Idle } else { .Open },
             active && page == .Explore, false, 0, p)
-        nav_item(mut v, "findings", NAV_TOP + 2.0 * NAV_ROW, w, "Findings", "sparkles", if ready { .Page(.Findings) } else { .Idle },
+        nav_item(mut v, "findings", NAV_TOP + 2.0 * NAV_ROW, w, "Findings", .Findings, if ready { .Page(.Findings) } else { .Idle },
             page == .Findings, false, s.findings.len(), p)
-        nav_item(mut v, "collector", NAV_TOP + 3.0 * NAV_ROW, w, "Collector", "tray", if ready { .Page(.Collector) } else { .Idle },
+        nav_item(mut v, "collector", NAV_TOP + 3.0 * NAV_ROW, w, "Collector", .Collector, if ready { .Page(.Collector) } else { .Idle },
             page == .Collector || drop, false, s.collector.len(), p)
-        nav_item(mut v, "index", NAV_TOP + 4.0 * NAV_ROW, w, "Index search", "magnifyingglass", .Page(.Index),
+        nav_item(mut v, "index", NAV_TOP + 4.0 * NAV_ROW, w, "Index search", .Search, .Page(.Index),
             page == .Index, false, 0, p)
+        let rule_y = (NAV_TOP + 5.0 * NAV_ROW + PLACES_TOP - 26.0) * 0.5
+        mark(mut v, 24.0, rule_y, w - 48.0, 1.0, p.line, 0.0)
         caption(mut v, "locations", 24.0, PLACES_TOP - 26.0, w - 40.0, 22.0, "LOCATIONS", 11.0, true, p.dim, .Left)
-        nav_item(mut v, "disks", PLACES_TOP, w, "All disks", "externaldrive", .Disks, !active, false, 0, p)
+        nav_item(mut v, "disks", PLACES_TOP, w, "All disks", .Disks, .Disks, !active, false, 0, p)
         let is_home = ready && s.view_shown_path(s.focus) == a.home
-        nav_item(mut v, "home", PLACES_TOP + NAV_ROW, w, "Home", "house", if a.home.is_empty() { .Idle } else { .Home }, false, is_home, 0, p)
+        nav_item(mut v, "home", PLACES_TOP + NAV_ROW, w, "Home", .Home, if a.home.is_empty() { .Idle } else { .Home }, false, is_home, 0, p)
         let y = PLACES_TOP + NAV_ROW * 2.0
         for i in 0..a.places.len() {
             if y + 2.0 * NAV_ROW > h - 82.0 { break }
             let ix = a.places[i]
             let name = if ix == 0 && s.root == "/" && !a.disks.is_empty() { a.disks[0].name.clone() } else { s.view.name(ix) }
-            nav_item(mut v, "place-$i", y, w, name, place_symbol(name), .Shortcut(i), false, s.focus == ix, 0, p)
+            nav_item(mut v, "place-$i", y, w, name, sidebar_place_icon(name), .Shortcut(i), false, s.focus == ix, 0, p)
             y += NAV_ROW
         }
-        nav_item(mut v, "choose", y, w, "Open folder…", "folder.badge.plus", .Open, false, false, 0, p)
+        nav_item(mut v, "choose", y, w, "Open folder…", .FolderPlus, .Open, false, false, 0, p)
     }
 }
