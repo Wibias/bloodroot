@@ -48,18 +48,16 @@ pub fn segment(mut v: ui.View<UiMsg>, key: str, x: f32, y: f32, width: f32, text
     action: UiMsg, chosen: bool, p: Palette) {
     let ink = if chosen { p.accent } else { p.dim }
     v.stack(key, point_box(x, y, width, 32.0)) { mut v =>
-        let style = v.style(ui.Style { radius: 6.0, bg: .Some(ui_rgb(if chosen { p.base } else { p.control })),
-            hover_bg: .Some(ui_rgb(if chosen { p.base } else { p.hover })), shadow_blur: if chosen { 3.0 } else { 0.0 },
-            shadow_alpha: if chosen { 0.12 } else { 0.0 }, border_w: if chosen { 0.7 } else { 0.0 }, border: .Some(ui_rgb(p.line)) })
+        let style = v.style(ui.Style { radius: 0.0, hover_bg: .Some(ui_rgb(p.hover)) })
         v.rect("switch", ui.Box { w: .Fixed(width), h: .Fixed(32.0), style })
-        if chosen { mark(mut v, (width - 24.0) * 0.5, 28.5, 24.0, 2.0, p.accent, 1.0) }
+        if chosen { mark(mut v, (width - 28.0) * 0.5, 30.0, 28.0, 2.0, p.accent, 1.0) }
         v.on_click(action.clone())
         v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, text)
         if action is .Layout(layout) {
             tip(mut v, match layout { .Orbit => .Orbit, .Outline => .Outline })
         }
         if icon.is_empty() {
-            caption(mut v, "label", 0.0, 0.0, width, 32.0, text, 13.5, true, ink, .Center)
+            caption(mut v, "label", 0.0, 0.0, width, 32.0, text, if chosen { 13.5 } else { 13.0 }, chosen, ink, .Center)
         } else {
             let left = (width - 23.0 - v.measure_text(text, font(13.5, true))) / 2.0
             glyph(mut v, "icon", left, 7.0, 18.0, icon, 13.0, ink)
@@ -74,5 +72,5 @@ pub fn Bloodroot.heading(a: Bloodroot, mut v: ui.View<UiMsg>, title: str, detail
     mark(mut v, 0.0, HEADER - 1.0, w, 1.0, p.line, 0.0)
     mark(mut v, 26.0, 20.0, 4.0, 28.0, p.accent, 2.0)
     heading_caption(mut v, "title", 40.0, 16.0, w - 70.0 - space, 35.0, title, 27.0, true, p.text, .Left)
-    caption(mut v, "subtitle", 41.0, 51.0, w - 70.0 - space, 24.0, detail, 14.0, false, p.dim, .Left)
+    prose_text(mut v, "subtitle", 41.0, 51.0, w - 70.0 - space, 24.0, detail, 14.0, false, p.dim, .Left)
 }

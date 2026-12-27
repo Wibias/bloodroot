@@ -3,11 +3,11 @@ namespace bloodroot
 priv fn disk_card(mut v: ui.View<UiMsg>, disk: Volume, i: u64, w: f32, p: Palette) {
     let used = disk.total.saturating_sub(disk.free)
     let share = used.to_f32() / std.num.max(disk.total, 1).to_f32()
-    let style = v.style(ui.Style { bg: .Some(ui_rgb(p.panel)), radius: 10.0, border_w: 1.0, border: .Some(ui_rgb(p.line)) })
-    v.stack("volume-$i", ui.Box { w: .Fixed(w), h: .Fixed(112.0), style }) { mut v =>
+    v.stack("volume-$i", ui.Box { w: .Fixed(w), h: .Fixed(112.0) }) { mut v =>
+        mark(mut v, 0.0, 111.0, w, 1.0, p.line, 0.0)
         meter(mut v, 92.0, 83.0, w - 212.0, share, p)
         v.stack("gauge", point_box(23.0, 33.0, 46.0, 46.0)) { mut v => gauge(mut v, share, p) }
-        glyph(mut v, "icon", 35.0, 45.0, 22.0, "internaldrive", 14.0, p.dim)
+        sidebar_icon(mut v, 36.0, 45.0, .Disk, p.dim)
         caption(mut v, "name", 92.0, 19.0, w - 212.0, 28.0, disk.name, 17.0, true, p.text, .Left)
         let detail = "${format_size(used)} used   ·   ${format_size(disk.free)} available of ${format_size(disk.total)}"
         if disk.purgeable is .Some(bytes) && bytes >= 1000000 { detail.push("   ·   ${format_size(bytes)} purgeable") }

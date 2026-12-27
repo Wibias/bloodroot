@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.15.0 - 2026-12-27
+
+### Changed
+
+- **Editorial, unboxed visual system.** Dark mode is now a warm oxblood-on-charcoal surface with a subtle vertical backdrop gradient; light mode is warm parchment instead of neutral white. The Dashboard no longer uses hero, stat, folder or storage cards, and the Settings overlay no longer stacks boxed setting cards: open columns, typographic hierarchy, top and bottom hairlines, left accent rails and generous spacing organise the content. Findings uses a flat list and an unframed detail column instead of rounded tiles and a boxed detail card. Collector and Findings empty states use a short accent rule, display title and prose instead of an illustration inside a container. Index results are open rows with hairlines; only the search input and genuine primary calls to action keep a solid control surface.
+- **Quiet controls and underline tabs.** Secondary and outline buttons are now text actions with hover feedback instead of resting button boxes. Orbit/Outline and the Findings safety filters use underline tabs; Dashboard stat actions and Settings toggles use inline accent text controls. The dark-mode palette warms lines, panels, secondary text and crimson accents; the light palette uses warm paper, ink and burgundy with the same contrast roles.
+- **Two-voice typography.** Page headings, panel titles, empty-state titles and explanatory prose now use the proportional system UI face (Segoe UI Semibold/Regular), while functional labels, numeric values, tables, paths, findings rows, sidebar and data remain Cascadia Mono/Consolas. Paragraph wrapping measures against the display face so prose wraps cleanly without clipping.
+- **Complete toolbar glyph coverage.** Sun/Moon theme switch, sidebar toggle and folder-picker controls now use Blood-drawn vectors from the unified sidebar icon set; no toolbar action falls back to a generic bullet. Single-finding detail shows the finding location path directly instead of decorative 3D stack artwork.
+- **Documentation and release metadata.** Version 0.15.0, refreshed README screenshots (Dashboard, Orbit/Sunburst, Blocks 3D, Treemap, Settings) from a synthetic demo scan, updated theme and Dashboard descriptions, and the HTTP API example service version.
+
+### Verified
+
+- `blood check src`, `blood lint src` (no advice in the changed files), `blood test` (72/72), `node scripts/sync-version.mjs --check` (0.15.0), `python scripts/embed-model.py --check`, release build, `postbuild.py` and `postbuild.py --check` pass.
+- Rendered the 1240×800 dark candidate for Dashboard, Settings, Findings, Index search, Collector empty state, Orbit/Sunburst, Outline, Blocks 3D and Treemap; light Dashboard and Findings; the live scanning view; and Dashboard at the 860×560 minimum window. Observed flat open surfaces without card stacks, underline tabs, legible display headings with mono data, vector toolbar icons, clean wrapping in Display prose, and no clipped or overlapping labels at the captured sizes.
+
 ## 0.14.0 - 2026-12-27
 
 ### Added

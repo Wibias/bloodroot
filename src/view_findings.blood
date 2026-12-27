@@ -27,14 +27,14 @@ priv fn paragraph(mut v: ui.View<UiMsg>, text: str, x: f32, y: f32, w: f32, max_
     let index: u64 = 0
     for word in text.split(" ") {
         let next = if line.is_empty() { word.clone() } else { "$line $word" }
-        if !line.is_empty() && v.measure_text(next, font(13.0, false)) > w {
+        if !line.is_empty() && v.measure_text(next, display_font(13.0, false)) > w {
             if index + 1 == max_lines { line.push("…"); break }
-            caption(mut v, "line-$index", x, y + 20.0 * index.to_f32(), w, 20.0, line, 13.0, false, p.dim, .Left)
+            prose_text(mut v, "line-$index", x, y + 20.0 * index.to_f32(), w, 20.0, line, 13.0, false, p.dim, .Left)
             line = word.clone()
             index += 1
         } else { line = move next }
     }
-    caption(mut v, "line-$index", x, y + 20.0 * index.to_f32(), w, 20.0, line, 13.0, false, p.dim, .Left)
+    prose_text(mut v, "line-$index", x, y + 20.0 * index.to_f32(), w, 20.0, line, 13.0, false, p.dim, .Left)
 }
 
 priv fn Bloodroot.finding_row(a: Bloodroot, mut v: ui.View<UiMsg>, i: u64, chosen: bool, width: f32, added: bool) {
@@ -47,12 +47,12 @@ priv fn Bloodroot.finding_row(a: Bloodroot, mut v: ui.View<UiMsg>, i: u64, chose
     let can_toggle = f.collectable()
     let text_room = if can_toggle { width - 170.0 } else { width - 142.0 }
     v.stack("finding-$i", ui.Box.fixed(width, 60.0)) { mut v =>
-        hot_area(mut v, "select", 0.0, 1.0, width, 57.0, if chosen { p.selected } else { p.base },
+        hot_area(mut v, "select", 0.0, 1.0, width, 57.0, if chosen { p.selected } else { 0u32 },
             if chosen { p.selected } else { p.hover }, .Review(a.nav.scope, a.nav.filter, .Some(i)))
-        box_at(mut v, "tile", 9.0, 11.0, 36.0, 36.0, fill(mut v, if chosen { p.base } else { p.control }, 8.0))
-        glyph(mut v, "symbol", 15.0, 17.0, 24.0, finding_symbol(f), 16.0, color)
-        caption(mut v, "name", 55.0, 8.0, text_room, 24.0, f.title, 14.0, true, ink, .Left)
-        caption(mut v, "safety", 55.0, 31.0, text_room, 20.0, detail, 12.0, false, if added { p.accent } else { p.dim }, .Left)
+        mark(mut v, 0.0, 59.0, width, 1.0, p.line, 0.0)
+        glyph(mut v, "symbol", 13.0, 16.0, 24.0, finding_symbol(f), 16.0, color)
+        caption(mut v, "name", 48.0, 8.0, text_room, 24.0, f.title, 14.0, true, ink, .Left)
+        caption(mut v, "safety", 48.0, 31.0, text_room, 20.0, detail, 12.0, false, if added { p.accent } else { p.dim }, .Left)
         caption(mut v, "amount", width - 85.0, 0.0, 76.0, 58.0, if f.pending { "…" } else { format_size(f.size) }, 13.0, true, p.second, .Right)
         if can_toggle { collect_toggle(mut v, "collect-$i", width - 126.0, 16.0, added, s.trashing, i, p) }
     }
@@ -64,13 +64,13 @@ priv fn Bloodroot.finding_detail(a: Bloodroot, mut v: ui.View<UiMsg>, i: u64, w:
     let f = s.findings[i]
     let color = safety_ink(p, f.safety)
     let y = h - 262.0
-    let art = std.num.min(217.0, std.num.min(w * 0.56, y - 20.0))
     let inset: f32 = if w < 380.0 { 16.0 } else { 24.0 }
     let inner = w - inset * 2.0
     let command = f.fix is .Command(_) || f.fix is .GitGc || f.fix is .Worktrees
     let label = if command { "Copy command" } else if selected { "✓  Collected" } else { "＋  Add to Collector" }
     let plural = f.nodes.len() > 1
-    v.stack("detail", ui.Box { w: .Fixed(w), h: .Fixed(h), style: fill(mut v, p.panel, 10.0) }) { mut v =>
+    v.stack("detail", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+        mark(mut v, 0.0, 8.0, 1.0, h - 16.0, p.line, 0.0)
         mark(mut v, inset, h - 135.0, inner, 1.0, p.line, 0.0)
         if plural {
             caption(mut v, "breakdown-title", inset, 14.0, inner, 22.0, "Breakdown by location (largest first)", 12.5, true, p.second, .Left)
@@ -80,7 +80,7 @@ priv fn Bloodroot.finding_detail(a: Bloodroot, mut v: ui.View<UiMsg>, i: u64, w:
                 let ix = f.nodes[k]
                 let kind = s.view.kind(ix)
                 let ry = row_y + k.to_f32() * 42.0
-                hot_area(mut v, "loc-$k", inset, ry, inner, 40.0, p.base, p.hover, .Visit(ix))
+                hot_area(mut v, "loc-$k", inset, ry, inner, 40.0, 0u32, p.hover, .Visit(ix))
                 glyph(mut v, "loc-icon-$k", inset + 8.0, ry + 9.0, 22.0, item_symbol_kind(kind), 15.0, color)
                 caption(mut v, "loc-name-$k", inset + 38.0, ry, inner - 138.0, 22.0, s.view.name(ix), 13.5, true, p.text, .Left)
                 let short = fit_path(mut v, a.shorten(s.view_shown_path(ix)), inner - 138.0)
@@ -94,7 +94,12 @@ priv fn Bloodroot.finding_detail(a: Bloodroot, mut v: ui.View<UiMsg>, i: u64, w:
                 caption(mut v, "loc-rest", inset + 8.0, row_y + shown.to_f32() * 42.0 + 2.0, inner - 16.0, 20.0,
                     "+${format_count(rest_count)} more locations  ·  ${format_size(rest_size)}", 12.0, false, p.dim, .Left)
             }
-        } else if art >= 64.0 { storage_stack(mut v, "illustration", (w - art * 1.65) / 2.0, (y - art) / 2.0, art, finding_symbol(f), p) }
+        } else {
+            let location = f.path ?? (if !f.nodes.is_empty() { s.view_shown_path(f.nodes[0]) } else { "" })
+            caption(mut v, "location-label", inset, 14.0, inner, 18.0, "LOCATION", 11.0, true, p.dim, .Left)
+            let shown_path = fit_path(mut v, a.shorten(location), inner)
+            caption(mut v, "location-path", inset, 34.0, inner, 22.0, shown_path, 13.0, true, p.text, .Left)
+        }
         glyph(mut v, "status", inset, y + 1.0, 16.0, if f.safety == .Safe { "checkmark.circle" } else { "info.circle" }, 13.0, color)
         caption(mut v, "safety", inset + 21.0, y, inner - 21.0, 19.0, safety_label(f.safety), 12.5, true, color, .Left)
         caption(mut v, "name", inset, y + 21.0, inner, 31.0, f.title, 20.0, true, p.text, .Left)
@@ -154,14 +159,15 @@ pub fn Bloodroot.findings_page(a: Bloodroot, mut v: ui.View<UiMsg>) {
     let members: Set<u64> = Set.new()
     v.row("review", ui.Box { h: .Fill, gap: 28.0, pad: ui.Insets { left: 28.0, right: 28.0, top: 14.0, bottom: 26.0 } }) { mut v =>
         v.col("categories", ui.Box { w: .Fixed(list), h: .Fill, gap: 10.0 }) { mut v =>
-            v.stack("filters", ui.Box { h: .Fixed(38.0), style: fill(mut v, p.control, 8.0) }) { mut v =>
+            v.stack("filters", ui.Box { h: .Fixed(38.0) }) { mut v =>
+                mark(mut v, 0.0, 37.0, list, 1.0, p.line, 0.0)
                 let third = (list - 6.0) / 3.0
                 segment(mut v, "all", 3.0, 3.0, third, "All $count", "", .Filter(.None), filter.is_none(), p)
                 segment(mut v, "safe", 3.0 + third, 3.0, third, "Safe ${count - items.reviews}", "", .Filter(.Some(.Safe)), filter == .Some(.Safe), p)
                 segment(mut v, "review", 3.0 + third * 2.0, 3.0, third, "Review ${items.reviews}", "", .Filter(.Some(.Review)), filter == .Some(.Review), p)
             }
             v.scroll("list", ui.Box.fill()) { mut v =>
-                v.col("items", ui.Box { gap: 2.0 }) { mut v =>
+                v.col("items", ui.Box { gap: 0.0 }) { mut v =>
                     for i in visible {
                         let added = s.finding_selected_cached(i, mut members)
                         a.finding_row(mut v, i, i == selected, list, added)
@@ -173,7 +179,7 @@ pub fn Bloodroot.findings_page(a: Bloodroot, mut v: ui.View<UiMsg>) {
             let added = s.finding_selected_cached(selected, mut members)
             a.finding_detail(mut v, selected, card, h, added)
         } else {
-            v.stack("empty", ui.Box { w: .Fixed(card), h: .Fixed(h), style: fill(mut v, p.panel, 10.0) }) { mut v =>
+            v.stack("empty", ui.Box { w: .Fixed(card), h: .Fixed(h) }) { mut v =>
                 caption(mut v, "label", 10.0, h / 2.0 - 15.0, card - 20.0, 30.0, "No findings in this category", 14.0, false, p.dim, .Center)
             }
         }

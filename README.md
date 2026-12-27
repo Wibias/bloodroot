@@ -2,11 +2,11 @@
 
 **See where every byte takes root.**
 
-Bloodroot is a native Windows disk-space explorer written in [Blood](https://github.com/anomalyco/blood). It combines the live proportional map and cleanup workflow of [Petal](https://github.com/henrydennis/petal) with project-focused cleanup findings and read-only Git worktree review from [Leech](https://github.com/cyriltovena/leech). It is also a practical alternative to **WizTree** for MFT disk analysis and **Everything** for instant filename search. Current release line: **0.14.0**.
+Bloodroot is a native Windows disk-space explorer written in [Blood](https://github.com/anomalyco/blood). It combines the live proportional map and cleanup workflow of [Petal](https://github.com/henrydennis/petal) with project-focused cleanup findings and read-only Git worktree review from [Leech](https://github.com/cyriltovena/leech). It is also a practical alternative to **WizTree** for MFT disk analysis and **Everything** for instant filename search. Current release line: **0.15.0**.
 
 ## Bloodroot vs WizTree vs Everything
 
-| | **Bloodroot 0.14** | **WizTree 4.35** | **Everything** |
+| | **Bloodroot 0.15** | **WizTree 4.35** | **Everything** |
 | --- | --- | --- | --- |
 | Disk space analysis | MFT scan for NTFS drive roots and (opt-in) folders, parallel Walk fallback | MFT scan, folder scan via Windows API or optional MFT | Not a disk-usage/treemap tool |
 | Visual exploration | Orbit, Sunburst, Blocks 3D, hierarchical Treemap, Outline with logical and allocated estimate | Treemap, file tree/list, top files | Flat result list |
@@ -51,7 +51,7 @@ Bloodroot is a native Windows disk-space explorer written in [Blood](https://git
 | Explorer | Optional per-user context menu and opt-in folder-size column hook |
 | Footprint | About 30 MB active private working set for an empty window on the WARP default; after a full scan and clean-page trim the main app settles around 41–49 MB and the scan helper peaks at 103 MB on `C:\` / 160 MB on `D:\` |
 | Portable EXE | About 2.9 MB (release build, compressed path model) |
-| Version | 0.14.0 |
+| Version | 0.15.0 |
 | Updates | Background GitHub release check with one-click in-app Setup installer |
 
 ## Quick start
@@ -78,7 +78,7 @@ A fresh disk walk starts only on **Scan**, **Rescan** (Ctrl+R), **Open folder…
 
 The sidebar keeps the Bloodroot drop-and-roots mark above **Workspace** and **Locations**. Locations are ordered deliberately: the current scan root comes first, followed by its folders A–Z; when scanning Home, common folders (Desktop, Documents, Downloads, Music, Pictures, Videos, Projects, Work) come first, each group sorted A–Z. Workspace and Locations share one custom vector icon set drawn in Blood: Desktop, Documents, Downloads, Music, Pictures, Videos/Movies, Projects/Work/Code and Library get distinct icons, known localized folder names such as Dokumente, Musik and Bilder map to the same set, and every other folder uses the folder icon. All disks, Home, Open folder… and the volume selector use the same stroke weight, so no row falls back to a generic bullet. Switching pages or starting a new scan never interrupts a running scan. While a scan is active, the top bar shows **Scanning NN%** to return to progress.
 
-The top bar holds history back/forward, breadcrumbs, **Scan details**, **Rescan**, **Search this scan**, **Settings** and the dark/light theme switch. Dark is the default Bloodroot look: near-black panels, crimson accents and Cascadia Mono/Consolas typography; a warm paper light theme is one click away.
+The top bar holds history back/forward, breadcrumbs, **Scan details**, **Rescan**, **Search this scan**, **Settings** and the dark/light theme switch. The shell uses a warm oxblood-on-charcoal dark theme by default; a warm parchment light theme is one click away. Page titles, panel titles and explanatory prose use a proportional system display voice (Segoe UI Semibold/Regular) paired with Cascadia Mono/Consolas for labels, data, paths and tables. Surfaces are flat and editorial: hairline rules, whitespace and direct lists replace card and inbox boxes, secondary actions are quiet text controls, and only primary actions keep a solid crimson button.
 
 ## Views and map projections
 
@@ -188,7 +188,7 @@ On `D:\` Bloodroot finished about 1.38x faster while using one quarter of WizTre
 
 WizTree's headline speed comes from reading the NTFS `$MFT` directly instead of calling directory enumeration APIs for every folder. Its 4.34 changelog notes faster MFT scanning and decoding; since 4.20 a folder scan can optionally use MFT as well, but that option is off by default. Bloodroot's Explore MFT reader follows the same raw-MFT principle for whole drives.
 
-Current Bloodroot implementation choices leave measurable headroom (updated for 0.14.0):
+Current Bloodroot implementation choices leave measurable headroom (as of 0.15.0):
 
 - **Single-pass spill overhead.** The default path now reads the MFT once and spills packed file entries (48-byte header + UTF-8 name) to an auto-deleted temp file, with the proven two-pass reader as fallback. The spill is uncompressed and peaks at 490.8 MB on `D:\` / 308.2 MB on `C:\`; packing a narrower spill record or batch-grouping files by parent could reduce both its disk footprint and the replay pass.
 - **Overlapped I/O and parallel parsing.** Raw MFT reads are sequential 16 MiB windows on one thread. A double-buffered asynchronous read or worker threads parsing independent record batches and merging into one ordered tree writer could overlap the remaining read waits with parsing and the spill writes, at the cost of more memory or more complex ordering.
@@ -198,7 +198,7 @@ Current Bloodroot implementation choices leave measurable headroom (updated for 
 
 ## Dashboard
 
-The **Dashboard** is the landing page for a saved scan and the starting point when no scan exists. Cards are read from the current scan without triggering a new one:
+The **Dashboard** is the landing page for a saved scan and the starting point when no scan exists. Its open sections are read from the current scan without triggering a new one:
 
 - **Current scan** shows the root, file count, total size, scan elapsed/saved state and gives one-click **Explore** and **Rescan**.
 - **Findings** shows safe reclaimable space and the number of findings, with a direct link to review them.
@@ -207,7 +207,7 @@ The **Dashboard** is the landing page for a saved scan and the starting point wh
 - **Largest folders** ranks the top-level folders by size with share bars; click one to open it in Explore.
 - **Storage** shows drive usage for the first drives and links to **All disks** for the full list.
 
-Without a saved scan, the Dashboard offers **Open folder…**, **Scan Home Folder** and a **Scan** button on each disk card, while still showing Index status.
+Without a saved scan, the Dashboard offers **Open folder…**, **Scan Home Folder** and a **Scan** action on each disk row, while still showing Index status.
 
 ## Cleanup workflow
 
@@ -382,14 +382,14 @@ python scripts/postbuild.py dist/bloodroot.exe
 .\dist\bloodroot.exe "$env:USERPROFILE"
 ```
 
-`scripts/build-explorer-hook.ps1` compiles the opt-in hook DLL and vendored MinHook into `dist\BloodrootExplorerHook.dll`. `scripts/postbuild.py` converts the PE to a Windows GUI subsystem (CLI output reattaches to a parent terminal), embeds `packaging/AppIcon.ico` as the executable/window icon, and embeds the hook DLL as an RCDATA resource. `python scripts/postbuild.py --check dist/bloodroot.exe` fails unless the GUI subsystem, icon group and hook payload are all present; `scripts/build-installer.ps1` runs that check before packaging. Run `python scripts/make-icon.py packaging` after icon changes; edit the version in `package.json` and run `node scripts/sync-version.mjs` to update `package.blood`, `src/version.blood` and `src/index_ipc_proto.blood`, and `--check` verifies they agree; `python scripts/embed-model.py` repacks `src/classify_model.blood` into the compressed native weights after retraining (CI runs `--check`). Release builds use `--release --opt z --lto full`; a postbuilt 0.14.0 portable EXE is about 3.0 MB.
+`scripts/build-explorer-hook.ps1` compiles the opt-in hook DLL and vendored MinHook into `dist\BloodrootExplorerHook.dll`. `scripts/postbuild.py` converts the PE to a Windows GUI subsystem (CLI output reattaches to a parent terminal), embeds `packaging/AppIcon.ico` as the executable/window icon, and embeds the hook DLL as an RCDATA resource. `python scripts/postbuild.py --check dist/bloodroot.exe` fails unless the GUI subsystem, icon group and hook payload are all present; `scripts/build-installer.ps1` runs that check before packaging. Run `python scripts/make-icon.py packaging` after icon changes; edit the version in `package.json` and run `node scripts/sync-version.mjs` to update `package.blood`, `src/version.blood` and `src/index_ipc_proto.blood`, and `--check` verifies they agree; `python scripts/embed-model.py` repacks `src/classify_model.blood` into the compressed native weights after retraining (CI runs `--check`). Release builds use `--release --opt z --lto full`; a postbuilt 0.15.0 portable EXE is about 3.0 MB.
 
 <details>
 <summary>Icon source, installer and CI</summary>
 
 - **App icon.** `scripts/make-icon.py` draws a crimson blood drop over one connected five-way root system on a deep oxblood rounded tile. The trunk, taproot and primaries share one filled silhouette; the secondaries fork directly off the primaries. It exports `AppIcon.png` and every ICO size from 16 to 256 px. The sidebar brand in `src/view_sidebar.blood` mirrors the mark with vector primitives and a filled root flare.
 - **Installer.** Inno Setup 6.7.3 builds `Bloodroot-Setup-<version>.exe`: per-user install under `%LOCALAPPDATA%\Programs\Bloodroot`, optional Start Menu and desktop shortcuts, uninstaller registered in Windows Settings/Apps, optional launch after setup. The uninstaller runs `bloodroot explorer-column disable`, removes the autostart entry if present, and cleans the opt-in's `ExplorerColumn` directory and cached `Windows.Storage.pdb`.
-- **Version and release automation.** The current release line is **0.14.0**. Edit `package.json`, run `node scripts/sync-version.mjs`, and `node scripts/sync-version.mjs --check` verifies the version constants agree; that check is part of the release build. Merging a version bump to `main` runs `.github/workflows/release.yml`, which builds the hook DLL, `dist/bloodroot.exe` and the Setup EXE, uploads both raw (unarchived) artifacts, and creates the matching `v<version>` tag and GitHub Release with the raw `bloodroot.exe` and Setup executable attached. Pushing a matching `v<version>` tag runs the same checks; a tag that does not match `package.blood` fails the build. CodeQL analysis and Dependabot updates run alongside CI.
+- **Version and release automation.** The current release line is **0.15.0**. Edit `package.json`, run `node scripts/sync-version.mjs`, and `node scripts/sync-version.mjs --check` verifies the version constants agree; that check is part of the release build. Merging a version bump to `main` runs `.github/workflows/release.yml`, which builds the hook DLL, `dist/bloodroot.exe` and the Setup EXE, uploads both raw (unarchived) artifacts, and creates the matching `v<version>` tag and GitHub Release with the raw `bloodroot.exe` and Setup executable attached. Pushing a matching `v<version>` tag runs the same checks; a tag that does not match `package.blood` fails the build. CodeQL analysis and Dependabot updates run alongside CI.
 
 </details>
 

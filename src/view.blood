@@ -10,20 +10,22 @@ priv const COLLECTOR_ROW: f32 = 66.0
 
 pub struct Palette {
     dark: bool = false,
-    base: u32 = 0xfbfaf8, side: u32 = 0xf1efeb, panel: u32 = 0xf6f4f1,
-    control: u32 = 0xebe8e3, hover: u32 = 0xe5e1db, line: u32 = 0xdfdbd4,
-    text: u32 = 0x1a1918, second: u32 = 0x3b3835, dim: u32 = 0x6e6a65, muted: u32 = 0xa39e97,
-    accent: u32 = 0xc52b30, selected: u32 = 0xf6dfe1, button: u32 = 0xb8232c,
-    safe: u32 = 0x206b38, warn: u32 = 0x7e4f04, red: u32 = 0xb8232c, track: u32 = 0xded9d2,
+    base_top: u32 = 0xfbf6f0, base: u32 = 0xf5efe7, side: u32 = 0xede5dc,
+    panel_top: u32 = 0xfffaf4, panel: u32 = 0xfaf4ec,
+    control: u32 = 0xe8dfd5, hover: u32 = 0xdfd4c8, line: u32 = 0xd8cabc,
+    text: u32 = 0x211917, second: u32 = 0x403632, dim: u32 = 0x756a63, muted: u32 = 0xa79a91,
+    accent: u32 = 0xb91f3a, selected: u32 = 0xf4dce0, button: u32 = 0xae1b34,
+    safe: u32 = 0x1f6a42, warn: u32 = 0x84550a, red: u32 = 0xae1b34, track: u32 = 0xe3d8cc,
 }
 
 pub fn Bloodroot.ink(a: Bloodroot) -> Palette {
     if !a.nav.dark { return Palette {} }
     Palette {
-        dark: true, base: 0x0a0a0a, side: 0x0e0e0d, panel: 0x131211, control: 0x1b1a18,
-        hover: 0x2a2725, line: 0x2d2a27, text: 0xf2f2f2, second: 0xcfcfcf, dim: 0xa2a2a2, muted: 0x6e6e6e,
-        accent: 0xff4258, selected: 0x2e1318, button: 0xdc1f3a, safe: 0x7ccd8e,
-        warn: 0xe0ae57, red: 0xdc1f3a, track: 0x2a2725,
+        dark: true, base_top: 0x100b0c, base: 0x090808, side: 0x0c0a0a,
+        panel_top: 0x1a1415, panel: 0x130f10, control: 0x20191a,
+        hover: 0x2d2224, line: 0x36292b, text: 0xf7f0ee, second: 0xd5c7c4, dim: 0xa89693, muted: 0x766664,
+        accent: 0xff4d63, selected: 0x37161d, button: 0xd81e3b, safe: 0x7bd49a,
+        warn: 0xe6b45d, red: 0xe02a44, track: 0x2a2021,
     }
 }
 
@@ -76,8 +78,16 @@ priv fn font(pt: f32, bold: bool) -> ui.Font {
     ui.Font.sized(pt, if bold { ui.FACE_USER + 1 } else { ui.FACE_USER })
 }
 
+priv fn display_font(pt: f32, bold: bool) -> ui.Font {
+    ui.Font.sized(pt, if bold { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR })
+}
+
 priv fn fill(mut v: ui.View<UiMsg>, color: u32, radius: f32) -> ui.StyleId {
     v.style(ui.Style { bg: .Some(ui_rgb(color)), radius })
+}
+
+priv fn backdrop_style(mut v: ui.View<UiMsg>, p: Palette) -> ui.StyleId {
+    v.style(ui.Style { gradient: .Some(ui.Gradient { from: ui_rgb(p.base_top), to: ui_rgb(p.base), vertical: true }) })
 }
 
 priv fn point_box(x: f32, y: f32, w: f32, h: f32) -> ui.Box {
@@ -107,7 +117,8 @@ priv fn draw_text_with_role(mut v: ui.View<UiMsg>, key: str, x: f32, y: f32, w: 
     label: str, pt: f32, bold: bool, color: ui.Color, align: ui.TextAlign, heading: bool) {
     if w <= 0.0 || h <= 0.0 { return }
     let style = v.style(ui.Style {
-        font: font(pt, bold), text_align: .Some(align), color: .Some(color),
+        font: if heading { display_font(pt, bold) } else { font(pt, bold) },
+        text_align: .Some(align), color: .Some(color),
         skip_text_measure: true, text_trim: .Cap
     })
     v.stack(key, point_box(x, y, w, h)) { mut v =>
@@ -129,7 +140,7 @@ priv fn caption(mut v: ui.View<UiMsg>, key: str, x: f32, y: f32, w: f32, h: f32,
 
 priv fn heading_caption(mut v: ui.View<UiMsg>, key: str, x: f32, y: f32, w: f32, h: f32,
     label: str, pt: f32, bold: bool, color: u32, align: ui.TextAlign) {
-    let fitted = fit_text(mut v, label, font(pt, bold), w)
+    let fitted = fit_text(mut v, label, display_font(pt, bold), w)
     draw_text_with_role(mut v, key, x, y, w, h, fitted, pt, bold, ui_rgb(color), align, true)
 }
 
@@ -155,7 +166,10 @@ priv fn item_symbol(n: Node) -> str {
 }
 
 priv fn hot_area(mut v: ui.View<UiMsg>, key: str, x: f32, y: f32, w: f32, h: f32, bg: u32, hover: u32, action: UiMsg) {
-    let style = v.style(ui.Style { bg: .Some(ui_rgb(bg)), hover_bg: .Some(ui_rgb(hover)), radius: 6.0 })
+    let style = v.style(ui.Style {
+        bg: if bg == 0u32 { .None } else { .Some(ui_rgb(bg)) },
+        hover_bg: if hover == 0u32 { .None } else { .Some(ui_rgb(hover)) }, radius: 6.0,
+    })
     v.stack(key, point_box(x, y, w, h)) { mut v =>
         v.rect("hit", ui.Box { w: .Fixed(w), h: .Fixed(h), style })
         v.on_click(action.clone())
@@ -187,7 +201,10 @@ priv fn icon_button(mut v: ui.View<UiMsg>, key: str, x: f32, y: f32, symbol: str
     p: Palette, bg: u32, color: u32, hint: Tooltip) {
     v.stack(key, point_box(x, y, 32.0, 32.0)) { mut v =>
         if action != .Idle {
-            let style = v.style(ui.Style { bg: .Some(ui_rgb(bg)), hover_bg: .Some(ui_rgb(p.hover)), radius: 6.0 })
+            let style = v.style(ui.Style {
+                bg: if bg == p.base || bg == p.side { .None } else { .Some(ui_rgb(bg)) },
+                hover_bg: .Some(ui_rgb(p.hover)), radius: 6.0,
+            })
             v.rect("hit", ui.Box { w: .Fixed(32.0), h: .Fixed(32.0), style })
             v.on_click(action.clone())
             v.describe(0u8, tip_text(hint))
@@ -197,20 +214,39 @@ priv fn icon_button(mut v: ui.View<UiMsg>, key: str, x: f32, y: f32, symbol: str
     }
 }
 
+priv fn vector_icon_button(mut v: ui.View<UiMsg>, key: str, x: f32, y: f32, icon: SideIcon, action: UiMsg,
+    p: Palette, bg: u32, color: u32, hint: Tooltip) {
+    v.stack(key, point_box(x, y, 32.0, 32.0)) { mut v =>
+        if action != .Idle {
+            let style = v.style(ui.Style {
+                bg: if bg == p.base || bg == p.side { .None } else { .Some(ui_rgb(bg)) },
+                hover_bg: .Some(ui_rgb(p.hover)), radius: 6.0,
+            })
+            v.rect("hit", ui.Box { w: .Fixed(32.0), h: .Fixed(32.0), style })
+            v.on_click(action.clone())
+            v.describe(0u8, tip_text(hint))
+            tip(mut v, hint)
+        }
+        sidebar_icon(mut v, 6.0, 6.0, icon, if action == .Idle { p.muted } else { color })
+    }
+}
+
 priv fn button(mut v: ui.View<UiMsg>, key: str, x: f32, y: f32, width: f32, height: f32,
     label: str, action: UiMsg, p: Palette, bg: u32) {
-    let outline = bg == p.base
-    let disabled = action == .Idle
-    let ink = if disabled { p.dim } else if outline { p.text } else { 0xffffff }
-    let style = v.style(ui.Style {
-        bg: .Some(ui_rgb(if disabled { p.control } else { bg })), color: .Some(ui_rgb(ink)), radius: 6.0,
-        hover_bg: .Some(if disabled { ui_rgb(p.control) } else if outline { ui_rgb(p.hover) } else { ui_rgb(bg).mix_srgb(ui_rgb(0x000000), 0.09) }),
-        font: font(13.5, true), pad: ui.Insets.zero(), text_trim: .Cap, text_align: .Some(.Center),
-        border_w: if outline { 1.0 } else { 0.0 }, border: .Some(ui_rgb(p.track))
-    })
     v.stack(key, point_box(x, y, width, height)) { mut v =>
-        v.button_box("button", label, .Fixed(width), .Fixed(height), style, action.clone())
-        if disabled { v.describe(ui.DISABLED, label) }
+        if bg == p.base || bg == p.panel || bg == p.control || action == .Idle {
+            if action != .Idle { hot_area(mut v, "hit", 0.0, 0.0, width, height, 0u32, p.hover, action.clone()) }
+            caption(mut v, "label", 0.0, 0.0, width, height, label, 13.0, true,
+                if action == .Idle { p.muted } else { p.text }, .Center)
+            if action == .Idle { v.describe(ui.DISABLED, label) }
+        } else {
+            let style = v.style(ui.Style {
+                bg: .Some(ui_rgb(bg)), color: .Some(ui_rgb(0xffffff)), radius: 7.0,
+                hover_bg: .Some(ui_rgb(bg).mix_srgb(ui_rgb(0x000000), 0.09)),
+                font: font(13.0, true), pad: ui.Insets.zero(), text_trim: .Cap, text_align: .Some(.Center),
+            })
+            v.button_box("button", label, .Fixed(width), .Fixed(height), style, action.clone())
+        }
         if action is .Collect(_) { v.describe(0u8, tip_text(.Add)); tip(mut v, .Add) }
         if action is .Remove(_) { v.describe(0u8, tip_text(.Remove)); tip(mut v, .Remove) }
     }
@@ -218,9 +254,7 @@ priv fn button(mut v: ui.View<UiMsg>, key: str, x: f32, y: f32, width: f32, heig
 
 priv fn collect_toggle(mut v: ui.View<UiMsg>, key: str, x: f32, y: f32,
     added: bool, disabled: bool, finding: u64, p: Palette) {
-    let bg = if disabled { p.control } else if added { p.selected } else { p.panel }
-    let hover = if disabled { p.control } else if added { p.selected } else { p.hover }
-    let style = v.style(ui.Style { bg: .Some(ui_rgb(bg)), hover_bg: .Some(ui_rgb(hover)), radius: 6.0 })
+    let style = v.style(ui.Style { hover_bg: if disabled { .None } else { .Some(ui_rgb(p.hover)) }, radius: 6.0 })
     v.stack(key, point_box(x, y, 28.0, 28.0)) { mut v =>
         v.rect("hit", ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), style })
         if !disabled {
@@ -229,6 +263,31 @@ priv fn collect_toggle(mut v: ui.View<UiMsg>, key: str, x: f32, y: f32,
         }
         caption(mut v, "mark", 0.0, 0.0, 28.0, 28.0, if added { "✓" } else { "＋" }, 15.0, true,
             if disabled { p.muted } else if added { p.accent } else { p.second }, .Center)
+    }
+}
+
+priv fn text_action(mut v: ui.View<UiMsg>, key: str, x: f32, y: f32, width: f32, height: f32,
+    label: str, action: UiMsg, p: Palette, strong: bool, align: ui.TextAlign) {
+    v.stack(key, point_box(x, y, width, height)) { mut v =>
+        if action != .Idle {
+            hot_area(mut v, "hit", 0.0, 0.0, width, height, 0u32, p.hover, action.clone())
+        }
+        caption(mut v, "label", 0.0, 0.0, width, height, label, 12.5, true,
+            if action == .Idle { p.muted } else if strong { p.accent } else { p.text }, align)
+    }
+}
+
+priv fn prose_text(mut v: ui.View<UiMsg>, key: str, x: f32, y: f32, w: f32, h: f32,
+    label: str, pt: f32, bold: bool, color: u32, align: ui.TextAlign) {
+    if w <= 0.0 || h <= 0.0 { return }
+    let face = display_font(pt, bold)
+    let fitted = fit_text(mut v, label, face, w)
+    let style = v.style(ui.Style {
+        font: face, text_align: .Some(align), color: .Some(ui_rgb(color)),
+        skip_text_measure: true, text_trim: .Cap,
+    })
+    v.stack(key, point_box(x, y, w, h)) { mut v =>
+        v.text_box("text", fitted, .Fixed(w), .Fixed(h), style)
     }
 }
 
