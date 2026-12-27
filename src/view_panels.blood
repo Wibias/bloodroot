@@ -187,7 +187,7 @@ priv fn Bloodroot.settings_panel(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, h:
             if index_on || index_busy { p.accent } else if a.index_connected { p.warn } else { p.muted }, .Left)
     }
     caption(mut v, "explorer-title", 24.0, 492.0, room, 26.0, "Good to know", 16.0, true, p.text, .Left)
-    paragraph(mut v, "Explorer opt-ins and Bloodroot Index are per-user and reversible. Explorer folder sizes hooks only explorer.exe and downloads Microsoft public symbols once; some security tools may warn about injected modules. Index runs only after you turn it on here. Both can be turned off at any time without touching your files.", 24.0, 520.0, room, 5, p)
+    paragraph(mut v, "Explorer opt-ins and Bloodroot Index are per-user and reversible. Explorer folder sizes hooks only explorer.exe and downloads Microsoft public symbols once; some security tools may warn about injected modules. Index runs only after you turn it on. Both can be turned off at any time without touching your files.", 24.0, 520.0, room, 5, p)
     caption(mut v, "more", 24.0, h - 48.0, room, 22.0, "Nothing here changes your files.", 12.0, false, p.muted, .Left)
 }
 

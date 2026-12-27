@@ -9,7 +9,7 @@ pub const CLI_USAGE: str = """
 Usage:
   bloodroot                     open the app
   bloodroot PATH                open the app and scan PATH
-  bloodroot scan PATH [--json | --csv] [--depth N] [--top N]
+  bloodroot scan PATH [--json | --csv] [--depth N] [--top N] [--mft]
   bloodroot findings [PATH] [--json]
   bloodroot worktrees [PATH] [--json] [--online]
   bloodroot duplicates [PATH] [--min-size N] [--top N] [--json]
@@ -28,6 +28,8 @@ Usage:
   --depth N   levels of folders to list below PATH (default 2)
   --top N     largest items to list in each folder; the rest are added up into one
               "other" entry (default 20)
+  --mft       scan PATH through the disk's MFT instead of walking folders; needs
+              NTFS and an already elevated process, and reads the whole MFT
 
 """
 
@@ -42,6 +44,7 @@ priv struct CliOptions {
     depth: u64 = DEFAULT_DEPTH
     depth_given: bool = false
     top: u64 = DEFAULT_TOP
+    mft: bool = false
 }
 
 priv fn parse_cli(args: Vec<str>) -> Result<CliOptions, str> {
@@ -73,6 +76,7 @@ priv fn parse_cli(args: Vec<str>) -> Result<CliOptions, str> {
             },
             "--json" if end == arg.len() => { opts.json = true },
             "--csv" if opts.scan && end == arg.len() => { opts.csv = true },
+            "--mft" if opts.scan && end == arg.len() => { opts.mft = true },
             "--online" if opts.worktrees && end == arg.len() => { opts.online = true },
             "--depth" | "--top" if opts.scan => {
                 let value = if end < arg.len() {
@@ -222,8 +226,8 @@ priv fn cli_output(opts: CliOptions) -> Result<str, str> needs { Platform, std.s
     let tree = if opts.scan {
         let depth = if opts.csv { if opts.depth_given { opts.depth } else { 256u64 } }
             else if opts.json { opts.depth } else { 1 }
-        scan_tree(root, .Report(depth))
-    } else { scan_tree(root, .Findings) }
+        scan_tree(root, .Report(depth), opts.mft)
+    } else { scan_tree(root, .Findings, opts.mft) }
     if tree.is_empty() { return .Err("couldn't read $root") }
     if opts.scan {
         if opts.csv { return .Ok(scan_csv(tree)) }

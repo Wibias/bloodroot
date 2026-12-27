@@ -137,6 +137,68 @@ static int find_dir(const MftDir* dirs, size_t count, uint64_t record) {
     return -1;
 }
 
+static int path_next_component(const uint16_t* path, size_t len, size_t* pos,
+                               const uint16_t** comp, size_t* comp_len) {
+    size_t p = *pos;
+    if (p == 0u) {
+        if (len < 2u || path[1] != L':') return -1;
+        p = 2u;
+    }
+    for (;;) {
+        while (p < len && (path[p] == L'/' || path[p] == L'\\')) p++;
+        if (p >= len) { *pos = p; return 0; }
+        size_t start = p;
+        while (p < len && path[p] != L'/' && path[p] != L'\\') p++;
+        size_t n = p - start;
+        if (n == 1u && path[start] == L'.') continue;
+        if (n == 2u && path[start] == L'.' && path[start + 1u] == L'.') return -1;
+        *pos = p;
+        *comp = path + start;
+        *comp_len = n;
+        return 1;
+    }
+}
+
+static int mft_name_eq(const uint8_t* utf8, size_t utf8_len, const uint16_t* comp, size_t comp_units) {
+    if (utf8_len == comp_units) {
+        size_t i = 0u;
+        while (i < utf8_len && utf8[i] < 0x80u && (uint16_t)utf8[i] == comp[i]) i++;
+        if (i == utf8_len) return 1;
+    }
+    if (utf8_len == 0u || utf8_len > 1020u || comp_units > 1024u) return 0;
+    wchar_t wbuf[1024];
+    int n = MultiByteToWideChar(CP_UTF8, 0, (const char*)utf8, (int)utf8_len, wbuf, 1024);
+    if (n <= 0) return 0;
+    return CompareStringOrdinal(wbuf, n, (const wchar_t*)comp, (int)comp_units, TRUE) == CSTR_EQUAL;
+}
+
+static int resolve_target_dir(const MftDir* dirs, size_t count, const Arena* names,
+                              const uint16_t* root, size_t root_len, uint64_t* target_out) {
+    uint64_t current = 5u;
+    if (root == NULL || root_len < 2u || root[1] != L':') return 0;
+    size_t pos = 0u;
+    for (;;) {
+        const uint16_t* comp = NULL;
+        size_t comp_len = 0u;
+        int step = path_next_component(root, root_len, &pos, &comp, &comp_len);
+        if (step < 0) return 0;
+        if (step == 0) break;
+        int found = -1;
+        for (size_t i = 0u; i < count; i++) {
+            if (dirs[i].record == 5u) continue;
+            if ((dirs[i].parent & BROOT_RECORD_MASK) != current) continue;
+            if (mft_name_eq(names->bytes + dirs[i].name_off, dirs[i].name_len, comp, comp_len)) {
+                found = (int)i;
+                break;
+            }
+        }
+        if (found < 0) return 0;
+        current = dirs[found].record;
+    }
+    *target_out = current;
+    return 1;
+}
+
 static uint32_t dir_hash(uint64_t record) {
     uint32_t h = (uint32_t)record ^ (uint32_t)(record >> 32);
     h ^= h >> 16; h *= 0x7feb352du;
@@ -269,7 +331,6 @@ static int collect_dirs(uint64_t volume, MftDir** out_dirs, size_t* out_count, A
     qsort(dirs, count, sizeof(MftDir), dir_record_cmp);
     int root_idx = find_dir(dirs, count, 5u);
     if (root_idx < 0) { free(dirs); return 0; }
-    dirs[root_idx].node_ix = 0u;
     *out_dirs = dirs;
     *out_count = count;
     return 1;
@@ -334,9 +395,9 @@ static int kids_cmp(const void* left, const void* right) {
 
 int32_t bloodroot_ntfs_scan_tree(uint64_t writer, const uint16_t* root, size_t root_len,
                                  uint8_t* out, size_t out_cap) {
-    if (!writer || !root || !out || out_cap < 32u) return -1;
+    if (!writer || !root || root_len < 2u || !out || out_cap < 32u) return -1;
     int32_t open_err = 0;
-    uint64_t volume = bloodroot_ntfs_open(root, root_len, &open_err);
+    uint64_t volume = bloodroot_ntfs_open(root, 2u, &open_err);
     if (!volume) return -1;
     int touched = 0;
     Arena names;
@@ -348,6 +409,21 @@ int32_t bloodroot_ntfs_scan_tree(uint64_t writer, const uint16_t* root, size_t r
         free(names.bytes);
         return -1;
     }
+    uint64_t target_record = 5u;
+    if (!resolve_target_dir(dirs, dir_count, &names, root, root_len, &target_record)) {
+        bloodroot_ntfs_close(volume);
+        free(names.bytes);
+        free(dirs);
+        return -1;
+    }
+    int target_idx = find_dir(dirs, dir_count, target_record);
+    if (target_idx < 0) {
+        bloodroot_ntfs_close(volume);
+        free(names.bytes);
+        free(dirs);
+        return -1;
+    }
+    dirs[target_idx].node_ix = 0u;
     // Rewind the open handle for the file pass instead of reopening the volume.
     bloodroot_ntfs_rewind(volume);
     MftScan s;

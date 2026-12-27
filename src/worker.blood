@@ -82,7 +82,28 @@ pub fn Worker.perform(w: Worker, id: u64, move action: Operation) -> Update need
             // A new generation may have cancelled us between dequeue and reset.
             if w.generation.load(.Acquire) != id { return .Complete { tree: Tree {}, findings: [] } }
             w.active.store(id, .Release)
-            let tree = scan_progress_to(path, w.progress, w.cancelled, .Live, save_dir)
+            let tree: Tree = Tree {}
+            let used_helper = false
+            if !save_dir.is_empty() && mft_drive_root(path)
+                && !bloodroot_index.ipc_is_elevated_shared()
+                && bloodroot_index.ipc_volume_fs(path) == "NTFS" {
+                let exe = bloodroot_index.ipc_current_exe()
+                if !exe.is_empty() {
+                    w.progress.with { mut p => p.current = "Waiting for administrator approval…" }
+                    let params = "--mft-helper \"${path}\" \"${save_dir}\""
+                    let code = bloodroot_index.ipc_runas_shared(exe, params)
+                    if code == 0 {
+                        let loaded = load_saved_tree(save_dir)
+                        if !loaded.is_empty() {
+                            tree = move loaded
+                            used_helper = true
+                        }
+                    }
+                }
+            }
+            if !used_helper {
+                tree = scan_progress_to(path, w.progress, w.cancelled, .Live, save_dir)
+            }
             w.active.store(0, .Release)
             let early = w.progress.with { mut p =>
                 let entries = std.mem.take(mut p.early_findings)
