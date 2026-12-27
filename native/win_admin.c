@@ -17,6 +17,16 @@ int32_t bloodroot_admin_elevated(void) {
     return (ok && elevation.TokenIsElevated != 0u) ? 1 : 0;
 }
 
+// Large scans keep their finished tree in a file-backed mapping. After the
+// worker has walked it to build findings, return those clean cache pages to
+// the OS standby list instead of leaving hundreds of MB resident while idle.
+int32_t bloodroot_admin_trim_working_set(void) {
+    if (!SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1)) {
+        return -(int32_t)GetLastError();
+    }
+    return 0;
+}
+
 static wchar_t* bloodroot_wide(const uint16_t* text, size_t len);
 int32_t bloodroot_volume_fs(const uint16_t* path, size_t len, uint8_t* out, size_t cap);
 

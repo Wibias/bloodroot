@@ -317,8 +317,9 @@ static int ntfs_resolve_data_size(NtfsHandle* nh, const uint8_t* rec, size_t rec
 // (0 when the record is unused, an extension record, or has no name), or -1
 // when out is too small.
 // kind_filter: 0 = files and directories, 1 = directories only (primary
-// name), 2 = files only (all hard-link names). Filtering exits as soon as the
-// first $FILE_NAME reveals a record of the other kind.
+// name), 2 = files only (all hard-link names), 3 = primary directories plus
+// all file names (the scanner's single-pass filter). Filtering exits as soon
+// as the first $FILE_NAME reveals a record of the other kind.
 static int64_t parse_record_ex(NtfsHandle* nh, const uint8_t* raw, size_t raw_len, uint32_t record_no,
                                uint8_t* out, size_t out_cap, uint32_t kind_filter) {
     if (raw == NULL || raw_len < 48u || memcmp(raw, "FILE", 4) != 0) return 0;
@@ -378,6 +379,7 @@ static int64_t parse_record_ex(NtfsHandle* nh, const uint8_t* raw, size_t raw_le
                     fattrs[nnames] = fn_attrs;
                     fnmodified[nnames] = ntfs_local_unix_time(ntfs_rd64(v + 0x10));
                     nnames++;
+                    if (kind_filter == 3u && (fn_attrs & (FILE_ATTRIBUTE_DIRECTORY | 0x10000000u)) != 0u) break;
                 }
             }
         } else if (type == 0x20u && attr_list_len == 0u) {

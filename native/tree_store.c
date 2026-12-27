@@ -23,6 +23,11 @@
 #define BR_HANDLE_MAGIC 0x48525442u
 #define BR_SEEN_MAGIC 0x53525442u
 #define BR_IO_BUF (256u * 1024u)
+// Node views are mapped in small windows. The full sparse node file is 4.48 GB
+// at its maximum, and mapping all of it made every written node page count
+// against the process working set during scans.
+#define BR_NODE_WINDOW_NODES 65536u
+#define BR_NODE_WINDOW_SLOTS 4u
 
 #pragma pack(push, 1)
 typedef struct {
@@ -106,6 +111,13 @@ typedef struct {
 } BrOut;
 
 typedef struct {
+    uint32_t win;
+    int used;
+    uint8_t* ptr;
+    uint64_t stamp;
+} BrNodeWindow;
+
+typedef struct {
     uint32_t magic;
     wchar_t* final_path;
     int ephemeral;
@@ -115,7 +127,9 @@ typedef struct {
     wchar_t* final_tmp_path;
     HANDLE node_file;
     HANDLE node_map;
-    uint8_t* nodes;
+    BrNodeWindow windows[BR_NODE_WINDOW_SLOTS];
+    uint32_t last_window;
+    uint64_t window_clock;
     uint64_t node_count;
     BrOut names;
     BrOut edges;
@@ -319,8 +333,6 @@ static BrWriter* br_writer_create(const wchar_t* final_path, int ephemeral) {
     }
     w->node_map = CreateFileMappingW(w->node_file, NULL, PAGE_READWRITE, 0u, 0u, NULL);
     if (!w->node_map) { goto fail_node; }
-    w->nodes = (uint8_t*)MapViewOfFile(w->node_map, FILE_MAP_ALL_ACCESS, 0u, 0u, (SIZE_T)maxlen.QuadPart);
-    if (!w->nodes) { goto fail_node; }
     return w;
 fail_node:
     if (w->node_map) CloseHandle(w->node_map);
@@ -331,9 +343,65 @@ fail_node:
     return NULL;
 }
 
+static void br_writer_unmap_windows(BrWriter* w) {
+    if (!w) return;
+    for (uint32_t i = 0u; i < BR_NODE_WINDOW_SLOTS; i++) {
+        if (w->windows[i].ptr) UnmapViewOfFile(w->windows[i].ptr);
+        w->windows[i].ptr = NULL;
+        w->windows[i].used = 0;
+    }
+    w->last_window = 0u;
+}
+
+static BrNode* br_writer_node_window(BrWriter* w, uint64_t ix) {
+    if (!w || w->magic != BR_WRITER_MAGIC || !w->node_map || ix >= BR_MAX_NODES) return NULL;
+    uint64_t win = ix / (uint64_t)BR_NODE_WINDOW_NODES;
+    uint32_t slot = (uint32_t)(ix % (uint64_t)BR_NODE_WINDOW_NODES);
+    uint32_t last = w->last_window;
+    if (last < BR_NODE_WINDOW_SLOTS && w->windows[last].used && (uint64_t)w->windows[last].win == win) {
+        w->windows[last].stamp = ++w->window_clock;
+        return (BrNode*)(w->windows[last].ptr + (uint64_t)slot * sizeof(BrNode));
+    }
+    BrNodeWindow* hit = NULL;
+    BrNodeWindow* free_slot = NULL;
+    for (uint32_t i = 0u; i < BR_NODE_WINDOW_SLOTS; i++) {
+        BrNodeWindow* c = &w->windows[i];
+        if (c->used && (uint64_t)c->win == win) { hit = c; w->last_window = i; break; }
+        if (!c->used && !free_slot) free_slot = c;
+    }
+    if (hit) {
+        hit->stamp = ++w->window_clock;
+        return (BrNode*)(hit->ptr + (uint64_t)slot * sizeof(BrNode));
+    }
+    BrNodeWindow* dst = free_slot;
+    if (!dst) {
+        dst = &w->windows[0];
+        for (uint32_t i = 1u; i < BR_NODE_WINDOW_SLOTS; i++) {
+            if (w->windows[i].stamp < dst->stamp) dst = &w->windows[i];
+        }
+        if (dst->ptr) UnmapViewOfFile(dst->ptr);
+        dst->ptr = NULL;
+        dst->used = 0;
+    }
+    uint64_t first = win * (uint64_t)BR_NODE_WINDOW_NODES;
+    uint64_t left = BR_MAX_NODES - first;
+    uint64_t count = left < (uint64_t)BR_NODE_WINDOW_NODES ? left : (uint64_t)BR_NODE_WINDOW_NODES;
+    uint64_t offset = first * sizeof(BrNode);
+    SIZE_T length = (SIZE_T)(count * sizeof(BrNode));
+    uint8_t* p = (uint8_t*)MapViewOfFile(w->node_map, FILE_MAP_ALL_ACCESS,
+        (DWORD)(offset >> 32u), (DWORD)(offset & 0xffffffffULL), length);
+    if (!p) return NULL;
+    dst->win = (uint32_t)win;
+    dst->used = 1;
+    dst->ptr = p;
+    dst->stamp = ++w->window_clock;
+    w->last_window = (uint32_t)(dst - &w->windows[0]);
+    return (BrNode*)(p + (uint64_t)slot * sizeof(BrNode));
+}
+
 static void br_writer_dispose(BrWriter* w) {
     if (!w) return;
-    if (w->nodes) UnmapViewOfFile(w->nodes);
+    br_writer_unmap_windows(w);
     if (w->node_map) CloseHandle(w->node_map);
     if (w->node_file) { CloseHandle(w->node_file); DeleteFileW(w->node_path); }
     br_out_release(&w->edges);
@@ -366,7 +434,9 @@ static int br_writer_node(BrWriter* w, const uint8_t* name, size_t name_len,
     memset(&n, 0, sizeof(n));
     n.name_off = noff; n.name_len = (uint32_t)name_len; n.parent = parent;
     n.size = size; n.items = items; n.modified = modified; n.kind = (uint16_t)kind;
-    memcpy(w->nodes + w->node_count * sizeof(BrNode), &n, sizeof(BrNode));
+    BrNode* dst = br_writer_node_window(w, w->node_count);
+    if (!dst) { w->failed = 1; return 0; }
+    memcpy(dst, &n, sizeof(BrNode));
     *out_ix = w->node_count;
     w->node_count += 1u;
     return 1;
@@ -375,7 +445,8 @@ static int br_writer_node(BrWriter* w, const uint8_t* name, size_t name_len,
 static int br_writer_children_u64(BrWriter* w, uint32_t ix, const uint64_t* kids, size_t count) {
     if (!w || w->magic != BR_WRITER_MAGIC || w->failed || (uint64_t)ix >= w->node_count) return 0;
     if ((uint64_t)count > 0xffffffffULL || w->edge_count > 0xffffffffULL - (uint64_t)count) { w->failed = 1; return 0; }
-    BrNode* n = (BrNode*)(w->nodes + (uint64_t)ix * sizeof(BrNode));
+    BrNode* n = br_writer_node_window(w, (uint64_t)ix);
+    if (!n) { w->failed = 1; return 0; }
     n->child_start = (uint32_t)w->edge_count;
     n->child_count = (uint32_t)count;
     uint32_t chunk[4096];
@@ -398,7 +469,8 @@ static int br_writer_children_u64(BrWriter* w, uint32_t ix, const uint64_t* kids
 static int br_writer_children_u64_source(BrWriter* w, uint32_t ix, const uint8_t* raw, size_t count, uint64_t node_count) {
     if (!w || w->magic != BR_WRITER_MAGIC || w->failed || (uint64_t)ix >= w->node_count) return 0;
     if ((uint64_t)count > 0xffffffffULL || w->edge_count > 0xffffffffULL - (uint64_t)count) return 0;
-    BrNode* n = (BrNode*)(w->nodes + (uint64_t)ix * sizeof(BrNode));
+    BrNode* n = br_writer_node_window(w, (uint64_t)ix);
+    if (!n) { w->failed = 1; return 0; }
     n->child_start = (uint32_t)w->edge_count;
     n->child_count = (uint32_t)count;
     uint32_t chunk[4096];
@@ -422,7 +494,8 @@ static int br_writer_children_u64_source(BrWriter* w, uint32_t ix, const uint8_t
 static int br_writer_finish_dir(BrWriter* w, uint32_t ix, uint64_t size, uint64_t items,
     const uint64_t* kids, size_t count) {
     if (!w || w->magic != BR_WRITER_MAGIC || w->failed || (uint64_t)ix >= w->node_count) return 0;
-    BrNode* n = (BrNode*)(w->nodes + (uint64_t)ix * sizeof(BrNode));
+    BrNode* n = br_writer_node_window(w, (uint64_t)ix);
+    if (!n) return 0;
     n->size = size;
     n->items = items;
     return br_writer_children_u64(w, ix, kids, count);
@@ -486,13 +559,25 @@ static wchar_t* br_writer_emit_final(BrWriter* w, const uint8_t* root, size_t ro
     int ok = io != NULL;
     DWORD wrote = 0;
     if (ok && (!WriteFile(out, &hdr, sizeof(hdr), &wrote, NULL) || wrote != sizeof(hdr))) ok = 0;
-    // Nodes from the mapped sparse temp file.
+    // Stream nodes through the bounded mapping windows instead of keeping the
+    // whole sparse temp table resident in the process working set.
     if (ok) {
-        uint64_t at = 0u, total = w->node_count * sizeof(BrNode);
-        while (at < total) {
-            DWORD take = (DWORD)((total - at) > 0x7fffffffu ? 0x7fffffffu : (total - at));
-            if (!WriteFile(out, w->nodes + at, take, &wrote, NULL) || wrote != take) { ok = 0; break; }
-            at += take;
+        uint64_t first = 0u;
+        while (first < w->node_count) {
+            BrNode* base = br_writer_node_window(w, first);
+            if (!base) { ok = 0; break; }
+            uint64_t in_window = (uint64_t)BR_NODE_WINDOW_NODES - (first % (uint64_t)BR_NODE_WINDOW_NODES);
+            uint64_t count = w->node_count - first;
+            if (count > in_window) count = in_window;
+            uint64_t bytes = count * sizeof(BrNode);
+            uint64_t at = 0u;
+            while (at < bytes) {
+                DWORD take = (DWORD)((bytes - at) > 0x7fffffffu ? 0x7fffffffu : (bytes - at));
+                if (!WriteFile(out, (const uint8_t*)base + at, take, &wrote, NULL) || wrote != take) { ok = 0; break; }
+                at += wrote;
+            }
+            if (!ok) break;
+            first += count;
         }
     }
     if (ok) ok = br_write_zeros(out, (node_cap - w->node_count) * sizeof(BrNode), io, BR_IO_BUF);
@@ -760,6 +845,31 @@ uint64_t bloodroot_tree_writer_begin_temp(void) {
     return (uint64_t)(uintptr_t)wr;
 }
 
+// Opens an auto-deleted spill file next to the writer's own temporary files.
+// The MFT scanner keeps compact file records there while the raw $MFT is read
+// once; closing the handle (or process exit) removes it from disk.
+int64_t bloodroot_tree_writer_spill_file(uint64_t handle) {
+    BrWriter* w = (BrWriter*)(uintptr_t)handle;
+    if (!w || w->magic != BR_WRITER_MAGIC || !w->node_path) return 0;
+    size_t nl = wcslen(w->node_path);
+    const wchar_t suffix[] = L".nodes";
+    size_t sl = 6u;
+    if (nl <= sl || wcscmp(w->node_path + nl - sl, suffix) != 0) return 0;
+    const wchar_t spill_suffix[] = L".mftspill";
+    size_t pl = 9u;
+    size_t base_len = nl - sl;
+    wchar_t* path = (wchar_t*)malloc((base_len + pl + 1u) * sizeof(wchar_t));
+    if (!path) return 0;
+    memcpy(path, w->node_path, base_len * sizeof(wchar_t));
+    memcpy(path + base_len, spill_suffix, (pl + 1u) * sizeof(wchar_t));
+    HANDLE h = CreateFileW(path, GENERIC_READ | GENERIC_WRITE | DELETE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, CREATE_ALWAYS,
+        FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    free(path);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    return (int64_t)(uintptr_t)h;
+}
+
 uint64_t bloodroot_tree_writer_node(uint64_t handle, const uint8_t* name, size_t name_len,
     uint32_t kind, uint32_t parent, uint64_t size, uint64_t items, uint64_t modified) {
     BrWriter* w = (BrWriter*)(uintptr_t)handle;
@@ -778,8 +888,9 @@ int32_t bloodroot_tree_writer_finish_dir(uint64_t handle, uint32_t ix, uint64_t 
 
 int32_t bloodroot_tree_writer_set_size_items(uint64_t handle, uint32_t ix, uint64_t size, uint64_t items) {
     BrWriter* w = (BrWriter*)(uintptr_t)handle;
-    if (!w || w->magic != BR_WRITER_MAGIC || !w->nodes || (uint64_t)ix >= w->node_count) return -1;
-    BrNode* n = (BrNode*)(w->nodes + (uint64_t)ix * sizeof(BrNode));
+    if (!w || w->magic != BR_WRITER_MAGIC || (uint64_t)ix >= w->node_count) return -1;
+    BrNode* n = br_writer_node_window(w, (uint64_t)ix);
+    if (!n) return -1;
     n->size = size;
     n->items = items;
     return 0;
@@ -790,12 +901,47 @@ int32_t bloodroot_tree_writer_set_size_items(uint64_t handle, uint32_t ix, uint6
 // with allocated = 0 (not recorded).
 int32_t bloodroot_tree_writer_set_allocated(uint64_t handle, uint32_t ix, uint64_t allocated) {
     BrWriter* w = (BrWriter*)(uintptr_t)handle;
-    if (!w || w->magic != BR_WRITER_MAGIC || !w->nodes || (uint64_t)ix >= w->node_count) return -1;
+    if (!w || w->magic != BR_WRITER_MAGIC || (uint64_t)ix >= w->node_count) return -1;
     uint64_t units = (allocated + 511u) / 512u;
     if (units > 0x0000FFFFFFFFFFFFULL) units = 0x0000FFFFFFFFFFFFULL;
-    BrNode* n = (BrNode*)(w->nodes + (uint64_t)ix * sizeof(BrNode));
+    BrNode* n = br_writer_node_window(w, (uint64_t)ix);
+    if (!n) return -1;
     n->reserved = (uint32_t)(units & 0xFFFFFFFFULL);
     n->flags = (uint16_t)(units >> 32u);
+    return 0;
+}
+
+uint32_t bloodroot_tree_writer_node_count(uint64_t handle) {
+    BrWriter* w = (BrWriter*)(uintptr_t)handle;
+    if (!w || w->magic != BR_WRITER_MAGIC || w->node_count > 0xffffffffULL) return 0u;
+    return (uint32_t)w->node_count;
+}
+
+int32_t bloodroot_tree_writer_node_parent(uint64_t handle, uint32_t ix, uint32_t* parent) {
+    BrWriter* w = (BrWriter*)(uintptr_t)handle;
+    if (!w || w->magic != BR_WRITER_MAGIC || !parent || (uint64_t)ix >= w->node_count) return -1;
+    BrNode* n = br_writer_node_window(w, (uint64_t)ix);
+    if (!n) return -1;
+    *parent = n->parent;
+    return 0;
+}
+
+int32_t bloodroot_tree_writer_node_size(uint64_t handle, uint32_t ix, uint64_t* size) {
+    BrWriter* w = (BrWriter*)(uintptr_t)handle;
+    if (!w || w->magic != BR_WRITER_MAGIC || !size || (uint64_t)ix >= w->node_count) return -1;
+    BrNode* n = br_writer_node_window(w, (uint64_t)ix);
+    if (!n) return -1;
+    *size = n->size;
+    return 0;
+}
+
+int32_t bloodroot_tree_writer_node_info(uint64_t handle, uint32_t ix, uint32_t* parent, uint64_t* size) {
+    BrWriter* w = (BrWriter*)(uintptr_t)handle;
+    if (!w || w->magic != BR_WRITER_MAGIC || !parent || !size || (uint64_t)ix >= w->node_count) return -1;
+    BrNode* n = br_writer_node_window(w, (uint64_t)ix);
+    if (!n) return -1;
+    *parent = n->parent;
+    *size = n->size;
     return 0;
 }
 

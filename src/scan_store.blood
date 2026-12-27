@@ -43,13 +43,14 @@ pub fn RestoreChannel.release(move r: RestoreChannel) {
     std.sync.Channel.release(move r.channel)
 }
 
-pub fn load_restored_scan(state_dir: str) -> Option<RestoredScan> needs { Platform, WinListSys } {
+pub fn load_restored_scan(state_dir: str) -> Option<RestoredScan> needs { Platform, WinListSys, bloodroot_index.WinIpcSys } {
     let scan = load_scan_from(state_dir)?
     let findings = from_tree(scan.tree, Bases.for_root(scan.tree.root_path))
+    bloodroot_index.ipc_trim_working_set()
     .Some(RestoredScan { scan, findings })
 }
 
-pub fn restore_in_background(restore: RestoreChannel, restore_saved: bool, state_dir: str) needs { Platform, WinListSys } {
+pub fn restore_in_background(restore: RestoreChannel, restore_saved: bool, state_dir: str) needs { Platform, WinListSys, bloodroot_index.WinIpcSys } {
     let result: Option<RestoredScan> = if restore_saved { load_restored_scan(state_dir) } else { .None }
     restore.send(move result)
 }

@@ -128,6 +128,7 @@ pub shareable extern service WinIpcSys {
     fn wait_handle(handle: i64, timeout_ms: i32) -> i32 = "bloodroot_ipc_wait_handle";
     fn exit_handle(handle: i64) -> i32 = "bloodroot_ipc_exit_handle";
     fn close_handle(handle: i64) -> i32 = "bloodroot_ipc_close_handle";
+    fn trim_working_set() -> i32 = "bloodroot_admin_trim_working_set";
 }
 
 pub shareable extern service WinAdminSys {
@@ -136,6 +137,7 @@ pub shareable extern service WinAdminSys {
     fn drive_type(path: [u16]) -> i32 = "bloodroot_drive_type";
     fn volume_fs(path: [u16], mut out: [u8]) -> i32 = "bloodroot_volume_fs";
     fn exe_path(mut out: [u8]) -> i32 = "bloodroot_admin_exe";
+    fn trim_working_set() -> i32 = "bloodroot_admin_trim_working_set";
 }
 
 pub const IPC_PIPE_NAME: str = "BloodrootIndex.v1"
@@ -165,6 +167,8 @@ pub fn ipc_runas(exe: str, params: str) -> i32 needs { WinAdminSys } {
 }
 
 pub fn ipc_is_elevated_shared() -> bool needs { WinIpcSys } { WinIpcSys.elevated() != 0 }
+
+pub fn ipc_trim_working_set() needs { WinIpcSys } { let _ = WinIpcSys.trim_working_set() }
 
 pub fn ipc_runas_shared(exe: str, params: str) -> i32 needs { WinIpcSys } {
     let wide_exe = std.utf16.utf8_to_utf16(exe)
