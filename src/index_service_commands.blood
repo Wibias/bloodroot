@@ -137,13 +137,15 @@ priv fn stop_pipe_service() needs { WinIpcSys, std.sys.Clock } {
 pub fn cmd_service(o: IndexArgs) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, WinIpcSys, WinAdminSys } {
     let action = o.query.trim()
     if action == "status" {
-        let (installed, detail) = run_schtasks(["/Query", "/TN", SERVICE_TASK, "/FO", "LIST"])
-        if installed {
-            let _ = std.sys.Stdio.write_out_or_broken_pipe("autostart task: installed (runs at logon with highest privileges)\n") ?? false
-            return cmd_status(o)
+        let st = WinIpcSys.service_state()
+        if st == -1060i32 {
+            let _ = std.sys.Stdio.write_out_or_broken_pipe("windows service: not installed\n") ?? false
+        } else if st >= 0i32 {
+            let label = if st == 4i32 { "running" } else if st == 1i32 { "stopped" } else { "state ${st}" }
+            let _ = std.sys.Stdio.write_out_or_broken_pipe("windows service: installed (${label})\n") ?? false
+        } else {
+            let _ = std.sys.Stdio.write_out_or_broken_pipe("windows service: status failed (${st})\n") ?? false
         }
-        let _ = std.sys.Stdio.write_out_or_broken_pipe("autostart task: not installed\n") ?? false
-        let _ = detail
         return cmd_status(o)
     }
     if action != "install" && action != "uninstall" && action != "start" && action != "stop" {
@@ -160,89 +162,60 @@ pub fn cmd_service(o: IndexArgs) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.
         let rc = ipc_runas(exe, "index service ${action} --elevated")
         if rc == 0 {
             if load_service_result().is_empty() {
-                write_service_result(action, true, if action == "install" { "Installed. Waiting for the Index service to start…" } else { "Logon task removed." })
+                write_service_result(action, true, if action == "install" { "Installed Windows service." } else { "Windows service removed." })
             }
-            let _ = std.sys.Stdio.write_out_or_broken_pipe("autostart task: ${action} completed\n") ?? false
+            let _ = std.sys.Stdio.write_out_or_broken_pipe("windows service: ${action} completed\n") ?? false
             return 0u8
         }
         if rc == -1223 {
-            write_service_result(action, false, "Elevation was cancelled; the logon task was not changed.")
-            std.sys.Stdio.eprintln("bloodroot index: elevation was cancelled; the logon task was not changed")
+            write_service_result(action, false, "Elevation was cancelled; the Windows service was not changed.")
+            std.sys.Stdio.eprintln("bloodroot index: elevation was cancelled; the Windows service was not changed")
         } else {
-            if load_service_result().is_empty() {
-                write_service_result(action, false, "Elevated task setup failed (code ${rc}).")
-            }
-            std.sys.Stdio.eprintln("bloodroot index: elevated task setup failed (${rc})")
+            if load_service_result().is_empty() { write_service_result(action, false, "Elevated service setup failed (code ${rc}).") }
+            std.sys.Stdio.eprintln("bloodroot index: elevated service setup failed (${rc})")
         }
         return 1u8
     }
     if action == "install" {
-        let exe = current_exe().replace("/", "\\")
-        let command = "\"${exe}\" index serve --all --interval 2000 --quiet"
-        let (ok, msg) = run_schtasks(["/Create", "/F", "/TN", SERVICE_TASK, "/SC", "ONLOGON", "/RL", "HIGHEST", "/TR", command])
-        if !ok {
-            write_service_result("install", false, "Couldn’t create the logon task: ${msg}")
-            std.sys.Stdio.eprintln("bloodroot index: couldn't create the logon task: ${msg}")
+        let rc = WinIpcSys.service_install()
+        if rc != 0i32 {
+            let msg = "Couldn’t create/start the BloodrootIndex Windows service (Win32 ${-rc})."
+            write_service_result("install", false, msg)
+            std.sys.Stdio.eprintln("bloodroot index: ${msg}")
             return 1u8
         }
-        stop_pipe_service()
-        let (started, smsg) = run_schtasks(["/Run", "/TN", SERVICE_TASK])
-        if !started {
-            let removed = run_schtasks(["/Delete", "/F", "/TN", SERVICE_TASK]).0
-            let detail = if removed { "Windows created the logon task but couldn’t start it; the task was removed again." } else { "Windows created the logon task but couldn’t start it." }
-            write_service_result("install", false, detail)
-            std.sys.Stdio.eprintln("bloodroot index: ${detail} (${smsg})")
-            return 1u8
-        }
-        write_service_result("install", true, "Installed. Waiting for the Index service to start…")
-        let out = "installed: BloodrootIndex runs at logon with highest privileges and was started now\n"
-        let _ = smsg
-        let _ = std.sys.Stdio.write_out_or_broken_pipe(out) ?? false
+        write_service_result("install", true, "Installed Windows service and started it.")
+        let _ = std.sys.Stdio.write_out_or_broken_pipe("installed: BloodrootIndex Windows service (auto start, LocalSystem) and started now\n") ?? false
         return 0u8
     }
     if action == "uninstall" {
-        let _ = run_schtasks(["/End", "/TN", SERVICE_TASK])
-        stop_pipe_service()
-        let (ok, msg) = run_schtasks(["/Delete", "/F", "/TN", SERVICE_TASK])
-        if !ok {
-            write_service_result("uninstall", false, "Couldn’t remove the logon task: ${msg}")
-            std.sys.Stdio.eprintln("bloodroot index: couldn't remove the logon task: ${msg}")
+        let rc = WinIpcSys.service_uninstall()
+        if rc != 0i32 {
+            let msg = "Couldn’t remove the BloodrootIndex Windows service (Win32 ${-rc})."
+            write_service_result("uninstall", false, msg)
+            std.sys.Stdio.eprintln("bloodroot index: ${msg}")
             return 1u8
         }
-        write_service_result("uninstall", true, "Logon task removed.")
-        let _ = std.sys.Stdio.write_out_or_broken_pipe("uninstalled: BloodrootIndex autostart removed\n") ?? false
+        write_service_result("uninstall", true, "Windows service removed.")
+        let _ = std.sys.Stdio.write_out_or_broken_pipe("uninstalled: BloodrootIndex Windows service removed\n") ?? false
         return 0u8
     }
     if action == "stop" {
-        let (ok, msg) = run_schtasks(["/End", "/TN", SERVICE_TASK])
-        if !ok {
-            // The service may have been started by hand without a task.
-            let h = ipc_connect()
-            if h > 0i64 {
-                let _ = ipc_send_line(h, request_json("shutdown", "", 0u64, ""))
-                let _ = ipc_recv_line(h, IPC_MAX_RESPONSE)
-                let _ = WinIpcSys.close(h)
-                let _ = std.sys.Stdio.write_out_or_broken_pipe("stopped: index service asked to shut down\n") ?? false
-                return 0u8
-            }
-            std.sys.Stdio.eprintln("bloodroot index: couldn't stop the service: ${msg}")
-            return 1u8
+        let rc = WinIpcSys.service_stop()
+        if rc == 0i32 {
+            let _ = std.sys.Stdio.write_out_or_broken_pipe("stopped: BloodrootIndex Windows service\n") ?? false
+            return 0u8
         }
-        let _ = std.sys.Stdio.write_out_or_broken_pipe("stopped: BloodrootIndex task ended\n") ?? false
+        let _ = stop_pipe_service()
+        std.sys.Stdio.eprintln("bloodroot index: couldn't stop the service (${rc})")
+        return 1u8
+    }
+    let rc = WinIpcSys.service_start()
+    if rc == 0i32 {
+        let _ = std.sys.Stdio.write_out_or_broken_pipe("started: BloodrootIndex Windows service\n") ?? false
         return 0u8
     }
-    // start
-    stop_pipe_service()
-    let (ok, msg) = run_schtasks(["/Run", "/TN", SERVICE_TASK])
-    if ok {
-        let _ = std.sys.Stdio.write_out_or_broken_pipe("started: BloodrootIndex task\n") ?? false
-        return 0u8
-    }
-    if !o.elevated_child && !ipc_is_elevated() {
-        let rc = ipc_runas(current_exe(), "index service start --elevated")
-        if rc == 0 { return 0u8 }
-    }
-    std.sys.Stdio.eprintln("bloodroot index: couldn't start the service (${msg}); install it first with: bloodroot index service install")
+    std.sys.Stdio.eprintln("bloodroot index: couldn't start the service (${rc}); install it first with: bloodroot index service install")
     1u8
 }
 

@@ -45,6 +45,7 @@ pub fn cmd_serve(o: IndexArgs) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Cl
     }
     let elevated = ipc_is_elevated()
     let roots: Vec<str> = if o.all_drives || !o.drive_given { local_drives() } else { [o.drive.clone()] }
+    for f in load_index_folders() { if !roots.contains(f) { roots.push(f.clone()) } }
     if roots.is_empty() {
         if !o.quiet { std.sys.Stdio.eprintln("bloodroot index: no local drives to index") }
         return 1u8
@@ -315,9 +316,20 @@ priv fn snapshot_drives(shared: ServiceShared) -> Vec<ServiceDrive> {
 
 priv fn service_maintenance(shared: ServiceShared, elevated: bool, interval_ms: u64, build_missing: bool) needs { std.sys.Clock, std.sys.Fs, WinAdminSys, WinIpcSys, WinListSys, NtfsSys } {
     let last_update: u64 = 0u64
+    let last_folder: u64 = 0u64
     loop {
         if shared.stop.load(.Acquire) { break }
         let now = now_ms()
+        if now >= last_folder + 60_000u64 {
+            last_folder = now
+            shared.state.with { mut st =>
+                for i in 0..st.slots.len() {
+                    if st.slots[i].has_index && st.slots[i].state == "ready" && !is_drive_root(st.slots[i].root.clone()) {
+                        st.slots[i].rebuild = true
+                    }
+                }
+            }
+        }
         let build = shared.state.with { mut st => take_build(mut st, build_missing) }
         if build is .Some(item) {
             run_build(shared, elevated, item)
@@ -417,6 +429,12 @@ priv fn finish_slot(shared: ServiceShared, slot: u64, root: str, error: str) nee
 }
 
 priv fn run_build(shared: ServiceShared, elevated: bool, item: WorkItem) needs { std.sys.Fs, WinAdminSys, WinIpcSys } {
+    if !is_drive_root(item.root.clone()) {
+        let args: Vec<str> = ["index", "build", item.root.clone(), "--walk", "--no-elevate"]
+        let ok = run_child(current_exe(), args)
+        finish_slot(shared, item.slot, item.root.clone(), if ok { "" } else { "folder build command failed" })
+        return
+    }
     let args: Vec<str> = ["index", "build", item.root.clone(), "--no-elevate"]
     if !elevated { args.push("--walk") }
     let ok = run_child(current_exe(), args)

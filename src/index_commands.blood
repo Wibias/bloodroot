@@ -23,13 +23,14 @@ priv fn walk_totals(path: str, depth: u64, mut scratch: Vec<u8>, mut seen: Set<u
 }
 
 pub fn cmd_build(o: IndexArgs) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, WinListSys, NtfsSys, WinAdminSys, WinIpcSys } {
-    let all = o.all_drives || !o.drive_given
-    let roots: Vec<str> = if all { local_drives() } else { [o.drive.clone()] }
+    let folder_root: Option<str> = if !o.query.is_empty() { .Some(normalize_path(o.query.clone())) } else { .None }
+    let all = o.all_drives || (!o.drive_given && folder_root.is_none())
+    let roots: Vec<str> = if folder_root is .Some(f) { [f.clone()] } else if all { local_drives() } else { [o.drive.clone()] }
     if roots.is_empty() {
         std.sys.Stdio.eprintln("bloodroot index: no local drives found")
         return 1u8
     }
-    if !o.walk && !o.no_elevate && !o.elevated_child && !ipc_is_elevated() {
+    if folder_root.is_none() && !o.walk && !o.no_elevate && !o.elevated_child && !ipc_is_elevated() {
         let any_ntfs = false
         for root in roots { if drive_is_ntfs(root) { any_ntfs = true } }
         if any_ntfs {
@@ -51,8 +52,11 @@ pub fn cmd_build(o: IndexArgs) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Cl
     let out = ""
     for root in roots {
         let started = now_ms()
-        let ntfs = drive_is_ntfs(root)
-        let built: Result<NtfsIndex, u32> = if !o.walk && elevated && ntfs {
+        let is_folder = folder_root.is_some()
+        let ntfs = if is_folder { false } else { drive_is_ntfs(root) }
+        let built: Result<NtfsIndex, u32> = if is_folder {
+            .Ok(build_dir_index(root))
+        } else if !o.walk && elevated && ntfs {
             match build_mft_index(root) {
                 .Ok(idx) => .Ok(move idx),
                 .Err(rc) => {
@@ -61,7 +65,8 @@ pub fn cmd_build(o: IndexArgs) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Cl
                 }
             }
         } else {
-            if !o.walk && !ntfs { std.sys.Stdio.eprintln("bloodroot index: ${root} is not NTFS (${volume_fs(root_path(root))}); using a directory-walk snapshot") }
+            if is_folder { }
+            else if !o.walk && !ntfs { std.sys.Stdio.eprintln("bloodroot index: ${root} is not NTFS (${volume_fs(root_path(root))}); using a directory-walk snapshot") }
             else if !o.walk { std.sys.Stdio.eprintln("bloodroot index: no elevation for ${root}; using a directory-walk snapshot") }
             .Ok(build_dir_index(root))
         }

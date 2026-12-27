@@ -29,6 +29,8 @@ Usage:
       Ask a running service for its drives, states and live update mode.
   bloodroot index service install|uninstall|start|stop|status
       Manage the per-user logon task (install/uninstall prompt for elevation).
+  bloodroot index folder add|remove PATH | list
+      Add or remove non-NTFS/network folder roots for the Index service.
 """
 
 pub struct IndexArgs {
@@ -157,6 +159,11 @@ pub fn index_cli(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.
     if command == "--help" || command == "-h" || command == "help" {
         let _ = std.sys.Stdio.write_out_or_broken_pipe(INDEX_USAGE) ?? false
         return 0u8
+    }
+    if command == "folder" {
+        let rest: Vec<str> = []
+        for i in 1..args.len() { rest.push(args[i].clone()) }
+        return cmd_folder(rest)
     }
     if command != "build" && command != "search" && command != "update" && command != "watch" && command != "info" && command != "verify" && command != "serve" && command != "status" && command != "service" {
         std.sys.Stdio.eprintln("bloodroot index: unknown command ${std.json.encode(command)}\n\n${INDEX_USAGE}")
