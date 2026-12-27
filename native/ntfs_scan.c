@@ -218,7 +218,7 @@ static uint32_t ensure_dir_node(MftScan* s, size_t idx) {
         size_t di = chain[n];
         MftDir* d = &s->dirs[di];
         uint64_t ix64 = bloodroot_tree_writer_node(s->writer,
-            s->names->bytes + d->name_off, d->name_len, 1u, parent_node, 0u, 0u, d->modified);
+            s->names->bytes + d->name_off, d->name_len, 0u, parent_node, 0u, 0u, d->modified);
         if (ix64 == UINT64_MAX || ix64 > 0xFFFFFFFDu) return BROOT_SKIP_NODE;
         uint32_t ix = (uint32_t)ix64;
         if (ix != s->dir_nodes || ix >= s->dir_count + 1u || !ensure_node_cap(s, (size_t)ix + 1u)) {
@@ -300,7 +300,7 @@ static int emit_files(MftScan* s, uint64_t volume, size_t* created_dirs) {
                         uint64_t size = e[5] == 0u ? ntfs_rd64(e + 24u) : 0u;
                         uint64_t modified = ntfs_rd64(e + 40u);
                         uint64_t ix64 = bloodroot_tree_writer_node(s->writer, e + BROOT_MFT_HEADER, nl,
-                            0u, parent_ix, size, 1u, modified);
+                            1u, parent_ix, size, 1u, modified);
                         if (ix64 == UINT64_MAX || ix64 > 0xFFFFFFFDu || !ensure_node_cap(s, (size_t)ix64 + 1u)) {
                             ok = 0; break;
                         }

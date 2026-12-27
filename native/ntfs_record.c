@@ -133,6 +133,184 @@ int ntfs_utf16_to_utf8(const uint8_t* src, size_t units, char* out, size_t out_c
     return n > 0 ? n : 0;
 }
 
+static int ntfs_read_volume(NtfsHandle* nh, uint64_t offset, uint8_t* dst, size_t len) {
+    if (!nh || nh->volume == INVALID_HANDLE_VALUE) return 0;
+    LARGE_INTEGER pos;
+    pos.QuadPart = (LONGLONG)offset;
+    if (!SetFilePointerEx(nh->volume, pos, NULL, FILE_BEGIN)) return 0;
+    size_t done = 0u;
+    while (done < len) {
+        DWORD got = 0u;
+        size_t left = len - done;
+        DWORD want = (DWORD)(left > 0x100000u ? 0x100000u : left);
+        if (!ReadFile(nh->volume, dst + done, want, &got, NULL) || got == 0u) return 0;
+        done += got;
+    }
+    return 1;
+}
+
+// Reads a non-resident attribute with unnamed data (used for $ATTRIBUTE_LIST)
+// into out. Reads aligned clusters from the volume and copies real_size bytes.
+static int ntfs_read_nonresident(NtfsHandle* nh, const uint8_t* attr, size_t attr_len,
+                                 uint8_t* out, size_t need) {
+    if (!nh || attr_len < 64u || need == 0u || nh->cluster == 0u) return 0;
+    uint16_t run_off = ntfs_rd16(attr + 32u);
+    if (run_off < 64u || run_off > attr_len) return 0;
+    uint8_t* cluster_buf = (uint8_t*)malloc(nh->cluster);
+    if (!cluster_buf) return 0;
+    size_t pos = run_off, done = 0u;
+    int64_t lcn = 0;
+    int ok = 0;
+    while (pos < attr_len && done < need) {
+        uint8_t hdr = attr[pos++];
+        if (hdr == 0u) break;
+        unsigned lsz = hdr & 0x0Fu, osz = (hdr >> 4u) & 0x0Fu;
+        if (lsz == 0u || lsz > 8u || osz > 8u || pos + lsz + osz > attr_len) goto done;
+        uint64_t clusters = 0u;
+        for (unsigned i = 0; i < lsz; i++) clusters |= (uint64_t)attr[pos + i] << (8u * i);
+        pos += lsz;
+        int sparse = osz == 0u;
+        if (!sparse) {
+            lcn += rdi(attr + pos, osz);
+            pos += osz;
+            if (lcn < 0) goto done;
+        }
+        if (clusters == 0u) goto done;
+        if (clusters > (UINT64_MAX / nh->cluster)) goto done;
+        uint64_t run_bytes = clusters * (uint64_t)nh->cluster;
+        while (run_bytes > 0u && done < need) {
+            size_t take = (size_t)(run_bytes > (uint64_t)nh->cluster ? nh->cluster : run_bytes);
+            if (take > need - done) take = need - done;
+            if (sparse) {
+                memset(out + done, 0, take);
+            } else {
+                if (!ntfs_read_volume(nh, (uint64_t)lcn * (uint64_t)nh->cluster, cluster_buf, nh->cluster)) goto done;
+                memcpy(out + done, cluster_buf, take);
+                lcn++;
+            }
+            done += take;
+            run_bytes -= take;
+        }
+    }
+    ok = done >= need;
+done:
+    free(cluster_buf);
+    return ok;
+}
+
+static int ntfs_attr_list_bytes(NtfsHandle* nh, const uint8_t* rec, size_t rec_len,
+                                size_t attr_off, size_t attr_len, uint8_t** out, size_t* out_len) {
+    if (!nh || attr_len < 16u || attr_off + attr_len > rec_len) return 0;
+    const uint8_t* attr = rec + attr_off;
+    if (attr[8] == 0u) {
+        if (attr_len < 24u) return 0;
+        uint32_t vlen = ntfs_rd32(attr + 16u);
+        uint16_t voff = ntfs_rd16(attr + 20u);
+        if (vlen == 0u || vlen > 0x100000u || voff < 24u || (size_t)voff + vlen > attr_len) return 0;
+        uint8_t* buf = (uint8_t*)malloc(vlen);
+        if (!buf) return 0;
+        memcpy(buf, attr + voff, vlen);
+        *out = buf;
+        *out_len = vlen;
+        return 1;
+    }
+    if (attr_len < 64u || ntfs_rd64(attr + 16u) != 0u) return 0;
+    uint64_t real_size = ntfs_rd64(attr + 48u);
+    if (real_size == 0u || real_size > 0x100000u) return 0;
+    uint8_t* buf = (uint8_t*)malloc((size_t)real_size);
+    if (!buf) return 0;
+    if (!ntfs_read_nonresident(nh, attr, attr_len, buf, (size_t)real_size)) { free(buf); return 0; }
+    *out = buf;
+    *out_len = (size_t)real_size;
+    return 1;
+}
+
+static int ntfs_fetch_record_bytes(NtfsHandle* nh, uint64_t record_no, uint8_t** out, size_t* out_len) {
+    if (!nh || nh->volume == INVALID_HANDLE_VALUE || record_no > 0xFFFFFFFFu) return 0;
+    size_t cap = 16u + (size_t)nh->record_size + 1024u;
+    uint8_t* buf = (uint8_t*)malloc(cap);
+    if (!buf) return 0;
+    NTFS_FILE_RECORD_INPUT_BUFFER in;
+    memset(&in, 0, sizeof(in));
+    in.FileReferenceNumber.QuadPart = (LONGLONG)record_no;
+    DWORD got = 0u;
+    if (!DeviceIoControl(nh->volume, FSCTL_GET_NTFS_FILE_RECORD, &in, sizeof(in), buf, (DWORD)cap, &got, NULL)) {
+        free(buf);
+        return 0;
+    }
+    size_t rec_off = offsetof(NTFS_FILE_RECORD_OUTPUT_BUFFER, FileRecordBuffer);
+    NTFS_FILE_RECORD_OUTPUT_BUFFER* rec_out = (NTFS_FILE_RECORD_OUTPUT_BUFFER*)buf;
+    size_t len = rec_out->FileRecordLength;
+    if (got < rec_off || len < 48u || rec_off + len > got || len > (size_t)nh->record_size + 64u) {
+        free(buf);
+        return 0;
+    }
+    uint8_t* rec = (uint8_t*)malloc(len);
+    if (!rec) { free(buf); return 0; }
+    memcpy(rec, buf + rec_off, len);
+    free(buf);
+    if (!ntfs_fixup(rec, len)) { free(rec); return 0; }
+    *out = rec;
+    *out_len = len;
+    return 1;
+}
+
+static int ntfs_record_data_size(const uint8_t* rec, size_t len, uint64_t* size_out) {
+    if (len < 48u || memcmp(rec, "FILE", 4) != 0) return 0;
+    if ((ntfs_rd16(rec + 0x16) & 1u) == 0u) return 0;
+    uint16_t first = ntfs_rd16(rec + 0x14);
+    uint32_t used = ntfs_rd32(rec + 0x18);
+    if (used < 48u || used > len) used = (uint32_t)len;
+    size_t off = first;
+    while (off + 4u <= used) {
+        uint32_t type = ntfs_rd32(rec + off);
+        if (type == 0xFFFFFFFFu) break;
+        uint32_t alen = ntfs_rd32(rec + off + 4u);
+        if (alen < 16u || off + alen > used) break;
+        if (type == 0x80u && rec[off + 9u] == 0u) {
+            if (rec[off + 8u] == 0u) {
+                if (alen >= 24u) { *size_out = ntfs_rd32(rec + off + 16u); return 1; }
+            } else if (alen >= 64u) {
+                *size_out = ntfs_rd64(rec + off + 48u);
+                return 1;
+            }
+        }
+        off += alen;
+    }
+    return 0;
+}
+
+static int ntfs_resolve_data_size(NtfsHandle* nh, const uint8_t* rec, size_t rec_len,
+                                  size_t list_off, size_t list_len, uint32_t base_record,
+                                  uint64_t* size_out) {
+    uint8_t* list = NULL;
+    size_t list_bytes = 0u;
+    if (!ntfs_attr_list_bytes(nh, rec, rec_len, list_off, list_len, &list, &list_bytes)) return 0;
+    int ok = 0;
+    size_t pos = 0u;
+    while (pos + 26u <= list_bytes) {
+        uint32_t etype = ntfs_rd32(list + pos);
+        uint16_t elen = ntfs_rd16(list + pos + 4u);
+        if (elen < 26u || pos + elen > list_bytes) break;
+        uint8_t nlen = list[pos + 6u];
+        uint64_t start_vcn = ntfs_rd64(list + pos + 8u);
+        uint64_t base_ref = ntfs_rd64(list + pos + 16u) & 0x0000FFFFFFFFFFFFULL;
+        if (etype == 0x80u && nlen == 0u && start_vcn == 0u && base_ref != (uint64_t)base_record) {
+            uint8_t* ext = NULL;
+            size_t ext_len = 0u;
+            if (ntfs_fetch_record_bytes(nh, base_ref, &ext, &ext_len)) {
+                uint64_t sz = 0u;
+                if (ntfs_record_data_size(ext, ext_len, &sz)) { *size_out = sz; ok = 1; }
+                free(ext);
+            }
+            if (ok) break;
+        }
+        pos += elen;
+    }
+    free(list);
+    return ok;
+}
+
 // Parses one MFT record. Writes one packed BloodrootMftEntry plus UTF-8 name
 // per non-DOS $FILE_NAME attribute (the first is the primary name, byte 5 of
 // the header is 1 for additional hard-link names). Returns bytes written
@@ -141,7 +319,7 @@ int ntfs_utf16_to_utf8(const uint8_t* src, size_t units, char* out, size_t out_c
 // kind_filter: 0 = files and directories, 1 = directories only (primary
 // name), 2 = files only (all hard-link names). Filtering exits as soon as the
 // first $FILE_NAME reveals a record of the other kind.
-static int64_t parse_record_ex(const uint8_t* raw, size_t raw_len, uint32_t record_no,
+static int64_t parse_record_ex(NtfsHandle* nh, const uint8_t* raw, size_t raw_len, uint32_t record_no,
                                uint8_t* out, size_t out_cap, uint32_t kind_filter) {
     if (raw == NULL || raw_len < 48u || memcmp(raw, "FILE", 4) != 0) return 0;
     // The record flags and base-record reference live in the first sector
@@ -166,6 +344,7 @@ static int64_t parse_record_ex(const uint8_t* raw, size_t raw_len, uint32_t reco
     uint32_t fattrs[64];
     uint64_t fnmodified[64];
     int nnames = 0;
+    size_t attr_list_off = 0u, attr_list_len = 0u;
     size_t off = first;
     while (off + 4u <= used) {
         uint32_t type = ntfs_rd32(rec + off);
@@ -201,10 +380,22 @@ static int64_t parse_record_ex(const uint8_t* raw, size_t raw_len, uint32_t reco
                     nnames++;
                 }
             }
+        } else if (type == 0x20u && attr_list_len == 0u) {
+            attr_list_off = off;
+            attr_list_len = alen;
         }
         off += alen;
     }
     if (nnames == 0) goto done;
+    if (!data_found && attr_list_len > 0u && nh != NULL) {
+        int is_dir = (fattrs[0] & (FILE_ATTRIBUTE_DIRECTORY | 0x10000000u)) != 0u;
+        uint64_t resolved = 0u;
+        if (!is_dir && ntfs_resolve_data_size(nh, rec, raw_len, attr_list_off, attr_list_len,
+                                              record_no, &resolved)) {
+            data_size = resolved;
+            data_found = 1;
+        }
+    }
     for (int i = 1; i < nnames; i++) {
         if (ns[0] == 0u && (ns[i] == 1u || ns[i] == 3u)) {
             const uint8_t* tp = names[0]; names[0] = names[i]; names[i] = tp;
@@ -267,7 +458,7 @@ done:
 }
 
 int64_t bloodroot_ntfs_parse_record(const uint8_t* raw, size_t raw_len, uint32_t record_no, uint8_t* out, size_t out_cap) {
-    return parse_record_ex(raw, raw_len, record_no, out, out_cap, 0u);
+    return parse_record_ex(NULL, raw, raw_len, record_no, out, out_cap, 0u);
 }
 
 // Streams the next batch of in-use MFT records packed as BloodrootMftEntry
@@ -292,7 +483,7 @@ static int64_t mft_next_ex(uint64_t handle, uint8_t* out, size_t out_cap, int32_
         if (used + BROOT_MFT_HEADER + BROOT_MAX_NAME > out_cap) {
             return used > 0 ? (int64_t)used : -1;
         }
-        int64_t n = parse_record_ex(raw, nh->record_size, (uint32_t)rec_no, out + used, out_cap - used, kind_filter);
+        int64_t n = parse_record_ex(nh, raw, nh->record_size, (uint32_t)rec_no, out + used, out_cap - used, kind_filter);
         if (n < 0) return used > 0 ? (int64_t)used : -1;
         if (n > 0) used += (size_t)n;
         nh->next_record++;
@@ -332,7 +523,7 @@ int64_t bloodroot_ntfs_record(uint64_t handle, uint64_t file_ref, uint8_t* out, 
     size_t rec_off = offsetof(NTFS_FILE_RECORD_OUTPUT_BUFFER, FileRecordBuffer);
     size_t rec_len = rec_out->FileRecordLength;
     if (got < rec_off || rec_len < 48u || rec_off + rec_len > got) { free(buf); return 0; }
-    int64_t n = bloodroot_ntfs_parse_record(buf + rec_off, rec_len, (uint32_t)rec_no, out, out_cap);
+    int64_t n = parse_record_ex(nh, buf + rec_off, rec_len, (uint32_t)rec_no, out, out_cap, 0u);
     free(buf);
     return n;
 }
