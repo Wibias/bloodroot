@@ -65,7 +65,7 @@ pub fn Bloodroot.scanning(a: Bloodroot, mut v: ui.View<UiMsg>) {
         button(mut v, "cancel", w - 114.0, 29.0, 85.0, 36.0, "Cancel", .CancelScan, p, p.base)
     }
     if s.tree.is_empty() {
-        mft_scan_stage(mut v, w, a.explore_height(), a.now, s.fraction, s.stage.clone(), p)
+        mft_scan_stage(mut v, w, a.explore_height(), a.now, s.fraction, s.stage, p)
     } else {
         a.chart_view(mut v)
     }
@@ -90,60 +90,133 @@ pub fn Bloodroot.scanning(a: Bloodroot, mut v: ui.View<UiMsg>) {
     }
 }
 
+priv const MFT_TEXT_H: f32 = 250.0
+
+@derive(Copy)
+priv struct MftStageLayout {
+    anim_x: f32,
+    anim_w: f32,
+    anim_h: f32,
+    text_x: f32,
+    text_w: f32,
+    text_y: f32,
+    text_h: f32,
+    scale: f32,
+    cy: f32,
+    reach: f32,
+}
+
+// The animation owns the right column and the text owns the left one. Keeping
+// the root reach inside its column means moving veins can never cross a glyph,
+// even while the window is at its minimum supported size.
+priv fn mft_stage_layout(w: f32, h: f32) -> MftStageLayout {
+    let anim_w = std.num.clamp(w * 0.46, 288.0, 560.0)
+    let anim_x = std.num.max(0.0, w - anim_w - 12.0)
+    let text_x = 40.0
+    let text_w = std.num.max(180.0, anim_x - text_x - 24.0)
+    let scale = std.num.clamp(std.num.min(anim_w / 420.0, h / 520.0), 0.62, 1.0)
+    let half = anim_w * 0.5
+    let reach = std.num.max(120.0, ((half - 12.0) / scale - 16.0) / 0.755)
+    let top_ext = 78.0 * scale
+    let bottom_ext = (22.0 + 0.88 * reach) * scale
+    let top_margin = std.num.max(10.0, (h - top_ext - bottom_ext) * 0.5)
+    let cy = top_margin + top_ext
+    let text_y = std.num.max(12.0, (h - MFT_TEXT_H) * 0.5)
+    MftStageLayout { anim_x, anim_w, anim_h: h, text_x, text_w, text_y, text_h: MFT_TEXT_H, scale, cy, reach }
+}
+
 priv fn mft_scan_stage(mut v: ui.View<UiMsg>, w: f32, h: f32, now: u64, fraction: f32, stage: str, p: Palette) {
+    let layout = mft_stage_layout(w, h)
     let prog = std.num.clamp(fraction, 0.0, 1.0)
     let t = (now % 7000u64).to_f32() / 7000.0
     let pulse = 0.5 + 0.5 * std.f32.sin((now % 1100u64).to_f32() / 1100.0 * motion.TAU)
-    let cx = w * 0.5
-    let cy = std.num.max(110.0, h * 0.30)
-    let core = 30.0 + 4.0 * pulse
-    v.canvas_static("mft-veins", ui.Size { w, h }) { mut c =>
-        let mid = ui.canvas.Pt.new(cx, cy)
-        let dim = ui.Color.from_rgb(0x3a141d, 0.9)
-        let hot = ui.Color.from_rgb(0xff5a70, 0.9)
-        let soft = ui.Color.from_rgb(0xffa8b4, 0.55)
-        c.arc(mid, core + 18.0, 0.0, motion.TAU, ui.canvas.StrokeStyle { width: 1.2, ink: dim })
-        c.arc(mid, core + 18.0, t * motion.TAU, t * motion.TAU + 1.05, ui.canvas.StrokeStyle { width: 2.6, ink: hot })
-        c.arc(mid, core + 27.0, -t * motion.TAU * 0.7, -t * motion.TAU * 0.7 + 0.72, ui.canvas.StrokeStyle { width: 1.8, ink: soft })
-        if prog > 0.001 { c.arc(mid, core + 42.0, -1.5707963, -1.5707963 + motion.TAU * prog, ui.canvas.StrokeStyle { width: 3.0, ink: ui.Color.from_rgb(0xffc6cf, 0.85) }) }
-        c.arc(mid, core, 0.0, motion.TAU, ui.canvas.StrokeStyle { width: 2.0, ink: hot })
-        c.arc(mid, core * 0.55, 0.0, motion.TAU, ui.canvas.StrokeStyle { width: 1.5, ink: soft })
-        for i in 0..10u64 {
-            let fi = i.to_f32()
-            let dir: f32 = if i % 2u64 == 0u64 { 1.0 } else { -1.0 }
-            let spread = (fi - 4.5) * 0.19
-            let reach = (h - cy) * (0.54 + 0.34 * ((i * 7u64 + 3u64) % 5u64).to_f32() / 5.0)
-            let prev_x = cx
-            let prev_y = cy + core * 0.5
-            for k in 1..7u64 {
-                let s = k.to_f32() / 6.0
-                let sway = std.f32.sin(s * 5.2 + t * motion.TAU + fi * 1.7) * (7.0 + 8.0 * s)
-                let x = cx + std.f32.sin(spread) * reach * s * dir + sway
-                let y = cy + core * 0.5 + std.f32.cos(spread) * reach * s
-                c.line(ui.canvas.Pt.new(prev_x, prev_y), ui.canvas.Pt.new(x, y),
-                    ui.canvas.StrokeStyle { width: 3.4 - 2.2 * s, ink: ui.Color.from_rgb(0xff3f59, 0.16 + 0.36 * (1.0 - s) + 0.10 * pulse) })
-                if k == 6u64 {
-                    c.arc(ui.canvas.Pt.new(x, y), 2.4 + 1.4 * pulse, 0.0, motion.TAU,
-                        ui.canvas.StrokeStyle { width: 2.2, ink: ui.Color.from_rgb(0xffb8c3, 0.75) })
+    let s = layout.scale
+    let ink_w = std.num.max(0.74, s)
+    let core = (30.0 + 4.0 * pulse) * s
+    let cx = layout.anim_w * 0.5
+    let cy = layout.cy
+    let dim_rgb: u32 = if p.dark { 0x3a141d } else { 0xe3c6cb }
+    let hot_rgb: u32 = if p.dark { 0xff5a70 } else { 0xd22543 }
+    let soft_rgb: u32 = if p.dark { 0xffa8b4 } else { 0xd86176 }
+    let arc_rgb: u32 = if p.dark { 0xffc6cf } else { 0xb8232c }
+    let vein_rgb: u32 = if p.dark { 0xff3f59 } else { 0xd6334f }
+    let node_rgb: u32 = if p.dark { 0xffe0e6 } else { 0xb8232c }
+    v.stack("mft-stage", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+        v.stack("mft-art", point_box(layout.anim_x, 0.0, layout.anim_w, layout.anim_h)) { mut v =>
+            v.canvas_static("mft-veins", ui.Size { w: layout.anim_w, h: layout.anim_h }) { mut c =>
+                let mid = ui.canvas.Pt.new(cx, cy)
+                c.arc(mid, core + 18.0 * s, 0.0, motion.TAU, ui.canvas.StrokeStyle { width: 1.2 * ink_w, ink: ui.Color.from_rgb(dim_rgb, 0.9) })
+                c.arc(mid, core + 18.0 * s, t * motion.TAU, t * motion.TAU + 1.05, ui.canvas.StrokeStyle { width: 2.6 * ink_w, ink: ui.Color.from_rgb(hot_rgb, 0.9) })
+                c.arc(mid, core + 27.0 * s, -t * motion.TAU * 0.7, -t * motion.TAU * 0.7 + 0.72, ui.canvas.StrokeStyle { width: 1.8 * ink_w, ink: ui.Color.from_rgb(soft_rgb, 0.55) })
+                if prog > 0.001 { c.arc(mid, core + 42.0 * s, -1.5707963, -1.5707963 + motion.TAU * prog, ui.canvas.StrokeStyle { width: 3.0 * ink_w, ink: ui.Color.from_rgb(arc_rgb, 0.85) }) }
+                c.arc(mid, core, 0.0, motion.TAU, ui.canvas.StrokeStyle { width: 2.0 * ink_w, ink: ui.Color.from_rgb(hot_rgb, 0.9) })
+                c.arc(mid, core * 0.55, 0.0, motion.TAU, ui.canvas.StrokeStyle { width: 1.5 * ink_w, ink: ui.Color.from_rgb(soft_rgb, 0.55) })
+                for i in 0..10u64 {
+                    let fi = i.to_f32()
+                    let dir: f32 = if i % 2u64 == 0u64 { 1.0 } else { -1.0 }
+                    let spread = (fi - 4.5) * 0.19
+                    let reach = layout.reach * (0.54 + 0.34 * ((i * 7u64 + 3u64) % 5u64).to_f32() / 5.0) * s
+                    let prev_x = cx
+                    let prev_y = cy + core * 0.5
+                    for k in 1..7u64 {
+                        let f = k.to_f32() / 6.0
+                        let sway = std.f32.sin(f * 5.2 + t * motion.TAU + fi * 1.7) * (7.0 + 8.0 * f) * s
+                        let x = cx + std.f32.sin(spread) * reach * f * dir + sway
+                        let y = cy + core * 0.5 + std.f32.cos(spread) * reach * f
+                        c.line(ui.canvas.Pt.new(prev_x, prev_y), ui.canvas.Pt.new(x, y),
+                            ui.canvas.StrokeStyle { width: (3.4 - 2.2 * f) * ink_w, ink: ui.Color.from_rgb(vein_rgb, 0.16 + 0.36 * (1.0 - f) + 0.10 * pulse) })
+                        if k == 6u64 {
+                            c.arc(ui.canvas.Pt.new(x, y), (2.4 + 1.4 * pulse) * s, 0.0, motion.TAU,
+                                ui.canvas.StrokeStyle { width: 2.2 * ink_w, ink: ui.Color.from_rgb(soft_rgb, 0.75) })
+                        }
+                        prev_x = x
+                        prev_y = y
+                    }
+                    let travel = (t * 2.0 + fi * 0.13) % 1.0
+                    let ts = 0.12 + 0.88 * travel
+                    let tx = cx + std.f32.sin(spread) * reach * ts * dir + std.f32.sin(ts * 5.2 + fi * 1.7) * (7.0 + 8.0 * ts) * s
+                    let ty = cy + core * 0.5 + std.f32.cos(spread) * reach * ts
+                    c.arc(ui.canvas.Pt.new(tx, ty), (3.0 + 2.0 * pulse) * s, 0.0, motion.TAU,
+                        ui.canvas.StrokeStyle { width: 3.0 * ink_w, ink: ui.Color.from_rgb(node_rgb, 0.85) })
                 }
-                prev_x = x
-                prev_y = y
             }
-            let travel = (t * 2.0 + fi * 0.13) % 1.0
-            let ts = 0.12 + 0.88 * travel
-            let tx = cx + std.f32.sin(spread) * reach * ts * dir + std.f32.sin(ts * 5.2 + fi * 1.7) * (7.0 + 8.0 * ts)
-            let ty = cy + core * 0.5 + std.f32.cos(spread) * reach * ts
-            c.arc(ui.canvas.Pt.new(tx, ty), 3.0 + 2.0 * pulse, 0.0, motion.TAU,
-                ui.canvas.StrokeStyle { width: 3.0, ink: ui.Color.from_rgb(0xffe0e6, 0.85) })
         }
+        let tx = layout.text_x
+        let ty = layout.text_y
+        let tw = layout.text_w
+        mark(mut v, tx, ty, 34.0, 3.0, p.accent, 1.5)
+        caption(mut v, "mft-kicker", tx, ty + 14.0, tw, 18.0, "ELEVATED MFT READER", 11.0, true, p.accent, .Left)
+        caption(mut v, "mft-title-a", tx, ty + 36.0, tw, 36.0, "Reading the NTFS", 27.0, true, p.text, .Left)
+        caption(mut v, "mft-title-b", tx, ty + 72.0, tw, 36.0, "Master File Table", 27.0, true, p.text, .Left)
+        caption(mut v, "mft-step", tx, ty + 116.0, tw, 24.0, stage, 14.5, false, p.second, .Left)
+        let pct = (prog * 100.0).round().to_u64()
+        let big = if pct > 0u64 { "${pct}%" } else { "…" }
+        caption(mut v, "mft-percent", tx, ty + 146.0, 164.0, 56.0, big, 42.0, true, p.accent, .Left)
+        let note = if pct > 0u64 { "of the MFT read" } else { "starting the direct read" }
+        caption(mut v, "mft-percent-note", tx + 146.0, ty + 175.0, std.num.max(60.0, tw - 146.0), 22.0, note, 12.5, false, p.dim, .Left)
+        caption(mut v, "mft-hint-a", tx, ty + 210.0, tw, 20.0, "Runs in the elevated MFT helper.", 12.5, false, p.dim, .Left)
+        caption(mut v, "mft-hint-b", tx, ty + 230.0, tw, 20.0, "Cancel stops the window scan.", 12.5, false, p.dim, .Left)
     }
-    let ty = std.num.max(cy + 78.0, h * 0.67)
-    caption(mut v, "mft-title", 0.0, ty, w, 34.0, "Reading the NTFS Master File Table", 24.0, true, p.text, .Center)
-    caption(mut v, "mft-step", 0.0, ty + 38.0, w, 24.0, stage, 14.0, false, p.dim, .Center)
-    let pct = (prog * 100.0).round().to_u64()
-    let big = if pct > 0u64 { "${pct}%" } else { "…" }
-    caption(mut v, "mft-percent", 0.0, ty + 68.0, w, 44.0, big, 30.0, true, p.accent, .Center)
-    caption(mut v, "mft-hint", 0.0, ty + 112.0, w, 22.0, "The direct MFT reader is working in the elevated helper · Cancel stops the window scan", 12.0, false, p.muted, .Center)
+}
+
+priv fn assert_mft_stage_layout(w: f32, h: f32) {
+    let l = mft_stage_layout(w, h)
+    assert l.text_x >= 40.0
+    assert l.text_w >= 280.0
+    assert l.text_x + l.text_w + 20.0 <= l.anim_x
+    assert l.anim_x + l.anim_w <= w
+    assert l.text_y + l.text_h <= h
+    let top_ext = 78.0 * l.scale
+    let bottom_ext = (22.0 + 0.88 * l.reach) * l.scale
+    assert l.cy - top_ext >= 0.0
+    assert l.cy + bottom_ext <= h
+    assert (0.755 * l.reach + 15.0) * l.scale <= l.anim_w * 0.5
+}
+
+test "the MFT stage gives its text and animation separate, non-overlapping columns at every supported size" {
+    assert_mft_stage_layout(690.0, 326.0)
+    assert_mft_stage_layout(1000.0, 546.0)
+    assert_mft_stage_layout(1300.0, 700.0)
 }
 
 pub fn Bloodroot.restoring_page(a: Bloodroot, mut v: ui.View<UiMsg>) {

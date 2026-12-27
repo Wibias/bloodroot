@@ -1,10 +1,25 @@
 # Changelog
 
+## 0.14.0 - 2026-12-27
+
+### Added
+
+- **Animated elevated MFT scan progress.** The hidden MFT helper reports its current pass (directory table, file records, tree build, snapshot finish), record progress, file/byte counts and percentage through a progress file. The non-elevated window polls it asynchronously and shows a live crimson root-network animation with an orbiting pulse, progress arc and travelling nodes while the helper works. The scan stage now reserves separate columns: the readable title, live phase, percentage and helper/cancel hints stay on the left, while the animation stays inside its own canvas on the right. The layout scales down to the minimum supported window without roots crossing text. Cancelling still stops only the window scan.
+- **Consistent vector sidebar icons.** Workspace and Locations rows now use one custom Blood-drawn icon set instead of the partial system-symbol fallback that turned some entries into bullets and left others as folder glyphs. Explore, Findings, Collector, Index search, All disks, Home, the volume selector and Open folder get consistent line icons. Known location names map to distinct icons for Desktop, Documents, Downloads, Music, Pictures, Videos/Movies, Projects/Work/Code and Library (including German folder names such as Dokumente, Musik and Bilder); any other folder uses the folder icon. Subtle dividers separate the brand header and the Locations group.
+
+### Changed
+
+- Version 0.14.0. The README current-release references, refreshed dashboard screenshot, sidebar description and elevated-MFT scan notes match this release; the animated scan changelog entry now lives in 0.14.0 rather than the already-published 0.13.0 section.
+
+### Verified
+
+- `blood check src`, `blood lint src` (no advice in the changed files; older suggestions remain elsewhere), `blood test` (72/72, including the new MFT-stage layout bounds test and the sidebar location-icon mapping test), `node scripts/sync-version.mjs --check` (0.14.0), release build and `postbuild.py` pass.
+- Captured the real elevated MFT helper running on `C:\` through the rebuilt GUI: stage text, percentage and hints remain unobstructed from 0% through the file-record walk, and the animation stays in its column. Captured the rebuilt sidebar against a synthetic folder fixture at 1240×800 and at the 860×560 minimum window; no unmapped bullets remain in Workspace or Locations.
+
 ## 0.13.0 - 2026-12-27
 
 ### Added
 
-- **Animated elevated MFT scan progress.** The hidden MFT helper reports its current pass (directory table, file records, tree build, snapshot finish), record progress, file/byte counts and percentage through a progress file. The non-elevated window polls it asynchronously and shows an animated crimson root-network stage with orbiting pulse nodes, progress arc, live stage text and percentage while the helper works.
 - **In-app update check and installer.** About 2.5 s after the window opens Bloodroot starts a non-blocking, hidden GitHub release check and shows a notification when a newer version exists. Settings then offers **Install Bloodroot X.Y.Z**, which downloads the official `Bloodroot-Setup-<version>.exe` asset and launches the Windows installer; **Check for updates** is always available.
 - **Local Index HTTP API.** The Index service now serves a read-only, loopback-only JSON API on `127.0.0.1:17890` (`GET /search?q=...&limit=200&drive=C:`, `GET /status`, `GET /health`); override the port with `bloodroot index serve --http-port N`. Documentation is in `docs/HTTP_API.md`.
 - **Real Windows service.** `index service install` now registers and starts a real Windows service `BloodrootIndex` (auto-start, LocalSystem) through the Windows Service Control Manager, hosting the existing `index serve --all` process; uninstall/start/stop/status use the SCM instead of a per-user scheduled task.
