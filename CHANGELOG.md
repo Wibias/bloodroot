@@ -1,9 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.13.0 - 2026-12-27
 
 ### Added
 
+- **In-app update check and installer.** About 2.5 s after the window opens Bloodroot starts a non-blocking, hidden GitHub release check and shows a notification when a newer version exists. Settings then offers **Install Bloodroot X.Y.Z**, which downloads the official `Bloodroot-Setup-<version>.exe` asset and launches the Windows installer; **Check for updates** is always available.
 - **Local Index HTTP API.** The Index service now serves a read-only, loopback-only JSON API on `127.0.0.1:17890` (`GET /search?q=...&limit=200&drive=C:`, `GET /status`, `GET /health`); override the port with `bloodroot index serve --http-port N`. Documentation is in `docs/HTTP_API.md`.
 - **Real Windows service.** `index service install` now registers and starts a real Windows service `BloodrootIndex` (auto-start, LocalSystem) through the Windows Service Control Manager, hosting the existing `index serve --all` process; uninstall/start/stop/status use the SCM instead of a per-user scheduled task.
 - **Folder indexes for non-NTFS and network paths.** `bloodroot index folder add PATH` / `remove PATH` / `list` manage a machine-wide list under `%ProgramData%\Bloodroot\index-folders`. The service builds each folder as a read-only walk snapshot and refreshes configured folder snapshots about every minute; arbitrary roots get stable hashed `.bri` names so they cannot collide with drive indexes.

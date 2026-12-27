@@ -353,6 +353,26 @@ pub fn Bloodroot.action(mut a: Bloodroot, sh: ui.Window, msg: UiMsg) needs { UiS
             a.notice = if a.show_allocated { "Outline shows allocated size (cluster-rounded estimate)." }
                 else { "Outline shows logical size." }
         }
+        .CheckUpdate => {
+            if !a.update_busy {
+                a.update_checked = false
+                a.update_version = ""
+                let _ = start_update_check()
+                a.notice = "Checking GitHub for the latest Bloodroot release…"
+            }
+        }
+        .InstallUpdate => {
+            if !a.update_busy && !a.update_version.is_empty() {
+                a.update_busy = true
+                let info = UpdateInfo { version: a.update_version.clone(), setup_url: a.update_setup_url.clone(), html_url: a.update_html_url.clone() }
+                if install_update(info) {
+                    a.notice = "Update installer started. Follow the Windows installer."
+                } else {
+                    a.notice = "Couldn’t start the update. Download it from the GitHub release page."
+                }
+                a.update_busy = false
+            }
+        }
         .ToggleIndex => {
             toggle_index_service(mut a, !a.index_enabled)
         }

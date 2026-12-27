@@ -199,7 +199,15 @@ priv fn Bloodroot.settings_panel(a: Bloodroot, mut v: ui.View<UiMsg>, w: f32, h:
     }
     caption(mut v, "explorer-title", 24.0, 564.0, room, 26.0, "Good to know", 16.0, true, p.text, .Left)
     paragraph(mut v, "Explorer opt-ins, folder MFT and Bloodroot Index are per-user and reversible. Explorer folder sizes hooks only explorer.exe and downloads Microsoft public symbols once; some security tools may warn about injected modules. Index and folder MFT run only after you turn them on. All can be turned off at any time without touching your files.", 24.0, 588.0, room, 5, p)
-    caption(mut v, "more", 24.0, h - 34.0, room, 22.0, "Nothing here changes your files.", 12.0, false, p.muted, .Left)
+    if !a.update_version.is_empty() {
+        button(mut v, "update-install", 24.0, h - 62.0, 230.0, 34.0, "Install Bloodroot ${a.update_version}", if a.update_busy { .Idle } else { .InstallUpdate }, p, p.button)
+        caption(mut v, "update-note", 266.0, h - 56.0, room - 242.0, 22.0, "Update available · downloaded from GitHub", 11.5, false, p.accent, .Left)
+    } else if a.update_checked {
+        caption(mut v, "update-current", 24.0, h - 52.0, room, 22.0, "Bloodroot ${BLOODROOT_VERSION} is up to date.", 11.5, false, p.muted, .Left)
+    } else {
+        button(mut v, "update-check", 24.0, h - 62.0, 170.0, 34.0, "Check for updates", .CheckUpdate, p, p.base)
+        caption(mut v, "update-version", 206.0, h - 56.0, room - 182.0, 22.0, "Current version ${BLOODROOT_VERSION}", 11.5, false, p.muted, .Left)
+    }
 }
 
 pub fn Bloodroot.panel(a: Bloodroot, mut v: ui.View<UiMsg>) {
@@ -212,7 +220,7 @@ pub fn Bloodroot.panel(a: Bloodroot, mut v: ui.View<UiMsg>) {
         .ScanInfo => 438.0
         .Details(_) => 330.0
         .Path => std.num.min(440.0, 79.0 + a.session.view.ancestry(a.session.focus).len().to_f32() * 44.0)
-        .Settings => 710.0
+        .Settings => 762.0
         .Colour => 186.0
         .Closed => return
     }
