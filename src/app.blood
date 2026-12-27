@@ -20,7 +20,7 @@ pub enum UiMsg {
     , IndexQuery(str), IndexReveal(u64), IndexCopy(u64), IndexStart, IndexRebuild,
     CancelScan, ScanView, Visit(u64), DismissClosePrompt, ConfirmCloseAfterCurrent, ConfirmTrash, DismissTrashPrompt, ToggleExplorer,
     IndexSaveFilter, IndexApplyFilter(u64), IndexRemoveFilter(u64), IndexCopyAll, ToggleExplorerColumn, ToggleMftFolders, ToggleAllocated, ToggleIndex,
-    IndexSort(u8), IndexScroll(f32), IndexExcludePick, IndexRemoveExclude(u64)
+    IndexSort(u8), IndexScroll(f32), IndexExcludePick, IndexRemoveExclude(u64), CheckUpdate, InstallUpdate
 }
 
 @derive(Copy, Eq)
@@ -114,6 +114,12 @@ pub struct Bloodroot {
     dash_files: u64 = 0
     dash_bytes: u64 = 0
     dash_revision: u64 = 0
+    update_version: str = ""
+    update_setup_url: str = ""
+    update_html_url: str = ""
+    update_check_started: bool = false
+    update_checked: bool = false
+    update_busy: bool = false
 }
 
 pub fn Bloodroot.results(a: Bloodroot) -> bool {
@@ -344,6 +350,23 @@ pub fn Bloodroot.tick(mut a: Bloodroot, worker: Worker, client: IndexClient, sh:
     let revision = a.session.revision
     let scanning = a.session.scanning
     let finding_order = a.session.finding_order
+    if !a.update_check_started && a.now >= 2500u64 {
+        a.update_check_started = true
+        let _ = start_update_check()
+    }
+    if a.update_check_started && !a.update_checked {
+        if update_check_result(BLOODROOT_VERSION) is .Some(result) {
+            a.update_checked = true
+            if result is .Some(info) {
+                a.update_version = info.version.clone()
+                a.update_setup_url = info.setup_url.clone()
+                a.update_html_url = info.html_url.clone()
+                a.notice = "Bloodroot ${info.version} is available. Open Settings to install it."
+                a.notice_until = a.now + 8000u64
+                changed = true
+            }
+        }
+    }
     if a.session.poll(worker) { changed = true }
     // Persist a finished scan once so the next launch shows it without
     // walking the disk again. Only an explicit Rescan or Scan starts over.

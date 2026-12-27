@@ -1,0 +1,89 @@
+namespace bloodroot
+
+// Background GitHub release check and in-app update launcher. Network work
+// runs in a hidden PowerShell child so the UI thread never blocks.
+
+pub struct UpdateInfo {
+    pub version: str
+    pub setup_url: str
+    pub html_url: str
+}
+
+priv fn update_out_path() -> Option<str> needs { Platform, std.sys.Env } {
+    let dir = state_dir() ?? return .None
+    .Some(join_rel(dir, "update-check.txt"))
+}
+
+priv fn parse_update(text: str) -> Option<UpdateInfo> {
+    let lines: Vec<str> = []
+    for line in text.split("\n") { lines.push(line.trim().clone()) }
+    if lines.len() < 3u64 { return .None }
+    let tag = lines[0].clone()
+    if tag.is_empty() { return .None }
+    let version = if tag.starts_with("v") || tag.starts_with("V") { tag[1..tag.len].clone() } else { tag }
+    .Some(UpdateInfo { version, setup_url: lines[1].clone(), html_url: lines[2].clone() })
+}
+
+priv fn version_parts(v: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for part in v.split(".") {
+        let digits = ""
+        for i in 0..part.len {
+            let c = part.byte(i)
+            if c >= '0' && c <= '9' { digits.push_byte(c) }
+            else { break }
+        }
+        out.push(std.num.parse_u64(digits) ?? 0u64)
+    }
+    out
+}
+
+pub fn version_newer(latest: str, current: str) -> bool {
+    let a = version_parts(latest)
+    let b = version_parts(current)
+    let n = std.num.max(a.len(), b.len())
+    for i in 0..n {
+        let x = if i < a.len() { a[i] } else { 0u64 }
+        let y = if i < b.len() { b[i] } else { 0u64 }
+        if x != y { return x > y }
+    }
+    false
+}
+
+pub fn start_update_check() -> bool needs { Platform, std.sys.Env, std.sys.Fs, std.sys.Clock, bloodroot_index.WinIpcSys } {
+    let dir = state_dir() ?? return false
+    let script_path = join_rel(dir, "update-check.ps1")
+    let out_path = join_rel(dir, "update-check.txt")
+    let _ = try { std.sys.Fs.remove(out_path.clone())?; true } catch { std.sys.IoError { .. } => false }
+    let script = "$$ProgressPreference='SilentlyContinue'\n[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12\ntry {\n  $$r = Invoke-RestMethod -Uri 'https://api.github.com/repos/Wibias/bloodroot/releases/latest' -Headers @{'User-Agent'='Bloodroot'} -TimeoutSec 15\n  $$setup = ''\n  foreach ($$asset in $$r.assets) { if ($$asset.name -like 'Bloodroot-Setup-*.exe') { $$setup = $$asset.browser_download_url } }\n  [IO.File]::WriteAllText($$args[0], [string]::Join([char]10, @($$r.tag_name, $$setup, $$r.html_url)))\n} catch { [IO.File]::WriteAllText($$args[0], '') }\n"
+    std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => return false }
+    std.sys.write_text(script_path.clone(), script) catch { std.sys.IoError { .. } => return false }
+    let exe = std.utf16.utf8_to_utf16(powershell_exe())
+    let params = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File \"${script_path}\" \"${out_path}\""
+    let wide_params = std.utf16.utf8_to_utf16(params)
+    let exe_units: [u16] = exe.view_of()
+    let param_units: [u16] = wide_params.view_of()
+    bloodroot_index.WinIpcSys.spawn_hidden(exe_units, param_units) == 0i32
+}
+
+pub fn update_check_result(current: str) -> Option<Option<UpdateInfo>> needs { Platform, std.sys.Env, std.sys.Fs } {
+    let path = update_out_path() ?? return .None
+    if !(std.sys.Fs.exists(path.clone()) ?? false) { return .None }
+    let text = std.sys.Fs.read_text(path) ?? ""
+    match parse_update(text) {
+        .Some(info) => if version_newer(info.version.clone(), current.clone()) { .Some(.Some(info)) } else { .Some(.None) },
+        .None => .Some(.None),
+    }
+}
+
+pub fn install_update(info: UpdateInfo) -> bool needs { Platform, bloodroot_index.WinIpcSys } {
+    if !info.setup_url.is_empty() {
+        let script = "$$ProgressPreference='SilentlyContinue'\n[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12\n$$path = Join-Path $$env:TEMP 'Bloodroot-Setup-${info.version}.exe'\ntry {\n  Invoke-WebRequest -Uri '${info.setup_url}' -OutFile $$path -UseBasicParsing\n  Start-Process -FilePath $$path\n} catch { exit 1 }\n"
+        return powershell_run(script).0
+    }
+    if !info.html_url.is_empty() {
+        let script = "Start-Process '${info.html_url}'"
+        return powershell_run(script).0
+    }
+    false
+}

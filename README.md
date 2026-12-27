@@ -2,7 +2,22 @@
 
 **See where every byte takes root.**
 
-Bloodroot is a native Windows disk-space explorer written in [Blood](https://github.com/anomalyco/blood). It combines the live proportional map and cleanup workflow of [Petal](https://github.com/henrydennis/petal) with project-focused cleanup findings and read-only Git worktree review from [Leech](https://github.com/cyriltovena/leech). Current release line: **0.12.0**.
+Bloodroot is a native Windows disk-space explorer written in [Blood](https://github.com/anomalyco/blood). It combines the live proportional map and cleanup workflow of [Petal](https://github.com/henrydennis/petal) with project-focused cleanup findings and read-only Git worktree review from [Leech](https://github.com/cyriltovena/leech). It is also a practical alternative to **WizTree** for MFT disk analysis and **Everything** for instant filename search. Current release line: **0.13.0**.
+
+## Bloodroot vs WizTree vs Everything
+
+| | **Bloodroot 0.13** | **WizTree 4.35** | **Everything** |
+| --- | --- | --- | --- |
+| Disk space analysis | MFT scan for NTFS drive roots and (opt-in) folders, parallel Walk fallback | MFT scan, folder scan via Windows API or optional MFT | Not a disk-usage/treemap tool |
+| Visual exploration | Orbit, Sunburst, Blocks 3D, hierarchical Treemap, Outline with logical and allocated estimate | Treemap, file tree/list, top files | Flat result list |
+| Cleanup workflow | Findings, Collector staging, animated Recycle Bin moves, verification | Deleting/explorer actions | Shell actions/minimal file ops |
+| Instant search | Opt-in Index service, MFT+USN on NTFS, MFT/USN or walk snapshots, filters and regex | Built-in search in scan tree | Full MFT index, content/folder indexing, extensive query language |
+| Options for other drives | Extra non-NTFS/network folder indexes, periodic snapshots | Non-NTFS drive scan | Folder indexes, extensive filters |
+| Automation | CLI JSON, local pipe, loopback HTTP API, Windows service | CLI export | CLI, SDK, HTTP, ETP |
+| Update | Background GitHub check, in-app Setup installer | Built-in updater | Built-in updater |
+| Footprint / speed | ~3 MB portable EXE, low-memory native UI; on D:\ live MFT test: 9.59 s vs WizTree 13.21 s, 814 MB vs 3.25 GB | Fast MFT engine; higher memory on very large trees | Lightweight indexing service, different workload |
+
+**Where Bloodroot wins:** one native ~3 MB binary combining disk treemap/3D exploration, cleanup, a fast MFT scanner, Index search, HTTP API and Windows service; live MFT benchmark on D:\ was faster and used ~4× less peak memory than WizTree. **Where rivals still lead:** WizTree has exact NTFS allocated/cluster accounting and a longer-established MFT/UI feature set; Everything has a much larger query language, content/folder indexing and third-party SDK/API ecosystem. Bloodroot covers the core of both and is closing the remaining gaps release by release.
 
 ![Bloodroot Dashboard](docs/bloodroot-dashboard.png)
 
@@ -36,7 +51,8 @@ Bloodroot is a native Windows disk-space explorer written in [Blood](https://git
 | Explorer | Optional per-user context menu and opt-in folder-size column hook |
 | Footprint | About 30 MB active private working set for an empty window on the WARP default |
 | Portable EXE | About 2.9 MB (release build, compressed path model) |
-| Version | 0.12.0 |
+| Version | 0.13.0 |
+| Updates | Background GitHub release check with one-click in-app Setup installer |
 
 ## Quick start
 
@@ -236,6 +252,8 @@ Index format v3 stores modification dates; v2 files still load with unknown date
 ## Settings, Index and Explorer integration
 
 Everything on **Settings** (gear icon) is **off by default**, reversible and per-user. Explorer opt-ins write only HKCU and `%LOCALAPPDATA%\Bloodroot`; Bloodroot Index asks once for elevation when you turn it on because its logon task runs with highest privileges.
+
+**Updates.** Bloodroot checks GitHub Releases in the background shortly after launch without blocking the window. When a newer version exists, the top notice says so and **Settings → Install Bloodroot X.Y.Z** downloads the official Setup executable and starts the Windows installer. **Check for updates** in Settings reruns the check manually. The network request only asks the public GitHub release API for the latest tag/assets.
 
 **Folder MFT scan** in Settings opts into MFT scanning for every local NTFS folder; with it off, subfolders use parallel Walk and drive roots still offer UAC for the MFT reader. Elevated CLI `scan PATH --mft` opts in per command, as described under [Explore scans](#explore-scans-mft-and-parallel-walk).
 
