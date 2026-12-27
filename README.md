@@ -198,6 +198,7 @@ The Index is built into the same `bloodroot.exe`. It is an Everything-style inst
 | **Results** | Up to 2000 hits are shown in a virtualized list, sorted by **Path**, **Name**, **Size** or **Newest**, with **Copy paths** for all visible hits. Up to six excluded folder trees can be added with **Exclude folder…** and removed as chips; matching Index hits are hidden from every search. |
 | **Drive modes** | The MFT/USN path needs NTFS and elevation. `index build --walk` works without elevation but produces a manual snapshot that cannot be USN-updated. `build`, `update` and `watch` request UAC when needed; a cancelled prompt or non-NTFS drive falls back clearly. |
 | **Multi-drive search** | One `.bri` file per drive in `%LOCALAPPDATA%\Bloodroot\index\<drive>.bri`. Omitting `DRIVE` searches all saved indexes and merges hits; the service searches all loaded drives in memory. |
+| **HTTP API** | While the service runs, a read-only loopback JSON API listens on `127.0.0.1:17890` (override with `index serve --http-port N`). See [docs/HTTP_API.md](docs/HTTP_API.md). |
 | **Verification** | `index verify C:` compares top-level folder totals with a real directory scan and reports `MISMATCH`/`MISSING` (exit 1). `index info` and `index status` show counts, source, journal tracking and per-drive state. |
 
 ### Query language
