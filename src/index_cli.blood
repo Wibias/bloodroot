@@ -21,9 +21,10 @@ Usage:
   bloodroot index verify [DRIVE]
       Compare the index totals of every top-level folder with a real directory
       scan and report mismatches (read-only verification of the recorded items).
-  bloodroot index serve [--all] [--interval MS]
+  bloodroot index serve [--all] [--interval MS] [--http-port N]
       Run the background service: index local drives, keep MFT indexes fresh
-      from the USN journal and answer Bloodroot window searches over a local pipe.
+      from the USN journal and answer Bloodroot window searches over a local pipe
+      and a loopback-only HTTP API on 127.0.0.1:17890 (override --http-port).
   bloodroot index status
       Ask a running service for its drives, states and live update mode.
   bloodroot index service install|uninstall|start|stop|status
@@ -45,6 +46,7 @@ pub struct IndexArgs {
     no_elevate: bool = false
     quiet: bool = false
     interval_ms: i64 = 2000i64
+    http_port: u32 = 17890u32
 }
 
 priv fn default_drive() -> str needs { std.sys.Env } {
@@ -101,7 +103,7 @@ priv fn parse_index_args(args: Vec<str>) -> Result<IndexArgs, str> needs { std.s
                 "--json" => o.json = true,
                 "--dirs" => o.dirs_only = true,
                 "--files" => o.files_only = true,
-                "--limit" | "--interval" => {
+                "--limit" | "--interval" | "--http-port" => {
                     let value = match inline {
                         .Some(v) => v,
                         .None => {
@@ -111,7 +113,10 @@ priv fn parse_index_args(args: Vec<str>) -> Result<IndexArgs, str> needs { std.s
                         }
                     }
                     let n = std.num.parse_u64(value) ?? return .Err("${flag} needs a whole number")
-                    if flag == "--limit" {
+                    if flag == "--http-port" {
+                        if n == 0u64 || n > 65535u64 { return .Err("--http-port must be between 1 and 65535") }
+                        o.http_port = n.to_u32()
+                    } else if flag == "--limit" {
                         if n == 0u64 { return .Err("--limit needs at least 1") }
                         o.limit = n
                     } else {

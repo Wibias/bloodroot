@@ -61,6 +61,10 @@ pub fn cmd_serve(o: IndexArgs) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Cl
         return 1u8
     }
     let shared = ServiceShared { state: std.sync.Mutex.new(ServiceState {}), stop: std.sync.Atomic.new(false) }
+    let http_server = WinIpcSys.http_listen(o.http_port)
+    if http_server <= 0i64 && !o.quiet {
+        std.sys.Stdio.eprintln("bloodroot index: HTTP API unavailable on 127.0.0.1:${o.http_port}")
+    }
     let out_dir = index_dir() ?? ""
     shared.state.with { mut st =>
         for root in roots {
@@ -83,11 +87,14 @@ pub fn cmd_serve(o: IndexArgs) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Cl
     let build_missing = o.drive_given || o.all_drives
     scope {
         let worker = fork { service_maintenance(shared, elevated, interval, build_missing) }
+        let http_task = fork { serve_http(http_server, shared, elevated) }
         serve_connections(server, shared, elevated)
         shared.stop.store(true, .Release)
         std.tasks.Task.join_ok(move worker)
+        std.tasks.Task.join_ok(move http_task)
     }
     let _ = WinIpcSys.close(server)
+    if http_server > 0i64 { let _ = WinIpcSys.http_close(http_server) }
     let _ = std.sync.Atomic.into_inner(move shared.stop)
     let _ = std.sync.Mutex.into_inner(move shared.state)
     0u8
@@ -171,6 +178,123 @@ priv fn handle_service_request(text: str, shared: ServiceShared, elevated: bool)
         drives: snapshot_drives(shared),
     }
     (response_json(reply), false)
+}
+
+priv fn http_reason(code: u32) -> str {
+    match code {
+        200u32 => "OK",
+        400u32 => "Bad Request",
+        404u32 => "Not Found",
+        405u32 => "Method Not Allowed",
+        _ => "Error",
+    }
+}
+
+priv fn http_reply(code: u32, body: str) -> str {
+    "HTTP/1.1 ${code} ${http_reason(code)}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ${body.len}\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n${body}"
+}
+
+priv fn hex_val(c: u8) -> i32 {
+    if c >= '0' && c <= '9' { return (c - '0').to_i32() }
+    if c >= 'a' && c <= 'f' { return (c - 'a' + 10u8).to_i32() }
+    if c >= 'A' && c <= 'F' { return (c - 'A' + 10u8).to_i32() }
+    -1i32
+}
+
+priv fn url_decode(text: str) -> str {
+    let out = ""
+    let i: u64 = 0u64
+    while i < text.len {
+        let c = text.byte(i)
+        if c == '+' {
+            out.push_byte(' ')
+            i += 1u64
+        } else if c == '%' && i + 2u64 < text.len {
+            let hi = hex_val(text.byte(i + 1u64))
+            let lo = hex_val(text.byte(i + 2u64))
+            if hi >= 0i32 && lo >= 0i32 {
+                out.push_byte(((hi * 16 + lo) & 255).to_u8())
+                i += 3u64
+            } else {
+                out.push_byte(c)
+                i += 1u64
+            }
+        } else {
+            out.push_byte(c)
+            i += 1u64
+        }
+    }
+    out
+}
+
+priv fn query_param(query: str, wanted: str) -> str {
+    let start: u64 = 0u64
+    while start < query.len {
+        let rest = query[start..query.len]
+        let amp = rest.find("&") ?? rest.len
+        let pair = rest[0..amp]
+        let eq = pair.find("=") ?? pair.len
+        if pair[0..eq] == wanted {
+            return if eq < pair.len { url_decode(pair[eq + 1u64..pair.len]) } else { "" }
+        }
+        start += amp + 1u64
+    }
+    ""
+}
+
+priv fn http_request_line(buf: [u8], n: u64) -> str {
+    let end = n
+    let i: u64 = 0u64
+    while i < n {
+        if buf[i] == 10u8 { end = i; break }
+        i += 1u64
+    }
+    while end > 0u64 && (buf[end - 1u64] == 13u8 || buf[end - 1u64] == 32u8) { end -= 1u64 }
+    std.text.from_utf8_lossy(buf[0..end])
+}
+
+priv fn serve_http(server: i64, shared: ServiceShared, elevated: bool) needs { WinIpcSys, WinAdminSys, std.sys.Clock, std.sys.Fs } {
+    if server <= 0i64 { return }
+    while !shared.stop.load(.Acquire) {
+        let conn = WinIpcSys.http_accept(server, 300i32)
+        if conn <= 0i64 { continue }
+        let req: Vec<u8> = Vec.filled(16384u64, 0u8)
+        let dst: [u8] = req.slice_mut(0u64, 16384u64)
+        let n = WinIpcSys.http_recv(conn, mut dst)
+        let reply = if n <= 0i64 {
+            http_reply(400u32, "{\"ok\":false,\"error\":\"empty request\"}")
+        } else {
+            let line = http_request_line(dst, n.to_u64())
+            let sp1 = line.find(" ") ?? line.len
+            let method = line[0..sp1]
+            if method != "GET" {
+                http_reply(405u32, "{\"ok\":false,\"error\":\"only GET is supported\"}")
+            } else {
+                let rest = line[std.num.min(sp1 + 1u64, line.len)..line.len]
+                let sp2 = rest.find(" ") ?? rest.len
+                let target = rest[0..sp2]
+                let qpos = target.find("?") ?? target.len
+                let path = target[0..qpos]
+                let query = if qpos < target.len { target[qpos + 1u64..target.len].clone() } else { "" }
+                if path == "/search" || path == "/" {
+                    let q = url_decode(query_param(query, "q"))
+                    let drive = url_decode(query_param(query, "drive"))
+                    let limit_text = query_param(query, "limit")
+                    let limit = if limit_text.is_empty() { 100u64 } else { std.num.parse_u64(limit_text) ?? 100u64 }
+                    let (body, _) = handle_service_request(request_json("search", q, limit, drive), shared, elevated)
+                    http_reply(200u32, body)
+                } else if path == "/status" || path == "/health" {
+                    let (body, _) = handle_service_request(request_json("status", "", 0u64, ""), shared, elevated)
+                    http_reply(200u32, body)
+                } else {
+                    http_reply(404u32, "{\"ok\":false,\"error\":\"use /search?q=... or /status\"}")
+                }
+            }
+        }
+        let bytes: [u8] = reply
+        let _ = WinIpcSys.http_send(conn, bytes)
+        let _ = WinIpcSys.http_close(conn)
+    }
 }
 
 priv fn snapshot_drives(shared: ServiceShared) -> Vec<ServiceDrive> {
