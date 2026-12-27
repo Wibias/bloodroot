@@ -202,7 +202,7 @@ priv fn hex_val(c: u8) -> i32 {
 }
 
 priv fn url_decode(text: str) -> str {
-    let out = ""
+    let out = std.bytes.Bytes.new()
     let i: u64 = 0u64
     while i < text.len {
         let c = text.byte(i)
@@ -224,7 +224,7 @@ priv fn url_decode(text: str) -> str {
             i += 1u64
         }
     }
-    out
+    std.bytes.Bytes.into_str_lossy(move out)
 }
 
 priv fn query_param(query: str, wanted: str) -> str {
