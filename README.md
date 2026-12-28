@@ -2,7 +2,7 @@
 
 **See where every byte takes root.**
 
-Bloodroot is a native Windows disk-space explorer written in [Blood](https://github.com/anomalyco/blood). It combines the live proportional map and cleanup workflow of [Petal](https://github.com/henrydennis/petal) with project-focused cleanup findings and read-only Git worktree review from [Leech](https://github.com/cyriltovena/leech). It is also a practical alternative to **WizTree** for MFT disk analysis and **Everything** for instant filename search. Current release line: **0.15.0**.
+Bloodroot is a native Windows disk-space explorer written in [Blood](https://github.com/anomalyco/blood). It combines the live proportional map and cleanup workflow of [Petal](https://github.com/henrydennis/petal) with project-focused cleanup findings and read-only Git worktree review from [Leech](https://github.com/cyriltovena/leech). It is also a practical alternative to **WizTree** for MFT disk analysis and **Everything** for instant filename search. Current release line: **0.15.1**.
 
 ## Bloodroot vs WizTree vs Everything
 
@@ -43,7 +43,7 @@ Bloodroot is a native Windows disk-space explorer written in [Blood](https://git
 | | |
 | --- | --- |
 | Platform | Windows 10 or 11, x86-64 |
-| Built with | Blood 0.0.23, native DirectComposition/D3D12 UI |
+| Built with | Blood 0.0.25, native DirectComposition/D3D12 UI |
 | Install | Per-user Setup EXE or portable `bloodroot.exe` (single file, Index included) |
 | Search | Built-in Bloodroot Index: MFT + USN with elevation, or walk snapshots without |
 | Explore scan | Direct read-only MFT on elevated NTFS drive roots; parallel Walk fallback elsewhere |
@@ -51,7 +51,7 @@ Bloodroot is a native Windows disk-space explorer written in [Blood](https://git
 | Explorer | Optional per-user context menu and opt-in folder-size column hook |
 | Footprint | About 30 MB active private working set for an empty window on the WARP default; after a full scan and clean-page trim the main app settles around 41–49 MB and the scan helper peaks at 103 MB on `C:\` / 160 MB on `D:\` |
 | Portable EXE | About 2.9 MB (release build, compressed path model) |
-| Version | 0.15.0 |
+| Version | 0.15.1 |
 | Updates | Background GitHub release check with one-click in-app Setup installer |
 
 ## Quick start
@@ -188,7 +188,7 @@ On `D:\` Bloodroot finished about 1.38x faster while using one quarter of WizTre
 
 WizTree's headline speed comes from reading the NTFS `$MFT` directly instead of calling directory enumeration APIs for every folder. Its 4.34 changelog notes faster MFT scanning and decoding; since 4.20 a folder scan can optionally use MFT as well, but that option is off by default. Bloodroot's Explore MFT reader follows the same raw-MFT principle for whole drives.
 
-Current Bloodroot implementation choices leave measurable headroom (as of 0.15.0):
+Current Bloodroot implementation choices leave measurable headroom (as of 0.15.1):
 
 - **Single-pass spill overhead.** The default path now reads the MFT once and spills packed file entries (48-byte header + UTF-8 name) to an auto-deleted temp file, with the proven two-pass reader as fallback. The spill is uncompressed and peaks at 490.8 MB on `D:\` / 308.2 MB on `C:\`; packing a narrower spill record or batch-grouping files by parent could reduce both its disk footprint and the replay pass.
 - **Overlapped I/O and parallel parsing.** Raw MFT reads are sequential 16 MiB windows on one thread. A double-buffered asynchronous read or worker threads parsing independent record batches and merging into one ordered tree writer could overlap the remaining read waits with parsing and the spill writes, at the cost of more memory or more complex ordering.
@@ -364,7 +364,7 @@ Bloodroot is a GUI-subsystem executable so the window opens without a console. I
 
 ## Build and development
 
-Requirements: Windows 10/11 x64, [Blood 0.0.23](https://github.com/anomalyco/blood), LLVM/Clang 16+ (regular LLVM tools, not MinGW-only), Visual Studio 2022 C++ Build Tools with Windows SDK, Python 3 + Pillow for icon/postbuild scripts, and Inno Setup 6 only for the installer.
+Requirements: Windows 10/11 x64, [Blood 0.0.25](https://github.com/anomalyco/blood), LLVM/Clang 16+ (regular LLVM tools, not MinGW-only), Visual Studio 2022 C++ Build Tools with Windows SDK, Python 3 + Pillow for icon/postbuild scripts, and Inno Setup 6 only for the installer.
 
 Open an x64 Native Tools / Developer PowerShell for VS 2022, then:
 
@@ -382,14 +382,14 @@ python scripts/postbuild.py dist/bloodroot.exe
 .\dist\bloodroot.exe "$env:USERPROFILE"
 ```
 
-`scripts/build-explorer-hook.ps1` compiles the opt-in hook DLL and vendored MinHook into `dist\BloodrootExplorerHook.dll`. `scripts/postbuild.py` converts the PE to a Windows GUI subsystem (CLI output reattaches to a parent terminal), embeds `packaging/AppIcon.ico` as the executable/window icon, and embeds the hook DLL as an RCDATA resource. `python scripts/postbuild.py --check dist/bloodroot.exe` fails unless the GUI subsystem, icon group and hook payload are all present; `scripts/build-installer.ps1` runs that check before packaging. Run `python scripts/make-icon.py packaging` after icon changes; edit the version in `package.json` and run `node scripts/sync-version.mjs` to update `package.blood`, `src/version.blood` and `src/index_ipc_proto.blood`, and `--check` verifies they agree; `python scripts/embed-model.py` repacks `src/classify_model.blood` into the compressed native weights after retraining (CI runs `--check`). Release builds use `--release --opt z --lto full`; a postbuilt 0.15.0 portable EXE is about 3.0 MB.
+`scripts/build-explorer-hook.ps1` compiles the opt-in hook DLL and vendored MinHook into `dist\BloodrootExplorerHook.dll`. `scripts/postbuild.py` converts the PE to a Windows GUI subsystem (CLI output reattaches to a parent terminal), embeds `packaging/AppIcon.ico` as the executable/window icon, and embeds the hook DLL as an RCDATA resource. `python scripts/postbuild.py --check dist/bloodroot.exe` fails unless the GUI subsystem, icon group and hook payload are all present; `scripts/build-installer.ps1` runs that check before packaging. Run `python scripts/make-icon.py packaging` after icon changes; edit the version in `package.json` and run `node scripts/sync-version.mjs` to update `package.blood`, `src/version.blood` and `src/index_ipc_proto.blood`, and `--check` verifies they agree; `python scripts/embed-model.py` repacks `src/classify_model.blood` into the compressed native weights after retraining (CI runs `--check`). Release builds use `--release --opt z --lto full`; a postbuilt 0.15.1 portable EXE is about 3.0 MB.
 
 <details>
 <summary>Icon source, installer and CI</summary>
 
 - **App icon.** `scripts/make-icon.py` draws a crimson blood drop over one connected five-way root system on a deep oxblood rounded tile. The trunk, taproot and primaries share one filled silhouette; the secondaries fork directly off the primaries. It exports `AppIcon.png` and every ICO size from 16 to 256 px. The sidebar brand in `src/view_sidebar.blood` mirrors the mark with vector primitives and a filled root flare.
 - **Installer.** Inno Setup 6.7.3 builds `Bloodroot-Setup-<version>.exe`: per-user install under `%LOCALAPPDATA%\Programs\Bloodroot`, optional Start Menu and desktop shortcuts, uninstaller registered in Windows Settings/Apps, optional launch after setup. The uninstaller runs `bloodroot explorer-column disable`, removes the autostart entry if present, and cleans the opt-in's `ExplorerColumn` directory and cached `Windows.Storage.pdb`.
-- **Version and release automation.** The current release line is **0.15.0**. Edit `package.json`, run `node scripts/sync-version.mjs`, and `node scripts/sync-version.mjs --check` verifies the version constants agree; that check is part of the release build. Merging a version bump to `main` runs `.github/workflows/release.yml`, which builds the hook DLL, `dist/bloodroot.exe` and the Setup EXE, uploads both raw (unarchived) artifacts, and creates the matching `v<version>` tag and GitHub Release with the raw `bloodroot.exe` and Setup executable attached. Pushing a matching `v<version>` tag runs the same checks; a tag that does not match `package.blood` fails the build. CodeQL analysis and Dependabot updates run alongside CI.
+- **Version and release automation.** The current release line is **0.15.1**. Edit `package.json`, run `node scripts/sync-version.mjs`, and `node scripts/sync-version.mjs --check` verifies the version constants agree; that check is part of the release build. Merging a version bump to `main` runs `.github/workflows/release.yml`, which builds the hook DLL, `dist/bloodroot.exe` and the Setup EXE, uploads both raw (unarchived) artifacts, and creates the matching `v<version>` tag and GitHub Release with the raw `bloodroot.exe` and Setup executable attached. Pushing a matching `v<version>` tag runs the same checks; a tag that does not match `package.blood` fails the build. CodeQL analysis and Dependabot updates run alongside CI.
 
 </details>
 

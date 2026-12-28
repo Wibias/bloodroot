@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.15.1 - 2026-12-28
+
+### Changed
+
+- **Blood 0.0.25 toolchain.** The project manifest now pins Blood 0.0.25 instead of 0.0.23, the package lock resolves the Blood packages against `v0.0.25` (including the updated `ui` transitive `color` and `gpu` packages), and both Windows workflows verify the 0.0.25 archive checksum. This patch release has no API changes; it brings faster cold checks and batched layout/header queries, the `view_escapes` loop-body temporary fix, test-capability derive handling and the LLVM/ThinLTO cold trap-section fix used by our `--lto full` release builds.
+- **Ownership fix exposed by 0.0.25.** `Session.prune_findings_after_trash` now clones the non-`Copy` `Fix` value before moving it into the rebuilt `Finding`; Blood 0.0.25 correctly rejected the previous copy from the loop-borrowed finding.
+- **Documentation and release metadata.** Version 0.15.1, Blood 0.0.25 references in the README and build requirements, and the HTTP API example service version.
+
+### Verified
+
+- `blood pkg update`, `blood pkg fetch` (12 verified dependencies), `blood check src`, `blood lint src` (exit 0; existing advice remains), `blood test` (72/72), `node scripts/sync-version.mjs --check` (0.15.1), `python scripts/embed-model.py --check`, release build with `--release --opt z --lto full`, explorer hook DLL build, `postbuild.py`, `postbuild.py --check`, and `dist\bloodroot.exe --version` / `index --help` pass on Windows with Blood 0.0.25.
+
 ## 0.15.0 - 2026-12-27
 
 ### Changed

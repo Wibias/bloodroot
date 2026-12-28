@@ -24,7 +24,7 @@ index search --service --json`:
 {
   "ok": true,
   "error": "",
-  "service": "0.15.0",
+  "service": "0.15.1",
   "elevated": true,
   "hits": [{"path":"C:/Users/me/report.txt","size":1234,"dir":false,"drive":"C:","modified":1767225600}],
   "limited": false,

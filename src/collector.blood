@@ -261,7 +261,7 @@ priv fn Session.prune_findings_after_trash(mut s: Session) needs { Platform, Win
         let path: Option<str> = if f.path.is_some() { .Some(s.tree.path_of(nodes[0])) } else { .None }
         next.push(Finding {
             title: f.title.clone(), blurb: f.blurb.clone(), safety: f.safety, size, allocated: size,
-            path, nodes, pending: false, fix: f.fix
+            path, nodes, pending: false, fix: f.fix.clone()
         })
     }
     next.sort_by { a, b => b.size.cmp(a.size) }
